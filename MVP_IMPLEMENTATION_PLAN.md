@@ -1,6 +1,6 @@
 # Atodotren MVP Implementation Plan
 
-Status: data foundation Milestones 0–4 accepted; Milestone 5 operational pilot acceptance remains separate; frontend implemented with public acceptance still pending
+Status: data foundation Milestones 0–5 accepted; frontend implemented with public acceptance still pending
 Scope: Madrid Cercanías evidence foundation plus a read-only bilingual public-accountability PWA
 Working name: Atodotren
 
@@ -311,9 +311,20 @@ CI also builds standalone worker and web images for amd64 and amd64/arm64 where 
 
 Repository/runtime, static Madrid foundation, realtime evidence, canonical journeys, and aggregation/retention are accepted. Their detailed implementation/acceptance history is retained in the archived foundation plan.
 
-### Milestone 5 — operational pilot remains separate
+### Milestone 5 — accepted
 
-The reporting/Telegram CI implementation exists, but final pilot acceptance still depends on intended local/Pi operation and measured evidence. Frontend work does not silently convert that implementation readiness into pilot acceptance.
+The home-Pi pilot was accepted on 2026-09-20 from 22 verified, collected service
+days between 2026-08-20 and 2026-09-19. Move-related gaps and unfinalized days
+were deliberately excluded rather than treated as failed service days. The
+accepted evidence recorded 147,890 polls with 99.55% successful collection and
+219,735 usable scheduled-stop observations (56.32% coverage).
+
+Acceptance is intentionally hobby-scale rather than a production SLA. Known
+source-data limitations remain visible: unknown stop identifiers are quarantined,
+extreme source-reported delays require cautious interpretation, and the static
+feed must be refreshed by the host scheduler. Far-future arrival timestamps that
+also disagree with the supplied delay by approximately a day are now labelled in
+quarantine without discarding their raw evidence.
 
 ### Frontend — implemented, acceptance ongoing
 

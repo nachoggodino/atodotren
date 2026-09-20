@@ -457,13 +457,19 @@ parsed/retained/discarded counts, stable-dimension coverage, warnings, activatio
 current/previous IDs, and bounded timings. `--json` emits exactly one report on
 stdout; operational shutdown logs go to stderr.
 
-An external scheduler can invoke the one-shot command daily at approximately
-04:00 Europe/Madrid:
+The Compose startup import is not a recurring refresh. The production host must
+install an external scheduler that invokes the idempotent one-shot command daily
+at approximately 04:00 Europe/Madrid:
 
 ```cron
 TZ=Europe/Madrid
 0 4 * * * cd /srv/atodotren && docker compose --env-file .env run --rm --no-deps static-import import-static --json
 ```
+
+Run that command once manually after installation and confirm an `imported` or
+`unchanged` result. Scheduler failures must remain visible through the existing
+static-age monitor; do not suppress command output or treat the startup import as
+a substitute for the recurring job.
 
 Each run is serialized in PostgreSQL. A failed or interrupted candidate rolls
 back; validation/archive failures record compact rejected-version metadata and

@@ -7,7 +7,7 @@ The public interface is deliberately evidence-first: freshness, coverage, incomp
 ## Repository status
 
 - Milestones 0–4: accepted data foundation.
-- Milestone 5: CI implementation/readiness for reporting and private Telegram operations is complete; the Pi/local pilot acceptance remains a separate operational gate.
+- Milestone 5: accepted after a 22-collected-day Pi pilot; reporting and private Telegram operations remain bounded, read-only surfaces.
 - Frontend: implemented on `main` and still subject to browser/visual review, representative managed-database acceptance and production PWA verification. A green implementation CI does not by itself accept the public product.
 - Migrations `0001`–`0012` are immutable. Frontend public-read work begins with `0013`.
 
