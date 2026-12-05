@@ -486,4 +486,5 @@ void test('pilot storage projection is unavailable without separated evidence an
   assert.equal(measured.measuredDatabaseGrowthBytes, 1_000);
   assert.equal(measured.measuredGrowthHours, 24);
   assert.equal(measured.projectedVariableGrowth14DaysBytes, 14_000);
+  assert.match(formatReportText(measured), /2 collected finalized service days/u);
 });

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { matchTrip, resolveStop } from './matcher.js';
 import {
   inferCandidateServiceDate,
+  serviceInstantSeconds,
   type ServiceDateAnchor,
   type ServiceInstantCache,
 } from './service-date.js';
@@ -27,6 +28,8 @@ import type {
 
 export const MATCHING_VERSION = 'madrid-v1';
 export const FILTERED_PAYLOAD_CODEC = 'madrid-json-gzip-v1';
+const FAR_FUTURE_PREDICTION_SECONDS = 20 * 60 * 60;
+const DAY_WRAP_DISCREPANCY_SECONDS = 20 * 60 * 60;
 
 interface ServiceDateResolution {
   readonly value?: string | undefined;
@@ -208,6 +211,29 @@ function normalizeTripEntity(
     const stop = resolved.stop;
     const skipped = update.relationship === 'SKIPPED';
     if (!skipped && update.arrivalTime === undefined && update.arrivalDelay === undefined) continue;
+    if (resolvedDate.value !== undefined && stop.arrivalSeconds !== undefined &&
+        update.arrivalTime !== undefined && update.arrivalDelay !== undefined) {
+      const capturedSeconds = Math.floor(new Date(capturedAt).getTime() / 1000);
+      const scheduledSeconds = serviceInstantSeconds(
+        resolvedDate.value, stop.arrivalSeconds, serviceInstantCache,
+      );
+      const arrivalLeadSeconds = update.arrivalTime - capturedSeconds;
+      const derivedDelaySeconds = update.arrivalTime - scheduledSeconds;
+      const discrepancySeconds = update.arrivalDelay - derivedDelaySeconds;
+      if (arrivalLeadSeconds > FAR_FUTURE_PREDICTION_SECONDS &&
+          Math.abs(discrepancySeconds) > DAY_WRAP_DISCREPANCY_SECONDS) {
+        operations.push(quarantine(feed, capturedAt, {
+          entityId: entity.entityId, tripId: candidate.tripId,
+          ...(entity.trip.routeId === undefined ? {} : { routeId: entity.trip.routeId }),
+          stopId: stop.stopId,
+          reasonCode: 'quality.arrival_time_far_future',
+          diagnosticFields: {
+            arrivalLeadSeconds, derivedDelaySeconds,
+            providedDelaySeconds: update.arrivalDelay, discrepancySeconds,
+          },
+        }));
+      }
+    }
     const classification = skipped ? 'stop_skipped' : 'reported_prediction';
     const evidenceKey = `${base}:stop:${stop.stopSequence}:${classification}`;
     operations.push(evidenceOperation({

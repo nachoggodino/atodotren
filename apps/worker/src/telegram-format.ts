@@ -257,7 +257,7 @@ function formatPilot(report: Extract<ReportResult, { kind: 'pilot' }>): string {
   const successRate = report.polls > 0 ? report.successfulPolls / report.polls : null;
   return [
     titleLine('🧪 Pilot progress'),
-    `<i>${escapeTelegramHtml(report.startedServiceDate ?? 'n/a')} → ${escapeTelegramHtml(report.latestServiceDate ?? 'n/a')} · ${report.serviceDays} service days</i>`,
+    `<i>${escapeTelegramHtml(report.startedServiceDate ?? 'n/a')} → ${escapeTelegramHtml(report.latestServiceDate ?? 'n/a')} · ${report.serviceDays} collected finalized days</i>`,
     '',
     '<b>Collection</b>',
     `${metricSignal(successRate, 0.99, 0.95)} Successful polls: <b>${percent(successRate)}</b> · ${report.successfulPolls.toLocaleString('en-GB')} / ${report.polls.toLocaleString('en-GB')}`,

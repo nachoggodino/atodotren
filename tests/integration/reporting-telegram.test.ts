@@ -6,7 +6,9 @@ import { join, resolve } from 'node:path';
 import test from 'node:test';
 
 import { migrateToLatest } from '@atodotren/db';
-import { Client } from 'pg';
+import { pilotReport } from '@atodotren/worker/reporting-operations';
+import { ReportingService } from '@atodotren/worker/reporting-service';
+import { Client, Pool } from 'pg';
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name];
@@ -212,6 +214,68 @@ void test('Milestone 5 reporting role and Telegram state stay least-privilege', 
       const samples = await telegram.query<{ database_bytes: string }>('SELECT database_bytes FROM operations.telegram_resource_sample');
       assert.equal(Number(samples.rows[0]?.database_bytes), 1000);
       await telegram.query('SELECT operations.telegram_prune_state(clock_timestamp())');
+    });
+
+    await t.test('pilot counts each verified service day and feed exactly once across algorithm versions', async () => {
+      const fixtureAdmin = new Client({ connectionString: adminDatabaseUrl });
+      const reportPool = new Pool({ connectionString: telegramDatabaseUrl, max: 2 });
+      await fixtureAdmin.connect();
+      try {
+        await fixtureAdmin.query(`
+          INSERT INTO operations.daily_feed_coverage (
+            service_date, feed_kind, poll_count, successful_poll_count, matched_madrid_count,
+            non_madrid_count, unmatched_count, invalid_count, evidence_changed_count,
+            response_bytes, source_checksum
+          ) VALUES
+            ('2026-08-20', 'trip_updates', 10, 9, 40, 0, 0, 0, 0, 100, repeat('a', 64)),
+            ('2026-08-20', 'vehicle_positions', 20, 18, 60, 0, 0, 0, 0, 200, repeat('a', 64)),
+            ('2026-08-21', 'trip_updates', 30, 25, 70, 0, 0, 0, 0, 300, repeat('a', 64)),
+            ('2026-08-22', 'trip_updates', 100, 100, 100, 0, 0, 0, 0, 1000, repeat('a', 64)),
+            ('2026-08-23', 'trip_updates', 200, 200, 200, 0, 0, 0, 0, 2000, repeat('a', 64))
+        `);
+        await fixtureAdmin.query(`
+          WITH verification AS (
+            INSERT INTO operations.verification_result (
+              scope_kind, service_date, aggregate_algorithm_version, passed
+            ) VALUES
+              ('service_day', '2026-08-20', 'aggregate-v1', true),
+              ('service_day', '2026-08-20', 'aggregate-v2', true),
+              ('service_day', '2026-08-21', 'aggregate-v1', true),
+              ('service_day', '2026-08-22', 'aggregate-v1', false)
+            RETURNING id, service_date, aggregate_algorithm_version, passed
+          )
+          INSERT INTO operations.service_day_finalization (
+            service_date, aggregate_algorithm_version, status, verification_id, finalized_at,
+            source_journey_count, source_stop_count, source_segment_count,
+            source_checksum, aggregate_checksum, schedule_contribution_checksum
+          )
+          SELECT service_date, aggregate_algorithm_version,
+            CASE WHEN passed THEN 'verified' ELSE 'failed' END, id, clock_timestamp(),
+            0, 0, 0, repeat('a', 64), repeat('a', 64), repeat('a', 64)
+          FROM verification
+        `);
+        const report = await pilotReport(new ReportingService(reportPool));
+        assert.deepEqual({
+          firstDate: report.startedServiceDate,
+          lastDate: report.latestServiceDate,
+          days: report.serviceDays,
+          polls: report.polls,
+          successfulPolls: report.successfulPolls,
+          matchedMadrid: report.matchedMadrid,
+          responseBytes: report.responseBytes,
+        }, {
+          firstDate: '2026-08-20',
+          lastDate: '2026-08-21',
+          days: 2,
+          polls: 60,
+          successfulPolls: 52,
+          matchedMadrid: 170,
+          responseBytes: 600,
+        });
+      } finally {
+        await reportPool.end();
+        await fixtureAdmin.end();
+      }
     });
 
     await t.test('single-consumer advisory lock excludes a second bot instance', async () => {
