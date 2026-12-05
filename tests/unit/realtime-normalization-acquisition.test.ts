@@ -107,6 +107,31 @@ void test('normalization labels far-future day-wrap predictions without discardi
   assert.equal(batch.matchedMadridCount, 1);
 });
 
+void test('normalization only labels predictions when both far-future and discrepancy thresholds are exceeded', () => {
+  const cases = [
+    { capturedAt: '2026-08-17T22:59:30Z', arrival: '2026-08-17T23:00:30Z', delay: 30 },
+    { capturedAt: '2026-08-17T22:59:30Z', arrival: '2026-08-17T23:00:30Z', delay: -86_370 },
+    { capturedAt: '2026-08-17T03:00:00Z', arrival: '2026-08-18T05:00:00Z', delay: 6 * 3600 },
+    { capturedAt: '2026-08-17T03:00:00Z', arrival: '2026-08-17T23:00:00Z', delay: -24 * 3600 },
+  ];
+  for (const scenario of cases) {
+    const capturedAt = new Date(scenario.capturedAt);
+    const arrivalTime = Math.floor(Date.parse(scenario.arrival) / 1000);
+    const tripFeed = decodeFeed(encodeRealtime([{
+      id: 'tu-no-anomaly', tripUpdate: {
+        trip: { tripId: '10T1', startDate: '20260817' },
+        timestamp: Math.floor(capturedAt.getTime() / 1000),
+        stopTimeUpdate: [{ stopSequence: 1, stopId: 'A', arrival: { time: arrivalTime, delay: scenario.delay } }],
+      },
+    }]), 'trip_updates');
+    const batch = normalizeFeed(tripFeed, capturedAt, staticIndex);
+    assert.ok(batch.operations.some((operation) => operation.kind === 'stop_evidence'));
+    assert.equal(batch.operations.some((operation) =>
+      operation.kind === 'quarantine' && operation.reasonCode === 'quality.arrival_time_far_future'), false,
+    JSON.stringify(scenario));
+  }
+});
+
 void test('bounded acquisition does not retry 4xx and retries one transient 5xx', async () => {
   let calls = 0;
   await assert.rejects(acquireFeed({ kind: 'trip_updates', url: 'http://localhost/feed', enabled: true }, {

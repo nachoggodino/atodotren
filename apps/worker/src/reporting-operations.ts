@@ -119,8 +119,11 @@ export async function pilotReport(reporting: ReportingService): Promise<PilotRep
       sum(successful_poll_count)::bigint AS successful_polls, sum(matched_madrid_count)::bigint AS matched_madrid,
       sum(response_bytes)::bigint AS response_bytes
       FROM operations.report_feed_coverage AS coverage
-      JOIN operations.report_finalization AS finalization USING (service_date)
-      WHERE finalization.status = 'verified'`),
+      WHERE EXISTS (
+        SELECT 1 FROM operations.report_finalization AS finalization
+        WHERE finalization.service_date = coverage.service_date
+          AND finalization.status = 'verified'
+      )`),
     reporting.pool.query<Record<string, unknown>>('SELECT * FROM operations.report_database_size LIMIT 1'),
     reporting.pool.query<Record<string, unknown>>(`SELECT sampled_at, database_bytes
       FROM operations.telegram_resource_sample

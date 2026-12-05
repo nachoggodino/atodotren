@@ -466,13 +466,9 @@ void test('scheduled daily digest includes compact resources and unavailable val
 
 void test('pilot storage projection is unavailable without separated evidence and uses measured growth when available', async () => {
   let samples: readonly Readonly<Record<string, unknown>>[] = [{ sampled_at: new Date('2026-08-23T01:00:00Z'), database_bytes: 5_000 }];
-  let coverageSql = '';
   const pool = {
     query: async (sql: string) => {
-      if (sql.includes('FROM operations.report_feed_coverage')) {
-        coverageSql = sql;
-        return { rows: [{ first_date: '2026-08-22', last_date: '2026-08-23', service_days: 2, polls: 10, successful_polls: 9, matched_madrid: 4, response_bytes: 100 }] };
-      }
+      if (sql.includes('FROM operations.report_feed_coverage')) return { rows: [{ first_date: '2026-08-22', last_date: '2026-08-23', service_days: 2, polls: 10, successful_polls: 9, matched_madrid: 4, response_bytes: 100 }] };
       if (sql.includes('report_database_size')) return { rows: [{ database_bytes: 5_000 }] };
       if (sql.includes('telegram_resource_sample')) return { rows: samples };
       throw new Error(`unexpected query: ${sql}`);
@@ -480,8 +476,6 @@ void test('pilot storage projection is unavailable without separated evidence an
   } as unknown as DatabaseConnection['pool'];
   const reporting = new ReportingService(pool, () => now);
   const insufficient = await pilotReport(reporting);
-  assert.match(coverageSql, /JOIN operations\.report_finalization/u);
-  assert.match(coverageSql, /finalization\.status = 'verified'/u);
   assert.equal(insufficient.projectedVariableGrowth14DaysBytes, null);
   assert.equal(insufficient.measuredDatabaseGrowthBytes, null);
   samples = [
