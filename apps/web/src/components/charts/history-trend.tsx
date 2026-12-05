@@ -9,22 +9,21 @@ import type { HistoryTrendPoint } from "@/lib/domain/history-analysis";
 import type { Messages } from "@/messages/types";
 import { CHART_LAYOUT } from "./config";
 
-type TrendMetric = "punctuality" | "mean" | "median" | "delayedStops";
+type TrendMetric = "punctuality" | "mean" | "median";
 
-const METRICS: readonly TrendMetric[] = ["punctuality", "mean", "median", "delayedStops"];
+const METRICS: readonly TrendMetric[] = ["punctuality", "mean", "median"];
 
 function metricValue(point: HistoryTrendPoint, metric: TrendMetric): number | null {
   if (metric === "punctuality") return point.punctuality === null ? null : Math.round(point.punctuality * 1000) / 10;
   if (metric === "mean") return point.meanDelaySeconds === null ? null : Math.round(point.meanDelaySeconds / 6) / 10;
-  if (metric === "median") return point.medianDelaySeconds === null ? null : Math.round(point.medianDelaySeconds / 6) / 10;
-  return point.delayedStops;
+  return point.medianDelaySeconds === null ? null : Math.round(point.medianDelaySeconds / 6) / 10;
 }
 
 export function HistoryTrend({ points, lang, messages }: { readonly points: readonly HistoryTrendPoint[]; readonly lang: Lang; readonly messages: Messages }) {
   const [metric, setMetric] = useState<TrendMetric>("mean");
   const copy = historyAnalysisCopy(lang);
   const crossesYear = new Set(points.map((point) => point.date.slice(0, 4))).size > 1;
-  const unit = metric === "punctuality" ? "%" : metric === "delayedStops" ? "" : "m";
+  const unit = metric === "punctuality" ? "%" : "m";
   const label = copy.trendMetrics[metric];
   const data = points.map((point) => ({
     date: formatHistoryDate(point.date, lang, crossesYear),
@@ -33,7 +32,7 @@ export function HistoryTrend({ points, lang, messages }: { readonly points: read
   }));
 
   return <div data-testid="explore-trend">
-    <div className="mb-4 flex w-fit max-w-full flex-wrap gap-1 rounded-xl border border-border bg-surface-strong p-1" role="radiogroup" aria-label={messages.history.trend}>
+    <div className="mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-xl border border-border bg-surface-strong p-1" role="radiogroup" aria-label={messages.history.trend}>
       {METRICS.map((option) => (
         <button
           aria-checked={metric === option}

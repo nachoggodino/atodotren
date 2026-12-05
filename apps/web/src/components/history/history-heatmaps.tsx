@@ -18,12 +18,12 @@ interface HeatmapConfig {
 
 const COMMON_METRICS: readonly HistoryHeatmapMetric[] = ["punctuality", "mean-delay", "median-delay", "cancellation-rate", "coverage"];
 const MINIMUM_SAMPLES = [10, 25, 50, 100] as const;
-const CHIP_CLASS = "h-7 rounded-full border border-border bg-surface px-2.5 text-[12px] font-semibold leading-none transition-[background-color,border-color,color,transform] active:scale-95";
+const CHIP_CLASS = "h-7 rounded-full border px-2.5 text-[12px] font-semibold leading-none transition-[background-color,border-color,color,transform] active:scale-95";
 const CHIP_SELECTED_CLASS = "border-[var(--landing-highlight)] bg-[var(--landing-highlight)] text-black";
 const GROUP_LABEL_CLASS = "mb-1.5 text-[13px] font-bold leading-none text-muted";
 
 function chipClass(selected: boolean): string {
-  return `${CHIP_CLASS}${selected ? ` ${CHIP_SELECTED_CLASS}` : ""}`;
+  return `${CHIP_CLASS} ${selected ? CHIP_SELECTED_CLASS : "border-border bg-surface"}`;
 }
 
 function HeatmapSkeleton() {
@@ -94,12 +94,12 @@ function HeatmapGrid({ data, metric, minimumSamples, lang }: { readonly data: Hi
 
   if (data.cells.length === 0) return <p className="border-y border-border py-8 text-sm text-muted">{historyAnalysisCopy(lang).noData}</p>;
 
-  return <div className="overflow-x-auto rounded-xl border border-border" data-testid="explore-heatmap-grid">
-    <div className="grid min-w-max gap-px bg-border" style={{ gridTemplateColumns: `minmax(7rem, 10rem) repeat(${xs.length}, minmax(3.75rem, 1fr))` }}>
+  return <div className="explore-table-frame" data-testid="explore-heatmap-grid">
+    <div className="grid min-w-max gap-px bg-border" style={{ gridTemplateColumns: `fit-content(10rem) repeat(${xs.length}, minmax(3.75rem, 1fr))` }}>
       <span className="bg-surface-strong" />
       {xs.map((x) => <strong className="bg-surface-strong px-2 py-2 text-center text-[11px]" key={x.key}>{axisLabel(data.xDimension, x.key, x.label, lang)}</strong>)}
       {ys.flatMap((y) => [
-        <strong className="sticky left-0 z-10 bg-surface-strong px-2 py-3 text-left text-[11px]" key={`label-${y.key}`}>{axisLabel(data.yDimension, y.key, y.label, lang)}</strong>,
+        <strong className="sticky left-0 z-10 min-w-0 max-w-[10rem] bg-surface-strong px-2 py-3 text-left text-[11px] [overflow-wrap:anywhere]" key={`label-${y.key}`}>{axisLabel(data.yDimension, y.key, y.label, lang)}</strong>,
         ...xs.map((x) => {
           const cell = byCell.get(`${y.key}:${x.key}`);
           const eligible = cell !== undefined && cell.observed >= minimumSamples;
@@ -285,7 +285,7 @@ export function HistoryHeatmaps({
             </div>
           </div>
           <div className="mt-3 flex justify-end">
-            <button aria-label={copy.customize} className="grid size-7 place-items-center rounded-full text-[var(--landing-highlight)] transition-[background-color,transform] hover:bg-muted-soft active:scale-90" onClick={apply} type="button"><CircleArrowRight className="size-4" /></button>
+            <button className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-[var(--landing-highlight)] px-4 text-sm font-bold text-black transition-[opacity,transform] hover:opacity-90 active:scale-95" onClick={apply} type="button">{copy.apply}<CircleArrowRight aria-hidden="true" className="size-5" /></button>
           </div>
         </Ariakit.Popover>
       </Ariakit.PopoverProvider>

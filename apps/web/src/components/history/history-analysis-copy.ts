@@ -3,9 +3,10 @@ import type { HistoryHeatmapMetric, HistoryHeatmapType } from "@/lib/domain/hist
 
 const copy = {
   es: {
-    delayedStops: "Paradas retrasadas",
     heatmaps: "Heatmaps",
     customize: "Personalizar",
+    apply: "Aplicar",
+    sample: "muestra",
     customizeHeatmap: "Personalizar heatmap",
     heatmapType: "Tipo de heatmap",
     metric: "Métrica",
@@ -23,7 +24,6 @@ const copy = {
       punctuality: "Puntualidad",
       mean: "Media",
       median: "Mediana",
-      delayedStops: "Paradas retrasadas",
     },
     heatmapTypes: {
       "hour-weekday": "Hora × día",
@@ -45,9 +45,10 @@ const copy = {
     weekdays: ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"] as const,
   },
   en: {
-    delayedStops: "Delayed stops",
     heatmaps: "Heatmaps",
     customize: "Customize",
+    apply: "Apply",
+    sample: "sample",
     customizeHeatmap: "Customize heatmap",
     heatmapType: "Heatmap type",
     metric: "Metric",
@@ -65,7 +66,6 @@ const copy = {
       punctuality: "Punctuality",
       mean: "Mean",
       median: "Median",
-      delayedStops: "Delayed stops",
     },
     heatmapTypes: {
       "hour-weekday": "Hour × weekday",
@@ -90,4 +90,9 @@ const copy = {
 
 export function historyAnalysisCopy(lang: Lang) {
   return copy[lang];
+}
+
+export function formatHistorySampleCount(count: number, lang: Lang): string {
+  const labels = historyAnalysisCopy(lang);
+  return `${count} ${count === 1 ? labels.sample : labels.samples}`;
 }

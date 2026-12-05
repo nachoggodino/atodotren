@@ -6,14 +6,15 @@ test("Explore trend switches metrics locally without changing the page filters",
   const trend = page.getByTestId("explore-trend");
   const mean = trend.getByRole("radio", { name: "Media", exact: true });
   const punctuality = trend.getByRole("radio", { name: "Puntualidad", exact: true });
-  const delayedStops = trend.getByRole("radio", { name: "Paradas retrasadas", exact: true });
+  const median = trend.getByRole("radio", { name: "Mediana", exact: true });
+  await expect(trend.getByRole("radio")).toHaveCount(3);
 
   await expect(mean).toHaveAttribute("aria-checked", "true");
   await punctuality.click();
   await expect(punctuality).toHaveAttribute("aria-checked", "true");
   await expect(mean).toHaveAttribute("aria-checked", "false");
-  await delayedStops.click();
-  await expect(delayedStops).toHaveAttribute("aria-checked", "true");
+  await median.click();
+  await expect(median).toHaveAttribute("aria-checked", "true");
   expect(page.url()).toBe(originalUrl);
 });
 
@@ -35,7 +36,7 @@ test("Explore heatmaps lazy-load and only refetch when their data scope changes"
   let popover = page.getByRole("heading", { name: "Personalizar heatmap", exact: true }).locator("..");
   await popover.getByRole("radio", { name: "Puntualidad", exact: true }).click();
   await popover.getByRole("radio", { name: "50", exact: true }).click();
-  await popover.getByRole("button", { name: "Personalizar", exact: true }).click();
+  await popover.getByRole("button", { name: "Aplicar", exact: true }).click();
   await expect(section).toContainText("Hora × día · Puntualidad");
   await expect.poll(() => heatmapRequests).toBe(1);
 
@@ -44,7 +45,7 @@ test("Explore heatmaps lazy-load and only refetch when their data scope changes"
   await popover.getByRole("radio", { name: "Estación × hora", exact: true }).click();
   await expect(popover.getByRole("radio", { name: "C1", exact: true })).toBeVisible();
   await popover.getByRole("radio", { name: "C1", exact: true }).click();
-  await popover.getByRole("button", { name: "Personalizar", exact: true }).click();
+  await popover.getByRole("button", { name: "Aplicar", exact: true }).click();
   await expect(section.getByTestId("explore-heatmap-grid")).toBeVisible();
   await expect(section).toContainText("Estación × hora · Puntualidad");
   await expect.poll(() => heatmapRequests).toBe(2);
