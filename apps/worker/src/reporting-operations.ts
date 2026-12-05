@@ -118,7 +118,12 @@ export async function pilotReport(reporting: ReportingService): Promise<PilotRep
       count(DISTINCT service_date)::int AS service_days, sum(poll_count)::bigint AS polls,
       sum(successful_poll_count)::bigint AS successful_polls, sum(matched_madrid_count)::bigint AS matched_madrid,
       sum(response_bytes)::bigint AS response_bytes
-      FROM operations.report_feed_coverage`),
+      FROM operations.report_feed_coverage AS coverage
+      WHERE EXISTS (
+        SELECT 1 FROM operations.report_finalization AS finalization
+        WHERE finalization.service_date = coverage.service_date
+          AND finalization.status = 'verified'
+      )`),
     reporting.pool.query<Record<string, unknown>>('SELECT * FROM operations.report_database_size LIMIT 1'),
     reporting.pool.query<Record<string, unknown>>(`SELECT sampled_at, database_bytes
       FROM operations.telegram_resource_sample
@@ -130,7 +135,7 @@ export async function pilotReport(reporting: ReportingService): Promise<PilotRep
   const serviceDays = numberValue(row.service_days);
   const growth = measuredGrowth(sampleResult.rows);
   return {
-    ...reportBase(now), kind: 'pilot', source: 'finalized_feed_coverage+database_size+resource_samples', precision: 'bounded aggregate and hourly numeric samples',
+    ...reportBase(now), kind: 'pilot', source: 'verified_finalized_feed_coverage+database_size+resource_samples', precision: 'bounded aggregate and hourly numeric samples',
     startedServiceDate: row.first_date === null || row.first_date === undefined ? null : displayScalar(row.first_date),
     latestServiceDate: row.last_date === null || row.last_date === undefined ? null : displayScalar(row.last_date),
     serviceDays,
@@ -231,5 +236,5 @@ export function formatReportText(report: ReportResult): string {
   const projected = report.projectedVariableGrowth14DaysBytes === null
     ? 'projection unavailable'
     : `projected variable growth (14d) +${report.projectedVariableGrowth14DaysBytes} B`;
-  return `Pilot: ${report.startedServiceDate ?? 'n/a'} → ${report.latestServiceDate ?? 'n/a'} (${report.serviceDays} service days)\nPolls ${report.polls}, successful ${report.successfulPolls}, matched Madrid ${report.matchedMadrid}, response bytes ${report.responseBytes}\nStorage: current total ${report.databaseBytes ?? 'unavailable'} B; ${measured}; ${projected}. Projection excludes future static-feed and index changes.`;
+  return `Pilot: ${report.startedServiceDate ?? 'n/a'} → ${report.latestServiceDate ?? 'n/a'} (${report.serviceDays} collected finalized service days)\nPolls ${report.polls}, successful ${report.successfulPolls}, matched Madrid ${report.matchedMadrid}, response bytes ${report.responseBytes}\nStorage: current total ${report.databaseBytes ?? 'unavailable'} B; ${measured}; ${projected}. Projection excludes future static-feed and index changes.`;
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { WebServerConfig } from "@/lib/server/config";
 import { createPostgresAdapter } from "@/lib/server/postgres-adapter";
 import type { PostgresClient, RawPostgresRow } from "@/lib/server/postgres/client";
@@ -128,6 +128,12 @@ describe("PostgreSQL domain mapping", () => {
       if (text.includes("api.recent_line_matrix")) return Array.from({ length: 6000 }, () => ({}));
       throw new Error(`Unexpected query: ${text}`);
     }));
-    await expect(adapter.matrix("c1", "2026-08-24")).resolves.toEqual({ status: "failed", reason: "result-too-large" });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
+      await expect(adapter.matrix("c1", "2026-08-24")).resolves.toEqual({ status: "failed", reason: "result-too-large" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -31,7 +31,7 @@ function wallEpoch(parts: readonly number[]): number {
     parts[3] ?? 0, parts[4] ?? 0, parts[5] ?? 0);
 }
 
-function serviceInstantSeconds(serviceDate: string, seconds: number, cache?: ServiceInstantCache): number {
+export function serviceInstantSeconds(serviceDate: string, seconds: number, cache?: ServiceInstantCache): number {
   const cacheKey = `${serviceDate}\0${seconds}`;
   const cached = cache?.get(cacheKey);
   if (cached !== undefined) return cached;

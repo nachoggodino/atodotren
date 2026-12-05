@@ -122,7 +122,7 @@ export async function executeMilestone5Cli(
       stdout.write(reportUsage);
       return 0;
     }
-    return await runReport(options, dependencies);
+    return await runReport(options, withoutLegacyTelegram(dependencies));
   } catch (error) {
     if (error instanceof Milestone5UsageError || error instanceof RangeError) {
       stderr.write(`${error.message}\n\n${reportUsage}`);
