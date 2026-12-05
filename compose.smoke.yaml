@@ -4,6 +4,7 @@ services:
     entrypoint: ["node", "apps/worker/dist/fake-feed-server.js"]
     environment:
       FAKE_FEED_PORT: 4010
+      FAKE_FEED_SERVICE_DATE: "${FAKE_FEED_SERVICE_DATE:?run scripts/compose-smoke.sh}"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:4010/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 1s
@@ -34,7 +35,7 @@ services:
       GTFS_STATIC_REQUIRED_LINE_CODES: C-1
       GTFS_STATIC_REQUIRED_STATION_IDS: atocha,aeropuerto-t4
     volumes:
-      - ./tests/fixtures/gtfs-static/representative.zip:/fixtures/representative-madrid.zip:ro
+      - "${SMOKE_STATIC_FIXTURE:?run scripts/compose-smoke.sh}:/fixtures/representative-madrid.zip:ro"
 
   worker:
     command: ["ingest"]
