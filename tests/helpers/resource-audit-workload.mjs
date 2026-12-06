@@ -8,7 +8,7 @@ import { OutageSpool, runIngest, protobufTypes } from '@atodotren/gtfs-realtime'
 import { buildTransferFixture, cycles, cycleMs, endpoints, feedFor, tripCount, stopsPerTrip } from './database-transfer-workload.mjs';
 
 export const workloadVersion = 1;
-export { cycles, cycleMs, tripCount, stopsPerTrip };
+export { buildTransferFixture, cycles, cycleMs, tripCount, stopsPerTrip };
 
 export function localAuditUrl(name) {
   const url = new URL(process.env[name] ?? '');
@@ -40,8 +40,8 @@ export function shiftDate(date, days) {
   return new Date(Date.parse(date + 'T12:00:00Z') + days * 86_400_000).toISOString().slice(0, 10);
 }
 
-export async function importFixture(pool, directory, variant = '') {
-  const path = await buildTransferFixture(directory, variant);
+export async function importFixture(pool, directory, variant = '', fixturePath) {
+  const path = fixturePath ?? await buildTransferFixture(directory, variant);
   const result = await importStaticFeed({
     pool, source: { kind: 'file', path }, temporaryDirectory: directory,
     mapping: { ...renfeMadridMapping,

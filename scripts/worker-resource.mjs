@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { arch, cpus } from 'node:os';
-import { prepareDatabase, workerPool, importFixture, prepareFeeds, runAuditIngest, shiftDate, writeAuditReport,
+import { prepareDatabase, workerPool, importFixture, buildTransferFixture, prepareFeeds, runAuditIngest, shiftDate, writeAuditReport,
   workloadVersion, cycles, tripCount, stopsPerTrip } from '../tests/helpers/resource-audit-workload.mjs';
 
 const run = promisify(execFile);
@@ -33,6 +33,7 @@ async function child(name, date) {
     // Pre-encode protobufs outside the measured CPU interval. The real worker
     // still acquires, decodes, matches, normalizes, compresses and persists them.
     const workload = spec && prepareFeeds({ ...spec, date });
+    const fixturePath = name === 'static-import' ? await buildTransferFixture(directory) : undefined;
     globalThis.gc();
     const before = memory();
     const startCpu = process.cpuUsage();
@@ -49,7 +50,7 @@ async function child(name, date) {
       peak = Object.fromEntries(Object.keys(m).map(k => [k,Math.max(peak[k],m[k])]));
       return m;
     }
-    const result = name === 'static-import' ? await importFixture(pool, directory) :
+    const result = name === 'static-import' ? await importFixture(pool, directory, '', fixturePath) :
       await runAuditIngest({ pool, directory, label: name, workload,
         onPoll: fields => {
           polls += 1;
