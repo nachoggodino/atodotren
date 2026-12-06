@@ -120,6 +120,7 @@ function fixtureLandingOverview(scenario: FixtureScenario): LandingOverviewRespo
 export function createFixtureAdapter(rawScenario: string): PublicDataAdapter {
   const scenario: FixtureScenario = isFixtureScenario(rawScenario) ? rawScenario : "healthy";
   return {
+    async lineCatalog() { return fixtureLines; },
     async search(query) {
       failSource(scenario);
       if (scenario === "empty-search") return [];

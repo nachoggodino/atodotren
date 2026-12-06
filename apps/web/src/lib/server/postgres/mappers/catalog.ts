@@ -3,14 +3,12 @@ import { fallbackLineColor } from "@/lib/domain/network";
 import type { LineCatalogRow, StationCatalogRow, TopologyRow } from "../row-parser";
 
 export function lineFromCatalogRow(row: LineCatalogRow): LineRef {
-  const rawColor = row.color?.replace(/^#/, "") ?? "";
-  const color = /^[0-9a-f]{6}$/i.test(rawColor) ? `#${rawColor}` : fallbackLineColor(row.slug);
   return {
     id: `line-${row.slug}`,
     slug: row.slug,
     code: row.publicCode,
     name: { es: row.nameEs, en: row.nameEn },
-    color,
+    color: fallbackLineColor(row.slug),
   };
 }
 

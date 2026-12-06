@@ -11,13 +11,15 @@ import { createLandingRepository } from "./landing-repository";
 import { createLiveRepository } from "./live-repository";
 import { createMatrixRepository } from "./matrix-repository";
 import { createMetadataRepository } from "./metadata-repository";
+import { createStaticVersion } from "./static-version";
 import { createTopologyRepository } from "./topology-repository";
 
 export function createPostgresAdapter(config: WebServerConfig, clientOverride?: PostgresClient): PublicDataAdapter {
   const client = clientOverride ?? createPostgresClient(config);
-  const catalog = createCatalogRepository(client);
+  const version = createStaticVersion(client);
+  const catalog = createCatalogRepository(client, version);
   const metadata = createMetadataRepository(client);
-  const topology = createTopologyRepository(client);
+  const topology = createTopologyRepository(client, version);
   const live = createLiveRepository(client, catalog, metadata, topology);
   const landing = createLandingRepository(client, live);
   const history = createHistoryRepository(client, catalog, metadata, topology);
@@ -26,6 +28,7 @@ export function createPostgresAdapter(config: WebServerConfig, clientOverride?: 
   const matrix = createMatrixRepository(client, catalog, metadata, topology);
 
   return {
+    lineCatalog: () => catalog.lines(),
     search: (query) => catalog.search(query),
     landingOverview: () => landing.overview(),
     liveNetwork: () => live.network(),

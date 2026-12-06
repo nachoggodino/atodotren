@@ -110,6 +110,7 @@ describe("PostgreSQL domain mapping", () => {
       if (text.includes("api.history_station_hour")) return [];
       if (text.includes("api.live_health")) return [];
       if (text.includes("api.upcoming_station_live_vehicle")) return [];
+      if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog")) return [];
       if (text.includes("api.service_day_state")) return [];
       throw new Error(`Unexpected query: ${text}`);
@@ -198,6 +199,7 @@ describe("PostgreSQL domain mapping", () => {
 
   it("detects the matrix public-contract hard bound instead of treating 6000 rows as complete", async () => {
     const adapter = createPostgresAdapter(config, client(async (text) => {
+      if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog")) return [{ slug: "c1", public_code: "C1", name_es: "C1", name_en: "C1", color: "5aa1d8" }];
       if (text.includes("api.recent_line_matrix")) return Array.from({ length: 6000 }, () => ({}));
       throw new Error(`Unexpected query: ${text}`);
@@ -227,6 +229,7 @@ describe("PostgreSQL domain mapping", () => {
     }));
   async function loadMatrix(scheduledRows: RawPostgresRow[], staticRows: RawPostgresRow[], date = "2026-08-24") {
     const query = vi.fn(async (text: string) => {
+      if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog")) return [{ slug: "c1", public_code: "C1", name_es: "C1", name_en: "C1", color: "5aa1d8" }];
       if (text.includes("api.recent_line_matrix")) return scheduledRows;
       if (text.includes("api.schematic_pattern_stop")) return staticRows;

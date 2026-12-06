@@ -338,7 +338,8 @@ function postgresHarness(): AdapterHarness {
           if (text.includes("api.history_network_day")) return [aggregateRow(date, scenario)];
           if (text.includes("api.history_line_day")) return [{ line_slug: "c1", ...aggregateRow(date, scenario) }];
           if (text.includes("api.history_station_hour")) return [{ line_slug: "c1", scheduled_hour: 8, ...aggregateRow(date, scenario) }];
-          if (text.includes("api.line_catalog")) {
+          if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
+      if (text.includes("api.line_catalog")) {
             const slug = typeof values[1] === "string" ? values[1] : null;
             return slug === null || slug === "c1" ? [lineRow("c1")] : [];
           }

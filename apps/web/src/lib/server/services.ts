@@ -16,6 +16,10 @@ function scenarioKey(scenario: string | undefined): string {
   return effectiveFixtureScenario(scenario) ?? "production";
 }
 
+export async function getLineCatalog(scenario?: string) {
+  return (await getDataAdapter(scenario)).lineCatalog();
+}
+
 export async function searchCatalog(query: string, scenario?: string) {
   const normalized = query.trim().slice(0, 100);
   if (normalized === "") return [];
@@ -84,8 +88,7 @@ export async function getHistoryHeatmap(request: HistoryHeatmapRequest, scenario
 export async function getLineDirections(slug: string, scenario?: string) {
   const normalized = slug.trim().toLowerCase();
   const adapter = await getDataAdapter(scenario);
-  return getCached(cacheKey(["history-analysis", "directions", normalized, scenarioKey(scenario)]), CATALOG_CACHE_SECONDS, () =>
-    adapter.lineDirections === undefined ? Promise.resolve(fixtureLineDirections(normalized)) : adapter.lineDirections(normalized));
+  return adapter.lineDirections === undefined ? fixtureLineDirections(normalized) : adapter.lineDirections(normalized);
 }
 
 export async function getMatrix(lineSlug: string, serviceDate: string, scenario?: string): Promise<MatrixResult> {

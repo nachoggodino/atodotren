@@ -3,6 +3,8 @@ import { DataContractError } from "@/lib/domain/errors";
 import { MADRID_NETWORK } from "@/lib/domain/network";
 import { SEARCH_RESULT_LIMIT } from "@/lib/domain/search";
 import type { PostgresClient } from "./client";
+import { createCache, cacheKey } from "../cache";
+import { STATIC_CATALOG_TTL_SECONDS, type StaticVersion } from "./static-version";
 import { lineFromCatalogRow, stationFromCatalogRow } from "./mappers/catalog";
 import { parseLineCatalogRow, parseSearchRow, parseStationCatalogRow } from "./row-parser";
 
@@ -13,24 +15,25 @@ export interface CatalogRepository {
   search(query: string): Promise<readonly SearchResult[]>;
 }
 
-export function createCatalogRepository(client: PostgresClient): CatalogRepository {
+export function createCatalogRepository(client: PostgresClient, version: StaticVersion): CatalogRepository {
+  const cached = createCache();
   async function lines(): Promise<readonly LineRef[]> {
-    const rows = await client.query(
+    const versions = await version();
+    return cached(cacheKey(["lines", versions]), STATIC_CATALOG_TTL_SECONDS, async () => {
+      const rows = await client.query(
       "SELECT * FROM api.line_catalog WHERE network_slug = $1 ORDER BY display_order, public_code",
       [MADRID_NETWORK.slug],
     );
-    return rows.map(parseLineCatalogRow).map(lineFromCatalogRow);
+      return rows.map(parseLineCatalogRow).map(lineFromCatalogRow);
+    });
   }
 
   return {
     lines,
     async line(slug) {
-      const rows = await client.query(
-        "SELECT * FROM api.line_catalog WHERE network_slug = $1 AND slug = $2",
-        [MADRID_NETWORK.slug, slug],
-      );
-      if (rows.length > 1) throw new DataContractError("api.line_catalog", `duplicate line slug ${slug}`);
-      return rows[0] === undefined ? null : lineFromCatalogRow(parseLineCatalogRow(rows[0]));
+      const matches = (await lines()).filter((line) => line.slug === slug);
+      if (matches.length > 1) throw new DataContractError("api.line_catalog", `duplicate line slug ${slug}`);
+      return matches[0] ?? null;
     },
     async station(slug) {
       const rows = await client.query(

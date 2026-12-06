@@ -1,7 +1,8 @@
-import type { DirectionDescriptor, HistoryFilters, HistoryResponse, LandingOverviewResponse, LiveContextResponse, LiveNetworkResponse, LiveStationResponse, MatrixResult, SearchResult, TrainDetail } from "@/lib/domain/contracts";
+import type { DirectionDescriptor, HistoryFilters, HistoryResponse, LandingOverviewResponse, LineRef, LiveContextResponse, LiveNetworkResponse, LiveStationResponse, MatrixResult, SearchResult, TrainDetail } from "@/lib/domain/contracts";
 import type { HistoryAnalysisContext, HistoryHeatmapRequest, HistoryHeatmapResponse, HistoryTrendPoint } from "@/lib/domain/history-analysis";
 
 export interface PublicDataAdapter {
+  lineCatalog(): Promise<readonly LineRef[]>;
   search(query: string): Promise<readonly SearchResult[]>;
   landingOverview(): Promise<LandingOverviewResponse>;
   liveNetwork(): Promise<LiveNetworkResponse>;
