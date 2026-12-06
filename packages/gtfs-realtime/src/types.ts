@@ -94,6 +94,18 @@ export interface StaticStop {
   readonly arrivalSeconds?: number | undefined;
 }
 
+export interface StaticServiceCalendar {
+  readonly startDate: string | null;
+  readonly endDate: string | null;
+  readonly weekdays: readonly boolean[];
+  readonly exceptions: Readonly<Record<string, number>>;
+}
+
+export interface StaticVersionIdentity {
+  readonly activeFeedVersionId: string;
+  readonly previousFeedVersionId?: string | undefined;
+}
+
 export interface StaticTripCandidate {
   readonly feedVersionId: string;
   readonly versionPosition: 'active' | 'previous';
@@ -107,14 +119,12 @@ export interface StaticTripCandidate {
   readonly shapeId?: string | undefined;
   readonly stops: readonly StaticStop[];
   readonly serviceDates?: ReadonlySet<string> | undefined;
+  readonly serviceCalendar?: StaticServiceCalendar | undefined;
 }
 
 export interface StaticMatchIndex {
   readonly candidates: readonly StaticTripCandidate[];
-  readonly versionIdentity?: {
-    readonly activeFeedVersionId: string;
-    readonly previousFeedVersionId?: string | undefined;
-  } | undefined;
+  readonly versionIdentity?: StaticVersionIdentity | undefined;
   readonly knownNationalTripIds?: ReadonlySet<string> | undefined;
   readonly alertRoutes?: ReadonlyMap<string, { readonly feedVersionId: string; readonly lineId: string }> | undefined;
   readonly alertStops?: ReadonlyMap<string, { readonly feedVersionId: string; readonly stationId: string }> | undefined;

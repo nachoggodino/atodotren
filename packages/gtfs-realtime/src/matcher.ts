@@ -5,6 +5,8 @@ import type {
   StaticMatchIndex,
   StaticStop,
   StaticTripCandidate,
+  StaticServiceCalendar,
+  StaticVersionIdentity,
   TripDescriptor,
 } from './types.js';
 import {
@@ -215,22 +217,34 @@ interface CandidateRow {
   readonly exceptions: Record<string, number> | null;
 }
 
-function serviceRuns(row: CandidateRow, date: string): boolean {
-  const exception = row.exceptions?.[date];
+function serviceRuns(calendar: StaticServiceCalendar, date: string): boolean {
+  const exception = calendar.exceptions[date];
   if (exception !== undefined) return exception === 1;
-  if (row.start_date === null || row.end_date === null || date < row.start_date || date > row.end_date) return false;
-  const day = new Date(`${date}T12:00:00Z`).getUTCDay();
-  return [row.sunday, row.monday, row.tuesday, row.wednesday, row.thursday, row.friday, row.saturday][day] ?? false;
+  if (calendar.startDate === null || calendar.endDate === null || date < calendar.startDate || date > calendar.endDate) return false;
+  return calendar.weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? false;
 }
 
-export async function loadStaticMatchIndex(
-  pool: Pool,
+export function projectStaticMatchIndex(
+  index: StaticMatchIndex,
   descriptors: readonly TripDescriptor[],
-  alertRouteIds: readonly string[] = [],
-  alertStopIds: readonly string[] = [],
-  inferenceDates: readonly string[] = [],
-): Promise<StaticMatchIndex> {
-  const versionResult = await pool.query<{
+  inferenceDates: readonly string[],
+): StaticMatchIndex {
+  const dates = [...new Set([...inferenceDates, ...descriptors.flatMap((descriptor) => {
+    const date = normalizedDate(descriptor.startDate);
+    return date === undefined ? [] : [date];
+  })])];
+  return {
+    ...index,
+    candidates: index.candidates.map((candidate) => {
+      const calendar = candidate.serviceCalendar;
+      if (calendar === undefined) return candidate;
+      return { ...candidate, serviceDates: dates.length === 0 ? undefined : new Set(dates.filter((date) => serviceRuns(calendar, date))) };
+    }),
+  };
+}
+
+export async function readStaticMatchVersion(pool: Pool): Promise<StaticVersionIdentity> {
+  const result = await pool.query<{
     active_feed_version_id: string;
     previous_feed_version_id: string | null;
   }>(`
@@ -239,14 +253,26 @@ export async function loadStaticMatchIndex(
     FROM gtfs_static.current_feed_version
     WHERE network_slug = 'madrid'
   `);
-  const version = versionResult.rows[0];
+  const version = result.rows[0];
   if (version === undefined) throw new Error('No active Madrid static version is available');
-  const versionIdentity = {
+  return {
     activeFeedVersionId: version.active_feed_version_id,
     ...(version.previous_feed_version_id === null ? {} : {
       previousFeedVersionId: version.previous_feed_version_id,
     }),
   };
+}
+
+export async function loadStaticMatchIndex(
+  pool: Pool,
+  descriptors: readonly TripDescriptor[],
+  alertRouteIds: readonly string[] = [],
+  alertStopIds: readonly string[] = [],
+  inferenceDates: readonly string[] = [],
+  pinnedVersion?: StaticVersionIdentity,
+): Promise<StaticMatchIndex> {
+  const versionIdentity = pinnedVersion ?? await readStaticMatchVersion(pool);
+  const versions = [versionIdentity.activeFeedVersionId, versionIdentity.previousFeedVersionId ?? null];
   const tripIds = [...new Set(descriptors.flatMap((descriptor) => descriptor.tripId === undefined ? [] : [descriptor.tripId]))];
   // Exact IDs and fallback identities are independent: the previous version may
   // match a route/time even when the active version has an exact trip ID.
@@ -258,23 +284,14 @@ export async function loadStaticMatchIndex(
     }
   }
   const fallback = [...fallbackKeys.values()];
-  const requestedDates = [...new Set([...inferenceDates, ...descriptors.flatMap((descriptor) => {
-    const date = normalizedDate(descriptor.startDate);
-    return date === undefined ? [] : [date];
-  })])];
   if (tripIds.length === 0 && fallback.length === 0 && alertRouteIds.length === 0 && alertStopIds.length === 0) {
     return { candidates: [], versionIdentity };
   }
   const result = tripIds.length === 0 && fallback.length === 0 ? { rows: [] as CandidateRow[] } : await pool.query<CandidateRow>(`
     WITH versions AS (
-      SELECT current.id, 'active'::text AS version_position
-      FROM gtfs_static.current_feed_version AS current
-      WHERE current.network_slug = 'madrid'
+      SELECT $4::bigint AS id, 'active'::text AS version_position
       UNION ALL
-      SELECT previous.id, 'previous'::text
-      FROM gtfs_static.current_feed_version AS current
-      JOIN gtfs_static.feed_version AS previous ON previous.id = current.previous_feed_version_id
-      WHERE current.network_slug = 'madrid'
+      SELECT $5::bigint, 'previous'::text WHERE $5::bigint IS NOT NULL
     )
     SELECT
       trip.feed_version_id::text, versions.version_position,
@@ -318,19 +335,15 @@ export async function loadStaticMatchIndex(
         AND requested.first_seconds = COALESCE(first_stop.departure_seconds, first_stop.arrival_seconds)
     )
     ORDER BY versions.version_position, trip.trip_id, stop_time.stop_sequence
-  `, [tripIds, fallback.map((key) => key.routeId), fallback.map((key) => key.seconds)]);
+  `, [tripIds, fallback.map((key) => key.routeId), fallback.map((key) => key.seconds), ...versions]);
 
   const targetResult = await pool.query<{
     kind: 'route' | 'stop'; source_id: string; feed_version_id: string; stable_id: string;
   }>(`
     WITH versions AS (
-      SELECT current.id, 0 AS preference
-      FROM gtfs_static.current_feed_version AS current WHERE current.network_slug = 'madrid'
+      SELECT $3::bigint AS id, 0 AS preference
       UNION ALL
-      SELECT previous.id, 1
-      FROM gtfs_static.current_feed_version AS current
-      JOIN gtfs_static.feed_version AS previous ON previous.id = current.previous_feed_version_id
-      WHERE current.network_slug = 'madrid'
+      SELECT $4::bigint, 1 WHERE $4::bigint IS NOT NULL
     ), targets AS (
       SELECT 'route'::text AS kind, mapping.route_id AS source_id,
         mapping.feed_version_id::text, mapping.line_id::text AS stable_id, versions.preference
@@ -344,7 +357,7 @@ export async function loadStaticMatchIndex(
     )
     SELECT DISTINCT ON (kind, source_id) kind, source_id, feed_version_id, stable_id
     FROM targets ORDER BY kind, source_id, preference
-  `, [alertRouteIds, alertStopIds]);
+  `, [alertRouteIds, alertStopIds, ...versions]);
 
   const grouped = new Map<string, { row: CandidateRow; stops: StaticStop[] }>();
   for (const row of result.rows) {
@@ -362,7 +375,7 @@ export async function loadStaticMatchIndex(
     if (row.kind === 'route') alertRoutes.set(row.source_id, { feedVersionId: row.feed_version_id, lineId: row.stable_id });
     else alertStops.set(row.source_id, { feedVersionId: row.feed_version_id, stationId: row.stable_id });
   }
-  return {
+  return projectStaticMatchIndex({
     versionIdentity,
     candidates: [...grouped.values()].map(({ row, stops }) => ({
       feedVersionId: row.feed_version_id,
@@ -376,9 +389,13 @@ export async function loadStaticMatchIndex(
       servicePatternId: row.service_pattern_id,
       ...(row.shape_id === null ? {} : { shapeId: row.shape_id }),
       stops,
-      ...(requestedDates.length === 0 ? {} : { serviceDates: new Set(requestedDates.filter((date) => serviceRuns(row, date))) }),
+      serviceCalendar: {
+        startDate: row.start_date, endDate: row.end_date,
+        weekdays: [row.sunday, row.monday, row.tuesday, row.wednesday, row.thursday, row.friday, row.saturday],
+        exceptions: row.exceptions ?? {},
+      },
     })),
     alertRoutes,
     alertStops,
-  };
+  }, descriptors, inferenceDates);
 }

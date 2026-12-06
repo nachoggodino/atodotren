@@ -3,7 +3,8 @@ import type { Pool } from 'pg';
 import { acquireFeed, FeedAcquisitionError, type FeedEndpoint } from './acquisition.js';
 import { emitHeartbeat, IncidentTracker, PostgresIncidentStore, type AlertTransport } from './alerts.js';
 import { decodeFeed, FeedDecodeError } from './decoder.js';
-import { loadStaticMatchIndex } from './matcher.js';
+import type { loadStaticMatchIndex } from './matcher.js';
+import { mergeStaticMatchIndex, StaticMatchCache } from './static-cache.js';
 import { checksum, inferenceServiceDates, normalizeFeed } from './normalize.js';
 import { persistBatch, updateIngestHealth } from './persistence.js';
 import { replaySpool } from './spool.js';
@@ -72,23 +73,6 @@ function delay(milliseconds: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
 
-export function mergeStaticMatchIndex(previous: StaticMatchIndex | undefined, current: StaticMatchIndex): StaticMatchIndex {
-  if (previous?.versionIdentity !== undefined && current.versionIdentity !== undefined && (
-    previous.versionIdentity.activeFeedVersionId !== current.versionIdentity.activeFeedVersionId ||
-    previous.versionIdentity.previousFeedVersionId !== current.versionIdentity.previousFeedVersionId
-  )) return current;
-  const candidates = new Map<string, StaticMatchIndex['candidates'][number]>();
-  for (const candidate of [...(previous?.candidates ?? []), ...current.candidates]) {
-    candidates.set(`${candidate.feedVersionId}\0${candidate.tripId}`, candidate);
-  }
-  return {
-    ...(current.versionIdentity === undefined ? {} : { versionIdentity: current.versionIdentity }),
-    candidates: [...candidates.values()],
-    alertRoutes: new Map([...(previous?.alertRoutes ?? []), ...(current.alertRoutes ?? [])]),
-    alertStops: new Map([...(previous?.alertStops ?? []), ...(current.alertStops ?? [])]),
-  };
-}
-
 function descriptorsForFeed(feed: ReturnType<typeof decodeFeed>): {
   descriptors: TripDescriptor[]; routes: string[]; stops: string[];
 } {
@@ -135,7 +119,7 @@ export async function runIngest(options: IngestRunOptions): Promise<IngestRunRep
     store: new PostgresIncidentStore(options.pool), transports, now,
     ...(options.onEvent === undefined ? {} : { onEvent: options.onEvent }),
   });
-  const loadStaticIndex = options.loadStaticIndex ?? loadStaticMatchIndex;
+  const cache = new StaticMatchCache(options.pool);
   const maximumCycles = options.cycles ?? Number.POSITIVE_INFINITY;
   let lastAlertPoll = 0;
   let staticCache: StaticMatchIndex | undefined;
@@ -203,16 +187,15 @@ export async function runIngest(options: IngestRunOptions): Promise<IngestRunRep
         const identities = descriptorsForFeed(feed);
         const staticIndexStarted = performance.now();
         try {
-          const loaded = await loadStaticIndex(
-            options.pool,
-            identities.descriptors,
-            identities.routes,
-            identities.stops,
-            inferenceServiceDates(capturedAt),
-          );
-          staticCache = mergeStaticMatchIndex(staticCache, loaded);
+          const dates = inferenceServiceDates(capturedAt);
+          if (options.loadStaticIndex === undefined) {
+            staticCache = await cache.load(identities.descriptors, identities.routes, identities.stops, dates, capturedAt.getTime());
+          } else {
+            const loaded = await options.loadStaticIndex(options.pool, identities.descriptors, identities.routes, identities.stops, dates);
+            staticCache = mergeStaticMatchIndex(staticCache, loaded);
+          }
         } catch (error) {
-          if (staticCache === undefined) {
+          if (options.loadStaticIndex === undefined || staticCache === undefined) {
             staticMismatch = true;
             throw new StaticIndexUnavailableError({ cause: error });
           }

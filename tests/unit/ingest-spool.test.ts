@@ -6,6 +6,8 @@ import test from 'node:test';
 
 import {
   mergeStaticMatchIndex,
+  StaticMatchCache,
+  matchTrip,
   OutageSpool,
   runIngest,
   type NormalizedBatch,
@@ -28,6 +30,52 @@ void test('long-running static cache replaces candidates when active/previous id
   assert.deepEqual(merged.versionIdentity, activated.versionIdentity);
   assert.deepEqual(merged.candidates.map((candidate) => candidate.feedVersionId), ['11', '10']);
   assert.equal(merged.candidates.some((candidate) => candidate.feedVersionId === '9'), false);
+});
+
+void test('static cache shares positive and negative lookups, reprojects calendars, and invalidates on version change', async () => {
+  let reads = 0;
+  let loads = 0;
+  let active = '10';
+  let fail = false;
+  const descriptor = { tripId: '10T1', routeId: '10R1', startTime: '25:15:00', scheduleRelationship: 'SCHEDULED' };
+  const unknown = { tripId: 'unknown', scheduleRelationship: 'SCHEDULED' };
+  const calendar = {
+    startDate: '2026-08-01', endDate: '2026-08-31',
+    weekdays: [false, true, true, true, true, true, false],
+    exceptions: { '2026-08-18': 2, '2026-08-22': 1 },
+  };
+  const cache = new StaticMatchCache({} as never, async () => {
+    reads += 1;
+    if (fail) throw new Error('offline');
+    return { activeFeedVersionId: active };
+  }, async (_pool, descriptors, routes, stops, _dates, version) => {
+    loads += 1;
+    assert.equal(version?.activeFeedVersionId, active);
+    return {
+      versionIdentity: version,
+      candidates: descriptors.some((item) => item.tripId === '10T1' || item.routeId === '10R1')
+        ? [{ ...activeTrip, feedVersionId: active, serviceCalendar: calendar }] : [],
+      alertRoutes: new Map(routes.map((route) => [route, { feedVersionId: active, lineId: '1' }])),
+      alertStops: new Map(stops.map((stop) => [stop, { feedVersionId: active, stationId: '100' }])),
+    };
+  });
+  const first = await cache.load([descriptor, unknown], ['10R1'], ['A'], ['2026-08-17'], 0);
+  assert.equal(first.candidates[0]?.serviceDates?.has('2026-08-17'), true);
+  assert.equal(matchTrip(first, { ...descriptor, startDate: '20260817' }).disposition, 'active-exact-trip');
+  const next = await cache.load([descriptor, unknown], ['10R1'], ['A'], ['2026-08-18', '2026-08-22'], 30_000);
+  assert.deepEqual([...next.candidates[0]!.serviceDates!], ['2026-08-22']);
+  assert.equal(next.alertRoutes?.get('10R1')?.lineId, '1');
+  assert.equal(reads, 1);
+  assert.equal(loads, 1);
+  fail = true;
+  await cache.load([descriptor], [], [], ['2026-08-22'], 300_000);
+  await assert.rejects(cache.load([{ tripId: 'new', scheduleRelationship: 'SCHEDULED' }], [], [], [], 300_000), /offline/);
+  fail = false;
+  active = '11';
+  const updated = await cache.load([descriptor, unknown], ['10R1'], ['A'], ['2026-08-22'], 300_000);
+  assert.equal(updated.versionIdentity?.activeFeedVersionId, '11');
+  assert.equal(updated.candidates[0]?.feedVersionId, '11');
+  assert.equal(loads, 2);
 });
 
 void test('cold static-index failure is deferred safely and a later cycle retries normally', async () => {
