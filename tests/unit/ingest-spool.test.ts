@@ -55,8 +55,8 @@ void test('static cache shares positive and negative lookups, reprojects calenda
       versionIdentity: version,
       candidates: descriptors.some((item) => item.tripId === '10T1' || item.routeId === '10R1')
         ? [{ ...activeTrip, feedVersionId: active, serviceCalendar: calendar }] : [],
-      alertRoutes: new Map(routes.map((route) => [route, { feedVersionId: active, lineId: '1' }])),
-      alertStops: new Map(stops.map((stop) => [stop, { feedVersionId: active, stationId: '100' }])),
+      alertRoutes: new Map((routes ?? []).map((route) => [route, { feedVersionId: active, lineId: '1' }])),
+      alertStops: new Map((stops ?? []).map((stop) => [stop, { feedVersionId: active, stationId: '100' }])),
     };
   });
   const first = await cache.load([descriptor, unknown], ['10R1'], ['A'], ['2026-08-17'], 0);
