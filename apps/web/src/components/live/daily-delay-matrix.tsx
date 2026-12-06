@@ -28,6 +28,10 @@ function directionIds(matrix: MatrixResponse): readonly DirectionId[] {
   return [...values].sort((left, right) => left - right);
 }
 
+function hasKnownDirections(matrix: MatrixResponse): boolean {
+  return matrix.journeys.some((journey) => journey.direction !== null);
+}
+
 function stationsForDirection(matrix: MatrixResponse, direction: DirectionId): readonly StationRef[] {
   const representative = matrix.journeys.find((journey) => journey.direction?.id === direction);
   if (representative === undefined) return matrix.stations;
@@ -104,11 +108,11 @@ export function DailyDelayMatrix({ matrix, lang, messages }: { readonly matrix: 
   }, [matrix.cells]);
   const journeys = useMemo(
     () => matrix.journeys
-      .filter((journey) => journey.direction?.id === selectedDirection)
+      .filter((journey) => !hasKnownDirections(matrix) || journey.direction?.id === selectedDirection)
       .sort((left, right) => (firstCellByJourney.get(left.id)?.scheduledAt ?? "").localeCompare(firstCellByJourney.get(right.id)?.scheduledAt ?? "")),
-    [firstCellByJourney, matrix.journeys, selectedDirection],
+    [firstCellByJourney, matrix, selectedDirection],
   );
-  const stations = useMemo(() => stationsForDirection(matrix, selectedDirection), [matrix, selectedDirection]);
+  const stations = useMemo(() => hasKnownDirections(matrix) ? stationsForDirection(matrix, selectedDirection) : matrix.stations, [matrix, selectedDirection]);
   const cells = useMemo(() => new Map(matrix.cells.map((cell) => [`${cell.journeyId}:${cell.stationId}`, cell])), [matrix.cells]);
   const stationById = useMemo(() => new Map(matrix.stations.map((station) => [station.id, station])), [matrix.stations]);
   // TanStack Virtual is intentionally compiler-incompatible; this component owns its virtualizer state directly.

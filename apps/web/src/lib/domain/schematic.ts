@@ -25,13 +25,18 @@ const ORIGIN_Y = 52;
 const DESTINATION_LABEL_OFFSET_Y = 24;
 
 export function layoutSchematicPatterns(patterns: readonly SchematicPattern[]): readonly PlottedPattern[] {
+  const directionRows = new Map<DirectionId, number>();
+  for (const pattern of patterns) {
+    if (!directionRows.has(pattern.direction.id)) directionRows.set(pattern.direction.id, directionRows.size);
+  }
   return patterns.map((pattern, patternIndex) => {
+    const rowIndex = directionRows.get(pattern.direction.id) ?? patternIndex;
     const stops = [...pattern.stops]
       .sort((left, right) => left.order - right.order)
       .map((stop, stopIndex) => ({
         ...stop,
         x: ORIGIN_X + stopIndex * STOP_SPACING,
-        y: ORIGIN_Y + patternIndex * PATTERN_SPACING,
+        y: ORIGIN_Y + rowIndex * PATTERN_SPACING,
       }));
     return {
       pattern,
@@ -49,7 +54,8 @@ export function schematicWidth(patterns: readonly PlottedPattern[]): number {
 
 export function schematicHeight(patterns: readonly PlottedPattern[]): number {
   if (patterns.length === 0) return 170;
-  return Math.max(170, ORIGIN_Y + (patterns.length - 1) * PATTERN_SPACING + 72);
+  const rowCount = new Set(patterns.map(({ pattern }) => pattern.direction.id)).size;
+  return Math.max(170, ORIGIN_Y + (rowCount - 1) * PATTERN_SPACING + 72);
 }
 
 function patternForTrain(train: TrainDetail, patterns: readonly PlottedPattern[], directionHint: DirectionId | null): PlottedPattern | undefined {

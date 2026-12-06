@@ -383,7 +383,7 @@ export interface MatrixRow {
   readonly serviceDate: string;
   readonly journeyId: string;
   readonly sourceTripId: string;
-  readonly direction: DirectionId;
+  readonly direction: DirectionId | null;
   readonly stopSequence: number;
   readonly station: StationCatalogRow;
   readonly scheduledArrivalAt: string;
@@ -401,7 +401,7 @@ export function parseMatrixRow(row: RawPostgresRow): MatrixRow {
     serviceDate: dateField(row, "service_date", context),
     journeyId: integerIdentifier(row.journey_id, context, "journey_id"),
     sourceTripId: stringField(row, "source_trip_id", context),
-    direction: directionField(row, "direction", context),
+    direction: nullableDirectionField(row, "direction", context),
     stopSequence: integerValue(row.stop_sequence, context, "stop_sequence"),
     station: parseStationCatalogRow(row, context),
     scheduledArrivalAt,

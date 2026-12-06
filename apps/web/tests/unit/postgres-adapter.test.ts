@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { WebServerConfig } from "@/lib/server/config";
 import { createPostgresAdapter } from "@/lib/server/postgres-adapter";
 import type { PostgresClient, RawPostgresRow } from "@/lib/server/postgres/client";
-import { parseJourneyRow } from "@/lib/server/postgres/row-parser";
+import { parseJourneyRow, parseMatrixRow } from "@/lib/server/postgres/row-parser";
 import { medianFromHistogram, normalizeHistogram } from "@/lib/server/postgres/stats";
 
 const config: WebServerConfig = {
@@ -81,6 +81,26 @@ describe("PostgreSQL domain mapping", () => {
 
   it("preserves bigint journey identifiers without Number coercion", () => {
     expect(parseJourneyRow(journeyRow("9223372036854775807")).journeyId).toBe("9223372036854775807");
+  });
+
+  it("accepts matrix journeys whose feed does not provide a direction", () => {
+    expect(parseMatrixRow({
+      service_date: "2026-08-20",
+      journey_id: 1,
+      source_trip_id: "trip",
+      direction: null,
+      stop_sequence: 1,
+      station_id: "atocha",
+      station_slug_es: "atocha",
+      station_slug_en: "atocha",
+      station_name_es: "Atocha",
+      station_name_en: "Atocha",
+      scheduled_arrival_at: "2026-08-20T08:00:00Z",
+      renfe_arrival_at: null,
+      selected_delay_seconds: null,
+      evidence_status: "pending",
+      evidence_selected_captured_at: null,
+    }).direction).toBeNull();
   });
 
   it("preserves signed station-added delay totals", async () => {

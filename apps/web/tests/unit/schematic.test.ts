@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFixtureAdapter } from "@/lib/fixtures/scenarios";
-import { layoutSchematicPatterns, pointForTrain } from "@/lib/domain/schematic";
+import { layoutSchematicPatterns, pointForTrain, schematicHeight } from "@/lib/domain/schematic";
 
 describe("schematic geometry", () => {
   it("positions forward and reverse trains from their own ordered patterns when progress is known", async () => {
@@ -39,5 +39,16 @@ describe("schematic geometry", () => {
     const to = plottedPattern?.stopByStation.get(between.position.toStationId);
     expect(midpoint?.x).toBe(((from?.x ?? 0) + (to?.x ?? 0)) / 2);
     expect(midpoint?.y).toBe(((from?.y ?? 0) + (to?.y ?? 0)) / 2);
+  });
+
+  it("shares one visual row per direction while keeping branch coordinates resolvable", async () => {
+    const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
+    const plotted = layoutSchematicPatterns(line!.patterns);
+    const forwardRows = plotted.filter(({ pattern }) => pattern.direction.id === 0);
+    const reverseRows = plotted.filter(({ pattern }) => pattern.direction.id === 1);
+
+    expect(new Set(forwardRows.flatMap(({ stops }) => stops.map((stop) => stop.y))).size).toBe(1);
+    expect(new Set(reverseRows.flatMap(({ stops }) => stops.map((stop) => stop.y))).size).toBe(1);
+    expect(schematicHeight(plotted)).toBeLessThan(260);
   });
 });

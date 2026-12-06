@@ -53,7 +53,7 @@ export function createMatrixRepository(client: PostgresClient, catalog: CatalogR
         const station = stationFromCatalogRow(row.station);
         const existing = stationOrder.get(station.id);
         if (existing === undefined || row.stopSequence < existing.order) stationOrder.set(station.id, { station, order: row.stopSequence });
-        if (!journeys.has(row.journeyId)) journeys.set(row.journeyId, { id: row.journeyId, label: row.sourceTripId, direction: { id: row.direction, headsign: null, from: null, to: null } });
+        if (!journeys.has(row.journeyId)) journeys.set(row.journeyId, { id: row.journeyId, label: row.sourceTripId, direction: row.direction === null ? null : { id: row.direction, headsign: null, from: null, to: null } });
         cells.push({ journeyId: row.journeyId, stationId: station.id, scheduledAt: row.scheduledArrivalAt, reportedAt: row.reportedAt, delaySeconds: row.selectedDelaySeconds, state: row.evidenceState });
       }
       const stats = matrixSummary(cells);
