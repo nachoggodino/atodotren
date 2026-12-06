@@ -124,6 +124,8 @@ try {
     FROM operations.service_day_finalization WHERE status='verified'`)).rows[0];
   assert.deepEqual(checksumChecks,{total:3,valid:3});
   console.log('STORAGE_HISTOGRAM '+JSON.stringify(histogram));
+  const partitions = (await admin.query("SELECT count(*)::int AS count FROM pg_partition_tree('analytics.daily_schedule_contribution') WHERE isleaf")).rows[0].count;
+  assert.ok(partitions >= 1, 'Contribution rows must be stored in monthly partitions');
   await importFixture(pool, directory, '-v2');
   await snapshot('static-version-2');
 

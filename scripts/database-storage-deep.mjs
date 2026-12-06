@@ -81,7 +81,9 @@ async function contributionProfile() {
   const indexes = (await admin.query(`
     SELECT indexrelname AS name, pg_relation_size(indexrelid)::text AS bytes,
       idx_scan::text AS scans, pg_get_indexdef(indexrelid) AS definition
-    FROM pg_stat_user_indexes WHERE relid='analytics.daily_schedule_contribution'::regclass
+    FROM pg_stat_user_indexes WHERE relid IN (
+      SELECT relid FROM pg_partition_tree('analytics.daily_schedule_contribution') WHERE isleaf
+    ) OR relid='analytics.daily_schedule_contribution'::regclass
     ORDER BY pg_relation_size(indexrelid) DESC`)).rows;
   const result = {summary,columns:columns.map((c,i)=>({...c,averageBytes:widths['c'+i]})),indexes};
   console.log('DEEP_PROFILE '+JSON.stringify(result));
@@ -201,6 +203,9 @@ try {
   const after=await snapshot('sealed');
   assert.equal(after.counts.contributions,0);
   assert.ok(after.counts.classified>0);
+  const contributionFamily = after.families.find(f=>f.family==='analytics.daily_schedule_contribution');
+  assert.ok(contributionFamily && contributionFamily.total < 1024*1024, 'Sealed empty contribution partition must reclaim allocated storage');
+  console.log('DEEP_PARTITION_RECLAIM '+JSON.stringify(contributionFamily));
   // Distinguish logical deletion from physical space reclaimed. These are
   // explicitly test-only maintenance operations, not proposed production DDL.
   await admin.query('VACUUM (ANALYZE) analytics.daily_schedule_contribution');
