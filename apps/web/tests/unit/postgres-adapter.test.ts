@@ -279,6 +279,15 @@ describe("PostgreSQL domain mapping", () => {
     expect(matrix.stationsByDirection?.[1]?.map((station) => station.id)).toEqual(["nuevos", "atocha"]);
   });
 
+  it("uses the actual historical feed and pattern identity instead of guessing a direction", async () => {
+    const date = "2026-08-23";
+    const rows = matrixRows(["atocha"], null, date).map((row) => ({ ...row, pattern_id: "old-pattern", feed_version_id: "7" }));
+    const { matrix, query } = await loadMatrix(rows, topology("old-pattern", 1, ["old-stop", "atocha", "terminal"]), date);
+    expect(matrix.journeys[0]?.direction).toMatchObject({ id: 1, to: { id: "terminal" } });
+    expect(query.mock.calls.some(([sql]) => sql.includes("api.schematic_pattern_stop_versioned"))).toBe(true);
+    expect(matrix.stationsByDirection?.[1]?.map((station) => station.id)).toEqual(["old-stop", "atocha", "terminal"]);
+  });
+
   it("does not apply the current topology to historical service dates", async () => {
     const date = "2026-08-23";
     const { matrix, query } = await loadMatrix(matrixRows(["old-stop", "atocha"], 0, date), topology("current", 0, ["new-stop", "atocha"]), date);

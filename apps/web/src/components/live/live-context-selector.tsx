@@ -6,7 +6,7 @@ import { useState } from "react";
 import type { CSSProperties } from "react";
 import { EntitySearch } from "@/components/search/entity-search";
 import type { Lang, LineRef } from "@/lib/domain/contracts";
-import { lineSurfaceColor, MADRID_LINE_TEXT_COLOR, MADRID_NETWORK } from "@/lib/domain/network";
+import { lineSurfaceColor, MADRID_LINE_TEXT_COLOR } from "@/lib/domain/network";
 import type { Messages } from "@/messages/types";
 
 type ContextMode = "live" | "explore";
@@ -24,11 +24,10 @@ export function LiveContextSelector({
   readonly lang: Lang;
   readonly messages: Messages;
   readonly mode?: ContextMode;
-  readonly lines?: readonly LineRef[];
+  readonly lines: readonly LineRef[];
 }) {
   const [open, setOpen] = useState(false);
   const [pressed, setPressed] = useState(false);
-  const quickLines = lines ?? MADRID_NETWORK.lines;
   const contextStyle: CSSProperties | undefined = contextColor === undefined
     ? undefined
     : { backgroundColor: contextColor, color: MADRID_LINE_TEXT_COLOR };
@@ -60,7 +59,7 @@ export function LiveContextSelector({
         portal
       >
         <div className="grid grid-cols-5 gap-1.5">
-          {quickLines.map((line) => (
+          {lines.map((line) => (
             <Link
               aria-label={`${messages.common.line} ${line.code}`}
               className="grid aspect-square min-w-0 place-items-center rounded-md text-[13px] font-black transition-[filter,transform,opacity] duration-100 hover:brightness-95 active:scale-95 active:opacity-75 focus-visible:outline-offset-2"

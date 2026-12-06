@@ -7,7 +7,7 @@ import { historyFiltersToSearchParams, tryHistoryFiltersFromPage, type PageSearc
 import { humanizeSlug } from "@/lib/domain/slugs";
 import { getMessages, isLang } from "@/lib/i18n";
 import { localizedPageMetadata, sharedLocalizedPath } from "@/lib/seo";
-import { getHistoryStation, getHistoryTrend } from "@/lib/server/services";
+import { getLineCatalog, getHistoryStation, getHistoryTrend } from "@/lib/server/services";
 import { contextDescription, metadataCopy } from "@/messages/metadata";
 
 export const dynamic = "force-dynamic";
@@ -27,7 +27,7 @@ export default async function ExploreStationPage({ params, searchParams }: { rea
   const parsed = tryHistoryFiltersFromPage(query);
   if (!parsed.ok) return <InvalidHistoryFilters messages={messages} />;
   const scenario = typeof query.scenario === "string" ? query.scenario : undefined;
-  const data = await getHistoryStation(slug, parsed.filters, scenario);
+  const [data, lines] = await Promise.all([getHistoryStation(slug, parsed.filters, scenario), getLineCatalog(scenario)]);
   if (data === null) notFound();
 
   const canonicalSlug = data.context.slug?.[lang];
@@ -37,6 +37,7 @@ export default async function ExploreStationPage({ params, searchParams }: { rea
   const filterKey = historyFiltersToSearchParams(parsed.filters, scenario).toString();
   return <HistoryLayout
     data={data}
+    lines={lines}
     trend={trend}
     lang={lang}
     messages={messages}

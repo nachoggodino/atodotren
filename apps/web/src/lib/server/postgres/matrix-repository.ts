@@ -34,9 +34,14 @@ function matrixSummary(cells: readonly MatrixCell[]): SummaryStats {
 
 export interface MatrixRepository { get(lineSlug: string, serviceDate: string, now?: Date): Promise<MatrixResult> }
 
-function inferDirection(rows: readonly MatrixRow[], candidates: readonly { direction: DirectionId; ids: readonly string[] }[]): DirectionId | null {
+function inferDirection(rows: readonly MatrixRow[], candidates: readonly { id: string; direction: DirectionId; ids: readonly string[] }[]): DirectionId | null {
   const provided = new Set(rows.flatMap((row) => row.direction === null ? [] : [row.direction]));
   if (provided.size > 0) return provided.size === 1 ? [...provided][0]! : null;
+  const patternIds = new Set(rows.flatMap((row) => row.patternId === null ? [] : [row.patternId]));
+  if (patternIds.size > 0) {
+    if (patternIds.size !== 1) return null;
+    return candidates.find((candidate) => patternIds.has(candidate.id))?.direction ?? null;
+  }
   const ids = rows.map((row) => row.station.id);
   if (ids.length < 2) return null;
   const matches = new Set(candidates.filter((candidate) => isOrderedSubsequence(ids, candidate.ids)).map((candidate) => candidate.direction));
@@ -53,18 +58,21 @@ export function createMatrixRepository(client: PostgresClient, catalog: CatalogR
       if (serviceDate > today) return { status: "unavailable", reason: "no-data" };
       if (serviceDate < offsetCalendarDate(today, -MATRIX_RETENTION_DAYS)) return { status: "unavailable", reason: "retention" };
 
-      const rawRows = await client.query("SELECT * FROM api.recent_line_matrix($1, $2::date, $3::integer)", [lineSlug, serviceDate, MATRIX_DATABASE_MAX_ROWS]);
+      const rawRows = await client.query("SELECT * FROM api.recent_line_matrix_v2($1, $2::date, $3::integer)", [lineSlug, serviceDate, MATRIX_DATABASE_MAX_ROWS]);
       if (rawRows.length >= MATRIX_DATABASE_MAX_ROWS) return { status: "failed", reason: "result-too-large" };
       if (rawRows.length === 0) return { status: "unavailable", reason: "no-data" };
       const rows = rawRows.map(parseMatrixRow);
-      // The public topology is current, not versioned by service date.
-      // Never use today's routes to invent stations or directions in history.
-      const patterns = (serviceDate === today ? await topology.patterns(lineSlug) : []).map((pattern) => ({
+      const versions = [...new Set(rows.flatMap((row) => row.feedVersionId === null ? [] : [row.feedVersionId]))];
+      const historicalPatternIds = new Set(rows.flatMap((row) => row.patternId === null ? [] : [row.patternId]));
+      const topologyPatterns = serviceDate === today
+        ? await topology.patterns(lineSlug)
+        : versions.length > 0 ? (await topology.patterns(lineSlug, versions)).filter((pattern) => historicalPatternIds.has(pattern.id)) : [];
+      const patterns = topologyPatterns.map((pattern) => ({
         direction: pattern.direction.id,
         stations: orderedStops(pattern).map((stop) => stop.station),
         id: pattern.id,
       })).sort((left, right) => right.stations.length - left.stations.length || left.id.localeCompare(right.id));
-      const candidates = patterns.map(({ direction, stations }) => ({ direction, ids: stations.map((station) => station.id) }));
+      const candidates = patterns.map(({ direction, stations, id }) => ({ id, direction, ids: stations.map((station) => station.id) }));
       const rowsByJourney = new Map<string, MatrixRow[]>();
       for (const row of rows) {
         const group = rowsByJourney.get(row.journeyId);
@@ -84,11 +92,11 @@ export function createMatrixRepository(client: PostgresClient, catalog: CatalogR
         const direction = inferDirection(journeyRows, candidates);
         const stations = journeyRows.map((row) => stationFromCatalogRow(row.station));
         // A partial sequence is not proof of the train's final destination.
-        const completePattern = direction !== null && candidates.some((candidate) =>
-          candidate.direction === direction && candidate.ids.length === stations.length
-          && candidate.ids.every((id, index) => id === stations[index]?.id));
+        const exact = patterns.find((pattern) => pattern.direction === direction && journeyRows.every((row) => row.patternId === pattern.id));
+        const completePattern = exact ?? patterns.find((pattern) => pattern.direction === direction
+          && pattern.stations.length === stations.length && pattern.stations.every((station, index) => station.id === stations[index]?.id));
         journeys.push({ id: journeyId, label: journeyRows[0]!.sourceTripId, direction: direction === null ? null : {
-          id: direction, headsign: null, from: completePattern ? stations[0] ?? null : null, to: completePattern ? stations.at(-1) ?? null : null,
+          id: direction, headsign: null, from: completePattern?.stations[0] ?? null, to: completePattern?.stations.at(-1) ?? null,
         } });
         const key = direction ?? "unknown";
         const group = sequences.get(key);

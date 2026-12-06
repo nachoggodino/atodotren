@@ -25,13 +25,13 @@ export function LiveHeader({
   readonly lang: Lang;
   readonly messages: Messages;
   readonly mode?: HeaderMode;
-  readonly lines?: readonly LineRef[];
+  readonly lines: readonly LineRef[];
 }) {
   const router = useRouter();
   const heading = (
     <div className="flex min-w-0 items-baseline gap-2 overflow-hidden">
       <h1 className="shrink-0 whitespace-nowrap text-[31px] font-black tracking-[-.045em] sm:text-[43px]">{title}</h1>
-      <LiveContextSelector contextColor={contextColor} lang={lang} messages={messages} mode={mode} subtitle={subtitle} {...(lines === undefined ? {} : { lines })} />
+      <LiveContextSelector contextColor={contextColor} lang={lang} messages={messages} mode={mode} subtitle={subtitle} lines={lines} />
     </div>
   );
 
