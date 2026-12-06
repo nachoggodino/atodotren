@@ -127,6 +127,39 @@ try {
     const finalized = await finalizeAnalytics({ pool: probePool, serviceDate, now: nextMorning, limit: 7, retentionMode: 'none' });
     assert.deepEqual(finalized.errors, []);
     assert.equal(finalized.serviceDays[0].status, 'verified');
+    // Compare the optimized planner to its previous per-evidence contract.
+    // Recompute the legacy watermark predicate rather than relying on stored
+    // verification hashes. Exercise both intact and changed canonical data.
+    async function compareWatermarks(db) {
+      const result = await db.query(`
+        SELECT candidate.target_date::text AS date,
+          'canonical_evidence_watermark_incomplete' = ANY(candidate.blockers) AS actual,
+          EXISTS (
+            SELECT 1 FROM ingest.stop_evidence AS evidence
+            LEFT JOIN core.journey AS journey
+              ON journey.service_date=evidence.service_date AND journey.feed_version_id=evidence.feed_version_id
+             AND journey.source_trip_id=evidence.source_trip_id AND journey.start_time IS NOT DISTINCT FROM evidence.start_time
+            LEFT JOIN operations.service_day_finalization AS finalization
+              ON finalization.service_date=evidence.service_date AND finalization.aggregate_algorithm_version=$2
+             AND finalization.status='verified'
+            WHERE evidence.captured_at >= candidate.target_date::timestamptz
+              AND evidence.captured_at < (candidate.target_date+1)::timestamptz
+              AND (journey.finalized_at IS NULL OR journey.last_evidence_at IS NULL
+                OR journey.last_evidence_at < evidence.captured_at OR finalization.service_date IS NULL
+                OR finalization.source_checksum IS DISTINCT FROM analytics.canonical_source_checksum(evidence.service_date))
+          ) AS expected
+        FROM operations.retention_candidates($1,$2) AS candidate
+        WHERE candidate.family='stop_evidence' AND candidate.source_rows>0`,[asOf,algorithm]);
+      assert.equal(result.rows.length,1);
+      assert.equal(result.rows[0].actual,result.rows[0].expected);
+      return result.rows[0].actual;
+    }
+    assert.equal(await compareWatermarks(probeAdmin),false);
+    await probeAdmin.query('BEGIN');
+    try {
+      await probeAdmin.query("UPDATE operations.service_day_finalization SET source_checksum=repeat('0',64) WHERE service_date=$1",[serviceDate]);
+      assert.equal(await compareWatermarks(probeAdmin),true);
+    } finally { await probeAdmin.query('ROLLBACK'); }
     const before = await snapshot('retention-probe-before',probeAdmin,retentionProbeSnapshots);
     const targets = (await probePool.query(`
       SELECT family, target_date::text AS date, blockers, source_rows::text AS rows

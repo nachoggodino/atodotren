@@ -134,12 +134,22 @@ async function probeRetention(dayCount, date) {
   if(dayCount!==7) return;
   const checksum=(await admin.query("SELECT prosrc FROM pg_proc WHERE oid='analytics.canonical_source_checksum(date)'::regprocedure")).rows[0].prosrc;
   await explain('canonical-checksum-body',checksum.replace(/\btarget_date\b/g,'$1::date'),[date]);
-  const wrapper=(await admin.query("SELECT prosrc FROM pg_proc WHERE oid='operations.retention_candidates(timestamptz,text)'::regprocedure")).rows[0].prosrc;
-  const body=wrapper.match(/AND EXISTS \(([\s\S]+?)\) THEN array_append\(candidate\.blockers, 'canonical_evidence_watermark_incomplete'\)/);
-  assert.ok(body,'Retention watermark query changed; update diagnostic explicitly');
-  const watermark=body[1].replaceAll('candidate.target_date','$1::date').replace(/\balgorithm_version\b/g,'$2::text')
-    .replaceAll('finalization.$2::text','finalization.aggregate_algorithm_version');
-  await explain('watermark-exists-one-partition','SELECT EXISTS ('+watermark+')',[date,algorithm]);
+  // Evaluate the legacy per-evidence predicate for comparison, even after
+  // production has eliminated the repeated checksum.
+  await explain('legacy-watermark-exists-one-partition',`
+    SELECT EXISTS (
+      SELECT 1 FROM ingest.stop_evidence AS evidence
+      LEFT JOIN core.journey AS journey
+        ON journey.service_date=evidence.service_date AND journey.feed_version_id=evidence.feed_version_id
+       AND journey.source_trip_id=evidence.source_trip_id AND journey.start_time IS NOT DISTINCT FROM evidence.start_time
+      LEFT JOIN operations.service_day_finalization AS finalization
+        ON finalization.service_date=evidence.service_date AND finalization.aggregate_algorithm_version=$2
+       AND finalization.status='verified'
+      WHERE evidence.captured_at >= $1::date AND evidence.captured_at < ($1::date+1)
+        AND (journey.finalized_at IS NULL OR journey.last_evidence_at IS NULL
+          OR journey.last_evidence_at < evidence.captured_at OR finalization.service_date IS NULL
+          OR finalization.source_checksum IS DISTINCT FROM analytics.canonical_source_checksum(evidence.service_date))
+    )`,[date,algorithm]);
   // One fixed number of real checksum evaluations, independent from the
   // optimizer's short-circuit choices, demonstrates per-row cost.
   await explain('checksum-per-evidence-row',
