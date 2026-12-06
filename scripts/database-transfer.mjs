@@ -92,6 +92,9 @@ async function measure(name, operation, databaseUrl = workerUrl) {
       warmReceivedBytes: samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : null,
     }));
     console.log('TRANSFER_BUDGET ' + JSON.stringify({ name, ...comparison }));
+    if (serviceScenarios.includes(name)) {
+      for (const sample of samples) console.log('TRANSFER_OPERATION ' + JSON.stringify({ name, ...sample }));
+    }
     return summary;
   } finally {
     try { await pool.end(); } finally { await meter.close(); }

@@ -102,7 +102,7 @@ async function tcpReady(port) {
   });
 }
 
-async function webWorkload(databaseUrl, sample, serviceDate, previousDate) {
+async function webWorkload(databaseUrl, sample, serviceDate, previousDate, lineSlug) {
   const require = createRequire(resolve('apps/web/package.json'));
   const next = require.resolve('next/dist/bin/next');
   const port = await freePort();
@@ -129,12 +129,12 @@ async function webWorkload(databaseUrl, sample, serviceDate, previousDate) {
       ['landing', '/es'],
       ['live-network-page', '/es/live'],
       ['live-network-api', '/api/v1/live/network'],
-      ['live-line-api', '/api/v1/live/lines/c1'],
+      ['live-line-api', '/api/v1/live/lines/' + encodeURIComponent(lineSlug)],
       ['live-station-api', '/api/v1/live/stations/atocha'],
       ['history-page', '/es/explore?from=' + previousDate + '&to=' + previousDate],
       ['history-network-api', '/api/v1/history/network?from=' + previousDate + '&to=' + previousDate],
       ['history-heatmap', '/api/v1/history/heatmap?context=network&contextKey=madrid&type=hour-weekday&from=' + previousDate + '&to=' + previousDate],
-      ['current-day-matrix', '/api/v1/history/matrix/c1?date=' + serviceDate],
+      ['current-day-matrix', '/api/v1/history/matrix/' + encodeURIComponent(lineSlug) + '?date=' + serviceDate],
     ];
     const responses = [];
     for (const phase of ['cold', 'warm']) {
@@ -194,6 +194,9 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
     // The production maintenance loop runs these four operations each minute.
     for (let cycle = 0; cycle < 6; cycle += 1) {
       const now = new Date(clock);
+      // A healthy concurrently running ingestion worker is represented by its
+      // latest successful cycle; admin setup traffic is outside the meter.
+      await admin.query('UPDATE operations.ingest_health SET last_durable_cycle_at = $1, last_postgres_cycle_at = $1, consecutive_failures = 0', [now]);
       await Promise.all([
         deliverIngestionIncidents({ ...deps, now }),
         deps.monitor.evaluate(now),
@@ -203,6 +206,7 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
       sample('minute-' + (cycle + 1));
       clock += 60_000;
     }
+    assert.equal(deps.messageCount(), 0, 'Healthy idle monitoring must not emit incidents');
     return { minutes: 6, fakeMessages: deps.messageCount() };
   }, telegramUrl);
 
@@ -243,5 +247,7 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
     const active = await admin.query('SELECT count(*)::int AS count FROM api.active_live_vehicle');
     assert.equal(active.rows[0].count, runningTrains, 'Web fixture must include fresh real vehicles');
   } finally { await liveSeed.end(); }
-  await measure('web', (_pool, sample, meteredUrl) => webWorkload(meteredUrl, sample, liveDate, previousDate), webUrl);
+  const line = await admin.query('SELECT slug FROM api.line_catalog WHERE network_slug = $1', ['madrid']);
+  assert.equal(line.rows.length, 1, 'Expected one synthetic route');
+  await measure('web', (_pool, sample, meteredUrl) => webWorkload(meteredUrl, sample, liveDate, previousDate, line.rows[0].slug), webUrl);
 }
