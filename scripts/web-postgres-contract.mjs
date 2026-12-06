@@ -176,9 +176,19 @@ try {
     assert.equal(landingTimeline.rows.every((row) => row.current_accumulated_journey_delay_seconds === "0"), true);
     assert.equal(landingTimeline.rows.at(-1).accumulated_journey_delay_seconds, null);
 
+    const feed = await web.query("SELECT * FROM api.active_feed_version WHERE network_slug = 'madrid'");
+    assert.equal(feed.rowCount, 0);
+    const topology = await web.query("SELECT * FROM api.schematic_pattern_stop_versioned WHERE network_slug = 'madrid'");
+    assert.equal(topology.rowCount, 0);
+    const matrix = await web.query("SELECT * FROM api.recent_line_matrix_v2('c1', (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Madrid')::date, 6000)");
+    assert.equal(matrix.rowCount, 0);
+    assert.ok(matrix.fields.some(field => field.name === "pattern_id"));
+    assert.ok(matrix.fields.some(field => field.name === "feed_version_id"));
     const outOfRange = new Date();
     outOfRange.setUTCDate(outOfRange.getUTCDate() - 31);
     await assert.rejects(web.query("SELECT * FROM api.recent_line_matrix('c1', $1::date, 6000)", [outOfRange.toISOString().slice(0, 10)]), /outside the 30-day detailed-data window/);
+
+    await assert.rejects(web.query("SELECT * FROM api.recent_line_matrix_v2('c1', $1::date, 6000)", [outOfRange.toISOString().slice(0, 10)]), /outside the 30-day detailed-data window/);
 
     const started = performance.now();
     for (let index = 0; index < 25; index += 1) await web.query("SELECT * FROM api.catalog_search('C1', 12)");

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { WebServerConfig } from "@/lib/server/config";
 import { createPostgresAdapter } from "@/lib/server/postgres-adapter";
 import type { PostgresClient, RawPostgresRow } from "@/lib/server/postgres/client";
-import { parseJourneyRow } from "@/lib/server/postgres/row-parser";
+import { parseJourneyRow, parseMatrixRow } from "@/lib/server/postgres/row-parser";
 import { medianFromHistogram, normalizeHistogram } from "@/lib/server/postgres/stats";
 
 const config: WebServerConfig = {
@@ -83,6 +83,26 @@ describe("PostgreSQL domain mapping", () => {
     expect(parseJourneyRow(journeyRow("9223372036854775807")).journeyId).toBe("9223372036854775807");
   });
 
+  it("accepts matrix journeys whose feed does not provide a direction", () => {
+    expect(parseMatrixRow({
+      service_date: "2026-08-20",
+      journey_id: 1,
+      source_trip_id: "trip",
+      direction: null,
+      stop_sequence: 1,
+      station_id: "atocha",
+      station_slug_es: "atocha",
+      station_slug_en: "atocha",
+      station_name_es: "Atocha",
+      station_name_en: "Atocha",
+      scheduled_arrival_at: "2026-08-20T08:00:00Z",
+      renfe_arrival_at: null,
+      selected_delay_seconds: null,
+      evidence_status: "pending",
+      evidence_selected_captured_at: null,
+    }).direction).toBeNull();
+  });
+
   it("preserves signed station-added delay totals", async () => {
     const adapter = createPostgresAdapter(config, client(async (text) => {
       if (text.includes("api.station_catalog")) return [{ public_id: "atocha", slug_es: "atocha", slug_en: "atocha", name_es: "Atocha", name_en: "Atocha" }];
@@ -90,6 +110,7 @@ describe("PostgreSQL domain mapping", () => {
       if (text.includes("api.history_station_hour")) return [];
       if (text.includes("api.live_health")) return [];
       if (text.includes("api.upcoming_station_live_vehicle")) return [];
+      if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog")) return [];
       if (text.includes("api.service_day_state")) return [];
       throw new Error(`Unexpected query: ${text}`);
@@ -178,6 +199,7 @@ describe("PostgreSQL domain mapping", () => {
 
   it("detects the matrix public-contract hard bound instead of treating 6000 rows as complete", async () => {
     const adapter = createPostgresAdapter(config, client(async (text) => {
+      if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog")) return [{ slug: "c1", public_code: "C1", name_es: "C1", name_en: "C1", color: "5aa1d8" }];
       if (text.includes("api.recent_line_matrix")) return Array.from({ length: 6000 }, () => ({}));
       throw new Error(`Unexpected query: ${text}`);
@@ -189,5 +211,115 @@ describe("PostgreSQL domain mapping", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  const topology = (pattern: string, direction: 0 | 1, stationIds: readonly string[]): RawPostgresRow[] =>
+    stationIds.map((stationId, index) => ({
+      pattern_id: pattern, branch_slug: "main", direction, stop_order: index + 1,
+      station_id: stationId, station_slug_es: stationId, station_slug_en: stationId,
+      station_name_es: stationId, station_name_en: stationId,
+    }));
+  const matrixRows = (stationIds: readonly string[], direction: 0 | 1 | null, serviceDate = "2026-08-24"): RawPostgresRow[] =>
+    stationIds.map((stationId, index) => ({
+      service_date: serviceDate, journey_id: 101, source_trip_id: "trip-101", direction, stop_sequence: index + 1,
+      station_id: stationId, station_slug_es: stationId, station_slug_en: stationId,
+      station_name_es: stationId, station_name_en: stationId,
+      scheduled_arrival_at: `${serviceDate}T08:0${index}:00Z`, renfe_arrival_at: null,
+      selected_delay_seconds: null, evidence_status: "pending", evidence_selected_captured_at: null,
+    }));
+  async function loadMatrix(scheduledRows: RawPostgresRow[], staticRows: RawPostgresRow[], date = "2026-08-24") {
+    const query = vi.fn(async (text: string) => {
+      if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
+      if (text.includes("api.line_catalog")) return [{ slug: "c1", public_code: "C1", name_es: "C1", name_en: "C1", color: "5aa1d8" }];
+      if (text.includes("api.recent_line_matrix")) return scheduledRows;
+      if (text.includes("api.schematic_pattern_stop")) return staticRows;
+      if (text.includes("api.service_day_state")) return [];
+      throw new Error(`Unexpected query: ${text}`);
+    });
+    const adapter = createPostgresAdapter(config, client(query));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
+      const result = await adapter.matrix("c1", date);
+      if (result.status !== "available") throw new Error("Expected available matrix");
+      return { matrix: result.matrix, query };
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it("infers a unique direction from an interior partial journey and keeps the static axis", async () => {
+    const { matrix } = await loadMatrix(matrixRows(["atocha", "nuevos"], null), [
+      ...topology("forward", 0, ["chamartin", "atocha", "nuevos", "sol"]),
+      ...topology("reverse", 1, ["sol", "nuevos", "atocha", "chamartin"]),
+    ]);
+    expect(matrix.journeys[0]?.direction).toMatchObject({ id: 0, to: null });
+    expect(matrix.stationsByDirection?.[0]?.map((station) => station.id)).toEqual(["chamartin", "atocha", "nuevos", "sol"]);
+  });
+
+  it("keeps ambiguous directions unknown even if several patterns match", async () => {
+    const { matrix } = await loadMatrix(matrixRows(["atocha", "nuevos"], null), [
+      ...topology("forward", 0, ["chamartin", "atocha", "nuevos"]),
+      ...topology("reverse", 1, ["atocha", "nuevos", "sol"]),
+    ]);
+    expect(matrix.journeys[0]?.direction).toBeNull();
+    expect(matrix.stationsByDirection?.unknown?.map((station) => station.id)).toEqual(["atocha", "nuevos"]);
+    expect(matrix.cells).toHaveLength(2);
+  });
+
+  it("keeps conflicting reported directions unknown instead of guessing", async () => {
+    const rows = matrixRows(["atocha", "nuevos"], 0);
+    rows[1] = { ...rows[1], direction: 1 };
+    const { matrix } = await loadMatrix(rows, topology("forward", 0, ["atocha", "nuevos"]));
+    expect(matrix.journeys[0]?.direction).toBeNull();
+  });
+
+  it("builds columns from ordered journey stops when its direction has no static pattern", async () => {
+    const { matrix } = await loadMatrix(matrixRows(["nuevos", "atocha"], 1), topology("forward", 0, ["atocha", "nuevos"]));
+    expect(matrix.stationsByDirection?.[1]?.map((station) => station.id)).toEqual(["nuevos", "atocha"]);
+  });
+
+  it("shares static reads and refreshes them after the active feed changes", async () => {
+    let feed = "1";
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("api.active_feed_version")) return [{ feed_version_id: feed, previous_feed_version_id: null }];
+      if (sql.includes("api.line_catalog")) return [{ slug: "c1", public_code: "C1", name_es: "C1", name_en: "C1", color: "000000" }];
+      if (sql.includes("api.schematic_pattern_stop_versioned")) return topology("pattern-" + feed, 0, ["atocha", "nuevos"]);
+      throw new Error("Unexpected query: " + sql);
+    });
+    const adapter = createPostgresAdapter(config, client(query));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
+      const [catalog, first] = await Promise.all([adapter.lineCatalog(), adapter.lineDirections!("c1")]);
+      expect(catalog[0]?.color).toBe("#75b6e0");
+      expect(first).toHaveLength(1);
+      await adapter.lineCatalog();
+      await adapter.lineDirections!("c1");
+      expect(query.mock.calls.filter(([sql]) => sql.includes("api.line_catalog"))).toHaveLength(1);
+      expect(query.mock.calls.filter(([sql]) => sql.includes("api.schematic_pattern_stop_versioned"))).toHaveLength(1);
+      feed = "2";
+      vi.setSystemTime(new Date("2026-08-24T13:00:00Z"));
+      await adapter.lineCatalog();
+      await adapter.lineDirections!("c1");
+      expect(query.mock.calls.filter(([sql]) => sql.includes("api.line_catalog"))).toHaveLength(2);
+      expect(query.mock.calls.filter(([sql]) => sql.includes("api.schematic_pattern_stop_versioned"))).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("uses the actual historical feed and pattern identity instead of guessing a direction", async () => {
+    const date = "2026-08-23";
+    const rows = matrixRows(["atocha"], null, date).map((row) => ({ ...row, pattern_id: "old-pattern", feed_version_id: "7" }));
+    const { matrix, query } = await loadMatrix(rows, topology("old-pattern", 1, ["old-stop", "atocha", "terminal"]), date);
+    expect(matrix.journeys[0]?.direction).toMatchObject({ id: 1, to: { id: "terminal" } });
+    expect(query.mock.calls.some(([sql]) => sql.includes("api.schematic_pattern_stop_versioned"))).toBe(true);
+    expect(matrix.stationsByDirection?.[1]?.map((station) => station.id)).toEqual(["old-stop", "atocha", "terminal"]);
+  });
+
+  it("does not apply the current topology to historical service dates", async () => {
+    const date = "2026-08-23";
+    const { matrix, query } = await loadMatrix(matrixRows(["old-stop", "atocha"], 0, date), topology("current", 0, ["new-stop", "atocha"]), date);
+    expect(matrix.stations.map((station) => station.id)).toEqual(["old-stop", "atocha"]);
+    expect(query.mock.calls.some(([sql]) => sql.includes("api.schematic_pattern_stop"))).toBe(false);
   });
 });

@@ -4,7 +4,7 @@ import { HistoryTrend } from "@/components/charts/history-trend";
 import { DataMeta } from "@/components/feedback/data-meta";
 import { LiveHeader } from "@/components/live/live-header";
 import { SummaryStatsCard } from "@/components/summary-stats-card";
-import type { HistoryResponse, Lang } from "@/lib/domain/contracts";
+import type { HistoryResponse, Lang, LineRef } from "@/lib/domain/contracts";
 import type { HistoryAnalysisContext, HistoryTrendPoint } from "@/lib/domain/history-analysis";
 import { lineSurfaceColor } from "@/lib/domain/network";
 import type { Messages } from "@/messages/types";
@@ -14,6 +14,7 @@ import { RankingList } from "./ranking-list";
 
 export function HistoryLayout({
   data,
+  lines,
   trend,
   lang,
   messages,
@@ -22,6 +23,7 @@ export function HistoryLayout({
   scenario,
 }: {
   readonly data: HistoryResponse;
+  readonly lines: readonly LineRef[];
   readonly trend: readonly HistoryTrendPoint[];
   readonly lang: Lang;
   readonly messages: Messages;
@@ -56,6 +58,7 @@ export function HistoryLayout({
         {...(backLabel === undefined ? {} : { backLabel })}
         {...(contextColor === undefined ? {} : { contextColor })}
         lang={lang}
+        lines={lines}
         messages={messages}
         mode="explore"
         subtitle={subtitle}

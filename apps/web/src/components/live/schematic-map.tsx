@@ -5,7 +5,7 @@ import { ArrowRight, TrainFront } from "lucide-react";
 import { useMemo } from "react";
 import type { DirectionId, Lang, SchematicPattern, StationRef, TrainDetail, TrainFieldEvidence } from "@/lib/domain/contracts";
 import { formatDelay, formatMadridTime } from "@/lib/domain/format";
-import { layoutSchematicPatterns, pointForTrain, schematicHeight, schematicWidth } from "@/lib/domain/schematic";
+import { layoutSchematicRows, pointForTrain, schematicHeight, schematicWidth } from "@/lib/domain/schematic";
 import type { Messages } from "@/messages/types";
 
 const STATION_LABEL_SINGLE_LINE_MAX = 18;
@@ -90,7 +90,8 @@ function TrainMarker({ train, pattern, x, y, lang, messages }: { readonly train:
 }
 
 export function SchematicMap({ patterns, trains, directionByJourney, lineColor, lang, messages }: { readonly patterns: readonly SchematicPattern[]; readonly trains: readonly TrainDetail[]; readonly directionByJourney: ReadonlyMap<string, DirectionId>; readonly lineColor: string; readonly lang: Lang; readonly messages: Messages }) {
-  const plottedPatterns = useMemo(() => layoutSchematicPatterns(patterns), [patterns]);
+  const plottedRows = useMemo(() => layoutSchematicRows(patterns), [patterns]);
+  const plottedPatterns = useMemo(() => plottedRows.flatMap((row) => row.patterns), [plottedRows]);
   const patternById = useMemo(() => new Map(plottedPatterns.map(({ pattern }) => [pattern.id, pattern])), [plottedPatterns]);
   const plottedTrains = useMemo(() => trains.flatMap((train) => {
     if (train.sourceAt === null) return [];
@@ -99,13 +100,27 @@ export function SchematicMap({ patterns, trains, directionByJourney, lineColor, 
     const pattern = patternById.get(point.patternId);
     return pattern === undefined ? [] : [{ train, point, pattern }];
   }), [directionByJourney, trains, plottedPatterns, patternById]);
-  const width = schematicWidth(plottedPatterns);
-  const height = schematicHeight(plottedPatterns);
+  const width = schematicWidth(plottedRows);
+  const height = schematicHeight(plottedRows);
 
   return (
     <div className="overflow-x-auto" data-testid="schematic-map"><div className="relative" style={{ width, height }}>
       <svg aria-label={messages.live.schematic} className="absolute inset-0" role="img" viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
-        {plottedPatterns.map(({ pattern, stops, destinationLabelY }) => <g key={pattern.id}><g transform={`translate(22 ${destinationLabelY})`}><ArrowRight aria-hidden="true" height="11" width="11" x="0" y="-8" /><text x="16" y="0" fill="var(--muted)" fontSize="10" fontWeight="700">{destinationLabel(pattern, lang, messages)}</text></g><path d={stops.map((stop, index) => `${index === 0 ? "M" : "L"}${stop.x} ${stop.y}`).join(" ")} fill="none" stroke={lineColor} strokeLinecap="round" strokeLinejoin="round" strokeWidth="8" opacity=".86" />{stops.map((stop) => { const [first, second] = stationLabel(stop.station.name[lang]); return <g key={`${pattern.id}-${stop.station.id}`}><circle cx={stop.x} cy={stop.y} r="6" fill="var(--background)" stroke={lineColor} strokeWidth="3" /><text x={stop.x} y={stop.y + 20} textAnchor="middle" fill="var(--foreground)" fontSize="9" fontWeight="700"><tspan x={stop.x}>{first}</tspan>{second === null ? null : <tspan x={stop.x} dy="11">{second}</tspan>}</text></g>; })}</g>)}
+        {plottedRows.map(({ direction, patterns: rowPatterns, stops, edges, destinationLabelY }) => (
+          <g key={direction} data-testid="schematic-direction">
+            <g transform={`translate(22 ${destinationLabelY})`}>
+              <ArrowRight aria-hidden="true" height="11" width="11" x="0" y="-8" />
+              <text x="16" y="0" fill="var(--muted)" fontSize="10" fontWeight="700">
+                {destinationLabel(rowPatterns[0]!.pattern, lang, messages)}
+              </text>
+            </g>
+            {edges.map((edge) => <path key={`${edge.from.nodeId}:${edge.to.nodeId}`} d={edge.points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x} ${point.y}`).join(" ")} fill="none" stroke={lineColor} strokeLinecap="round" strokeLinejoin="round" strokeWidth="8" opacity=".86" />)}
+            {stops.map((stop) => {
+              const [first, second] = stationLabel(stop.station.name[lang]);
+              return <g key={stop.nodeId}><circle cx={stop.x} cy={stop.y} r="6" fill="var(--background)" stroke={lineColor} strokeWidth="3" /><text x={stop.x} y={stop.y + 20} textAnchor="middle" fill="var(--foreground)" fontSize="9" fontWeight="700"><tspan x={stop.x}>{first}</tspan>{second === null ? null : <tspan x={stop.x} dy="11">{second}</tspan>}</text></g>;
+            })}
+          </g>
+        ))}
       </svg>
       {plottedTrains.map(({ train, point, pattern }) => <TrainMarker key={train.id} lang={lang} messages={messages} pattern={pattern} train={train} x={point.x} y={point.y} />)}
     </div></div>

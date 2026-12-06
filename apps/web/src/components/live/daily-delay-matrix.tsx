@@ -4,7 +4,7 @@ import * as Ariakit from "@ariakit/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { ArrowRight } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
-import type { DirectionId, Lang, MatrixCell, MatrixResponse, StationRef } from "@/lib/domain/contracts";
+import type { Lang, MatrixCell, MatrixDirection, MatrixResponse, StationRef } from "@/lib/domain/contracts";
 import { DELAY_SEVERITY_THRESHOLDS_SECONDS } from "@/lib/domain/delay-policy";
 import { formatDelay, formatMadridTime } from "@/lib/domain/format";
 import { matrixCellPresentation } from "@/lib/domain/matrix-presentation";
@@ -22,38 +22,15 @@ const MATRIX_CELL_SIZE = 26;
 const MATRIX_TIME_WIDTH = 45;
 const MATRIX_MAX_GRADIENT_DELAY_SECONDS = 1_800;
 
-function directionIds(matrix: MatrixResponse): readonly DirectionId[] {
-  const values = new Set<DirectionId>();
-  for (const journey of matrix.journeys) if (journey.direction !== null) values.add(journey.direction.id);
-  return [...values].sort((left, right) => left - right);
-}
-
-function stationsForDirection(matrix: MatrixResponse, direction: DirectionId): readonly StationRef[] {
-  const representative = matrix.journeys.find((journey) => journey.direction?.id === direction);
-  if (representative === undefined) return matrix.stations;
-  const stationById = new Map(matrix.stations.map((station) => [station.id, station]));
-  const ordered = matrix.cells
-    .filter((cell) => cell.journeyId === representative.id)
-    .sort((left, right) => left.scheduledAt.localeCompare(right.scheduledAt))
-    .flatMap((cell) => {
-      const station = stationById.get(cell.stationId);
-      return station === undefined ? [] : [station];
-    });
-  const seen = new Set(ordered.map((station) => station.id));
-  return [...ordered, ...matrix.stations.filter((station) => !seen.has(station.id))];
-}
-
-function directionLabel(direction: DirectionId, matrix: MatrixResponse, lang: Lang, messages: Messages): string {
-  const representative = matrix.journeys.find((journey) => journey.direction?.id === direction);
-  if (representative === undefined) return direction === 0 ? messages.common.directionA : messages.common.directionB;
-  const destination = representative.direction?.to;
-  if (destination !== null && destination !== undefined) return `${messages.live.towards} ${destination.name[lang]}`;
-  const destinationCell = matrix.cells
-    .filter((cell) => cell.journeyId === representative.id)
-    .sort((left, right) => left.scheduledAt.localeCompare(right.scheduledAt))
-    .at(-1);
-  const fallback = destinationCell === undefined ? undefined : matrix.stations.find((station) => station.id === destinationCell.stationId);
-  return fallback === undefined ? (direction === 0 ? messages.common.directionA : messages.common.directionB) : `${messages.live.towards} ${fallback.name[lang]}`;
+function directionLabel(direction: MatrixDirection, matrix: MatrixResponse, lang: Lang, messages: Messages): string {
+  if (direction === "unknown") return messages.common.directionUnknown;
+  const journeys = matrix.journeys.filter((journey) => journey.direction?.id === direction);
+  const destinations = [...new Set(journeys.flatMap((journey) =>
+    journey.direction?.to == null ? [] : [journey.direction.to.name[lang]],
+  ))];
+  return destinations.length === 0 || journeys.some((journey) => journey.direction?.to == null)
+    ? (direction === 0 ? messages.common.directionA : messages.common.directionB)
+    : `${messages.live.towards} ${destinations.join(" / ")}`;
 }
 
 function colorMix(from: string, to: string, progress: number): string {
@@ -90,8 +67,10 @@ function matrixStateLabel(cell: MatrixCell, messages: Messages): string {
 }
 
 export function DailyDelayMatrix({ matrix, lang, messages }: { readonly matrix: MatrixResponse; readonly lang: Lang; readonly messages: Messages }) {
-  const directions = useMemo(() => directionIds(matrix), [matrix]);
-  const [selectedDirection, setSelectedDirection] = useState<DirectionId>(directions[0] ?? 0);
+  const directions = useMemo(() => ([0, 1, "unknown"] as const).filter((direction) =>
+    matrix.journeys.some((journey) => (journey.direction?.id ?? "unknown") === direction)), [matrix.journeys]);
+  const [preferredDirection, setSelectedDirection] = useState<MatrixDirection>(directions[0] ?? "unknown");
+  const selectedDirection = directions.includes(preferredDirection) ? preferredDirection : directions[0] ?? "unknown";
   const [selected, setSelected] = useState<SelectedCell | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const firstCellByJourney = useMemo(() => {
@@ -104,11 +83,12 @@ export function DailyDelayMatrix({ matrix, lang, messages }: { readonly matrix: 
   }, [matrix.cells]);
   const journeys = useMemo(
     () => matrix.journeys
-      .filter((journey) => journey.direction?.id === selectedDirection)
+      .filter((journey) => (journey.direction?.id ?? "unknown") === selectedDirection)
       .sort((left, right) => (firstCellByJourney.get(left.id)?.scheduledAt ?? "").localeCompare(firstCellByJourney.get(right.id)?.scheduledAt ?? "")),
-    [firstCellByJourney, matrix.journeys, selectedDirection],
+    [firstCellByJourney, matrix, selectedDirection],
   );
-  const stations = useMemo(() => stationsForDirection(matrix, selectedDirection), [matrix, selectedDirection]);
+  // Older cached API responses may lack direction-specific columns.
+  const stations = matrix.stationsByDirection?.[selectedDirection] ?? matrix.stations;
   const cells = useMemo(() => new Map(matrix.cells.map((cell) => [`${cell.journeyId}:${cell.stationId}`, cell])), [matrix.cells]);
   const stationById = useMemo(() => new Map(matrix.stations.map((station) => [station.id, station])), [matrix.stations]);
   // TanStack Virtual is intentionally compiler-incompatible; this component owns its virtualizer state directly.
@@ -158,7 +138,7 @@ export function DailyDelayMatrix({ matrix, lang, messages }: { readonly matrix: 
             {rowVirtualizer.getVirtualItems().map((virtualRow) => {
               const journey = journeys[virtualRow.index]!;
               const rowCells = stations.map((station) => cells.get(`${journey.id}:${station.id}`));
-              const departure = rowCells.find((cell): cell is MatrixCell => cell !== undefined);
+              const departure = firstCellByJourney.get(journey.id);
               return (
                 <div
                   aria-rowindex={virtualRow.index + 2}

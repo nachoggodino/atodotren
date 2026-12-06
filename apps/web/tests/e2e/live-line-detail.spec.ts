@@ -10,6 +10,7 @@ test("live line detail switches between schematic and daily matrix and exposes a
 
   const schematic = page.getByTestId("schematic-map");
   await expect(schematic).toBeVisible();
+  await expect(schematic.getByTestId("schematic-direction")).toHaveCount(2);
   expect(await schematic.getByRole("button").count()).toBeGreaterThan(0);
 
   const train = schematic.getByRole("button").first();
@@ -47,5 +48,17 @@ test("live line detail switches between schematic and daily matrix and exposes a
 
   await directions.getByRole("radio").last().click();
   await expect(directions.getByRole("radio").last()).toBeChecked();
+  await expect(matrix.getByRole("button").first()).toBeVisible();
+});
+
+test("daily matrix keeps journeys without a known direction accessible", async ({ page }) => {
+  await page.goto("/es/live/line/c1?scenario=partial");
+  await page.getByRole("radio", { name: "Matriz diaria" }).click();
+  const directions = page.getByTestId("live-matrix-directions");
+  const unknown = directions.getByRole("radio", { name: "Sin dirección conocida" });
+  await expect(unknown).toBeVisible();
+  await unknown.click();
+  await expect(unknown).toBeChecked();
+  const matrix = page.getByTestId("live-daily-matrix");
   await expect(matrix.getByRole("button").first()).toBeVisible();
 });
