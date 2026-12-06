@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { URL } from 'node:url';
@@ -28,6 +28,9 @@ const migratorUrl = localUrl('TEST_MIGRATOR_DATABASE_URL');
 const directory = await mkdtemp(join(tmpdir(), 'atodotren-transfer-'));
 const admin = new Client({ connectionString: adminUrl, ssl: false });
 const scenarios = [];
+const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-transfer-baseline.json', import.meta.url), 'utf8'));
+assert.equal(baseline.workloadVersion, workloadVersion, 'Update the reference explicitly when changing workload version');
+const violations = [];
 
 async function sqlStats() {
   const filter = "userid = (SELECT oid FROM pg_roles WHERE rolname = 'atodotren_worker') AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())";
@@ -58,13 +61,33 @@ async function measure(name, operation) {
     const sql = await sqlStats();
     assert.ok(total.receivedBytes > 0 && total.sentBytes > 0 && sql.calls > 0, name + ': no measured workload');
     assert.ok(total.dataRowBytes <= total.receivedBytes, name + ': invalid frame accounting');
-    const summary = { name, total, samples, sql, result };
+    const measured = {
+      receivedBytes: total.receivedBytes, sentBytes: total.sentBytes,
+      dataRows: total.dataRows, sqlCalls: sql.calls,
+      coldReceivedBytes: samples[0]?.receivedBytes ?? null,
+      warmReceivedBytes: samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : null,
+    };
+    const budget = baseline.scenarios[name];
+    assert.ok(budget, 'Missing committed transfer reference for ' + name);
+    const exceeded = [];
+    for (const [metric, ceiling] of Object.entries(budget.ceilings)) {
+      assert.ok(Number.isFinite(measured[metric]) && Number.isFinite(ceiling), 'Invalid budget metric ' + metric);
+      if (measured[metric] > ceiling) exceeded.push({ metric, actual: measured[metric], ceiling });
+    }
+    violations.push(...exceeded.map((violation) => ({ scenario: name, ...violation })));
+    const comparison = {
+      measured, reference: budget.reference, ceilings: budget.ceilings,
+      receivedDeltaPercent: (measured.receivedBytes / budget.reference.receivedBytes - 1) * 100,
+      exceeded,
+    };
+    const summary = { name, total, samples, sql, result, comparison };
     scenarios.push(summary);
     console.log('TRANSFER_SCENARIO ' + JSON.stringify({
       name, total, calls: sql.calls, rowsAffectedOrReturned: sql.rowsAffectedOrReturned,
       coldReceivedBytes: samples[0]?.receivedBytes ?? null,
       warmReceivedBytes: samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : null,
     }));
+    console.log('TRANSFER_BUDGET ' + JSON.stringify({ name, ...comparison }));
     return summary;
   } finally {
     try { await pool.end(); } finally { await meter.close(); }
@@ -78,6 +101,9 @@ async function writeReport() {
     commit: process.env.GITHUB_SHA ?? null,
     fixture: { trips: tripCount, stopsPerTrip, runningTrains, cycleMs, cycles },
     measurement: 'PostgreSQL plaintext wire bytes; no TCP/IP, TLS, or provider billing overhead. Setup excluded.',
+    baselineSourceCommit: baseline.sourceCommit,
+    violations,
+    complete: scenarios.length === Object.keys(baseline.scenarios).length,
     scenarios,
   };
   await writeFile(join(output, 'database-transfer.json'), JSON.stringify(report, null, 2) + '\n');
@@ -86,12 +112,13 @@ async function writeReport() {
     '',
     'Synthetic, local PostgreSQL 18 workload; no production services used.',
     '',
-    '| Scenario | DB → client bytes | Client → DB bytes | DataRows | SQL calls | First cycle bytes | Mean later cycle bytes |',
-    '|---|---:|---:|---:|---:|---:|---:|',
-    ...scenarios.map(({ name, total, samples, sql }) =>
+    '| Scenario | DB → client bytes | Client → DB bytes | DataRows | SQL calls | First cycle bytes | Mean later cycle bytes | Egress vs reference | Budget |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|---|',
+    ...scenarios.map(({ name, total, samples, sql, comparison }) =>
       '| ' + [name, total.receivedBytes, total.sentBytes, total.dataRows, sql.calls,
         samples[0]?.receivedBytes ?? '—',
-        samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : '—'].join(' | ') + ' |'),
+        samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : '—',
+        comparison.receivedDeltaPercent.toFixed(2) + '%', comparison.exceeded.length === 0 ? 'PASS' : 'FAIL'].join(' | ') + ' |'),
     '',
     'Ingestion estimates (warm-cycle bytes × 120 cycles/hour; excludes maintenance, web, TLS and idle periods):',
     '',
@@ -100,7 +127,10 @@ async function writeReport() {
       return '- ' + name + ': ' + (hourly / 1e6).toFixed(2) + ' MB/h; ' + (hourly * 720 / 1e9).toFixed(2) + ' GB/30d if continuously sustained.';
     }),
     '',
-    'Baseline collection only: transfer ceilings will be committed after observing the unoptimized run. Functional and measurement failures are fatal.',
+    'Reference commit: ' + baseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
+    '',
+    ...violations.map(({ scenario, metric, actual, ceiling }) => '- FAIL ' + scenario + ': ' + metric + ' ' + actual + ' > ' + ceiling),
+    scenarios.length !== Object.keys(baseline.scenarios).length ? 'Incomplete workload; do not use partial results as a reference.' : violations.length === 0 ? 'All transfer budgets passed.' : 'Transfer regression detected.',
     '',
   ].join('\n');
   await writeFile(join(output, 'database-transfer.md'), markdown);
@@ -218,6 +248,8 @@ try {
     assert.equal(report.operationFailures, 0);
     return report;
   });
+  assert.deepEqual(scenarios.map(({ name }) => name).sort(), Object.keys(baseline.scenarios).sort(), 'Every reference scenario must run');
+  assert.deepEqual(violations, [], 'Database transfer regression: see transfer report');
 } finally {
   try { await writeReport(); }
   finally {
