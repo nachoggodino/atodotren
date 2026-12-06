@@ -33,7 +33,10 @@ const admin = new Client({ connectionString: adminUrl, ssl: false });
 const scenarios = [];
 const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-transfer-baseline.json', import.meta.url), 'utf8'));
 assert.equal(baseline.workloadVersion, workloadVersion, 'Update the reference explicitly when changing workload version');
+const serviceBaseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-transfer-services-baseline.json', import.meta.url), 'utf8'));
+assert.equal(serviceBaseline.workloadVersion, workloadVersion, 'Update additional service reference explicitly when changing workload version');
 const violations = [];
+const unexpectedWebFailures = [];
 const expectedScenarios = [...Object.keys(baseline.scenarios), ...serviceScenarios];
 
 async function sqlStats(role) {
@@ -71,7 +74,7 @@ async function measure(name, operation, databaseUrl = workerUrl) {
       coldReceivedBytes: samples[0]?.receivedBytes ?? null,
       warmReceivedBytes: samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : null,
     };
-    const budget = baseline.scenarios[name];
+    const budget = baseline.scenarios[name] ?? serviceBaseline.scenarios[name];
     assert.ok(budget || serviceScenarios.includes(name), 'Unknown transfer workload ' + name);
     const exceeded = [];
     for (const [metric, ceiling] of Object.entries(budget?.ceilings ?? {})) {
@@ -84,6 +87,11 @@ async function measure(name, operation, databaseUrl = workerUrl) {
       receivedDeltaPercent: budget ? (measured.receivedBytes / budget.reference.receivedBytes - 1) * 100 : null,
       exceeded,
     };
+    if (name === 'web') {
+      for (const failure of result.failedRequests ?? []) {
+        if (serviceBaseline.webDiagnostic.knownFailures[failure.label] !== failure.status) unexpectedWebFailures.push(failure);
+      }
+    }
     const summary = { name, total, samples, sql, result, comparison };
     scenarios.push(summary);
     console.log('TRANSFER_SCENARIO ' + JSON.stringify({
@@ -109,6 +117,9 @@ async function writeReport() {
     fixture: { trips: tripCount, stopsPerTrip, runningTrains, cycleMs, cycles },
     measurement: 'PostgreSQL plaintext wire bytes; no TCP/IP, TLS, or provider billing overhead. Setup excluded.',
     baselineSourceCommit: baseline.sourceCommit,
+    serviceBaselineSourceCommit: serviceBaseline.sourceCommit,
+    webDiagnosticReference: serviceBaseline.webDiagnostic,
+    unexpectedWebFailures,
     violations,
     complete: scenarios.length === expectedScenarios.length,
     diagnosticBlockers: scenarios.flatMap(({ name, result }) => (result.failedRequests ?? []).map((failure) => ({ scenario: name, ...failure }))),
@@ -142,14 +153,15 @@ async function writeReport() {
     ...scenarios.filter(({ name }) => serviceScenarios.includes(name)).flatMap(({ name, samples }) => samples.map((sample) =>
       '| ' + [name + ' / ' + sample.label, sample.receivedBytes, sample.sentBytes, sample.dataRows].join(' | ') + ' |')),
     '',
-    'Additional service scenarios are reference-only until stable measurements are committed. Failed HTTP requests are diagnostic samples, not normal response budgets.',
+    'Finalization and Telegram have independent enforced budgets. Web remains diagnostic-only until known blockers are fixed; unexpected HTTP failures fail CI. Failed HTTP requests are not normal response budgets.',
     '',
     ...report.diagnosticBlockers.map(({ phase, label, status, body }) => '- WEB BLOCKER: ' + phase + ' / ' + label + ' HTTP ' + status + ' — ' + body.replaceAll('\n', ' ').slice(0, 200)),
     '',
-    'Reference commit: ' + baseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
+    'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
     '',
     ...violations.map(({ scenario, metric, actual, ceiling }) => '- FAIL ' + scenario + ': ' + metric + ' ' + actual + ' > ' + ceiling),
-    scenarios.length !== expectedScenarios.length ? 'Incomplete workload; do not use partial results as a reference.' : violations.length === 0 ? 'All enforced transfer budgets passed; see diagnostic blockers above.' : 'Transfer regression detected.',
+    ...unexpectedWebFailures.map(({ phase, label, status }) => '- FAIL unexpected web error: ' + phase + ' / ' + label + ' HTTP ' + status),
+    scenarios.length !== expectedScenarios.length ? 'Incomplete workload; do not use partial results as a reference.' : violations.length === 0 && unexpectedWebFailures.length === 0 ? 'All enforced transfer budgets passed; see diagnostic blockers above.' : 'Transfer or web regression detected.',
     '',
   ].join('\n');
   await writeFile(join(output, 'database-transfer.md'), markdown);
@@ -283,6 +295,7 @@ try {
   await auditAdditionalServices({ admin, workerUrl, telegramUrl, webUrl, directory, date, measure });
   assert.deepEqual(scenarios.map(({ name }) => name).sort(), [...expectedScenarios].sort(), 'Every reference scenario must run');
   assert.deepEqual(violations, [], 'Database transfer regression: see transfer report');
+  assert.deepEqual(unexpectedWebFailures, [], 'Unexpected web HTTP failures: see transfer report');
 } finally {
   try { await writeReport(); }
   finally {

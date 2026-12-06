@@ -1,0 +1,78 @@
+{
+  "workloadVersion": 1,
+  "sourceCommit": "9dd16820ef96d64d10552106308d3625572a5921",
+  "sourceRuns": [
+    47627144874,
+    47627148744
+  ],
+  "note": "Two independent executions. Reference uses the maximum observed byte counts, structural row/call counts agree. Web is diagnostic-only while known HTTP failures prevent a complete successful workload; new failed requests fail CI.",
+  "scenarios": {
+    "finalization": {
+      "reference": {
+        "receivedBytes": 3284,
+        "sentBytes": 2342,
+        "dataRows": 4,
+        "sqlCalls": 5,
+        "coldReceivedBytes": 3284,
+        "warmReceivedBytes": null
+      },
+      "ceilings": {
+        "receivedBytes": 4308,
+        "sentBytes": 3366,
+        "dataRows": 4,
+        "sqlCalls": 5
+      }
+    },
+    "telegram-idle": {
+      "reference": {
+        "receivedBytes": 16083,
+        "sentBytes": 16775,
+        "dataRows": 31,
+        "sqlCalls": 72,
+        "coldReceivedBytes": 5425,
+        "warmReceivedBytes": 2132
+      },
+      "ceilings": {
+        "receivedBytes": 17107,
+        "sentBytes": 17799,
+        "dataRows": 31,
+        "sqlCalls": 72,
+        "warmReceivedBytes": 2239
+      }
+    },
+    "telegram-reports": {
+      "reference": {
+        "receivedBytes": 25340,
+        "sentBytes": 10765,
+        "dataRows": 60,
+        "sqlCalls": 42,
+        "coldReceivedBytes": 5862,
+        "warmReceivedBytes": 3246
+      },
+      "ceilings": {
+        "receivedBytes": 26607,
+        "sentBytes": 11789,
+        "dataRows": 60,
+        "sqlCalls": 42,
+        "warmReceivedBytes": 3409
+      }
+    }
+  },
+  "webDiagnostic": {
+    "receivedBytesRange": [
+      118593,
+      119253
+    ],
+    "sentBytesRange": [
+      32976,
+      33273
+    ],
+    "dataRows": 339,
+    "sqlCalls": 58,
+    "knownFailures": {
+      "live-station-api": 503,
+      "history-heatmap": 503
+    },
+    "reason": "SQLSTATE 42501: permission denied for aggregate histogram_sum. Do not treat failed requests as a successful response baseline."
+  }
+}
