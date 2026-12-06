@@ -18,6 +18,7 @@ export interface HistoryTrendPoint {
   readonly medianDelaySeconds: number | null;
   readonly delayedStops: number;
   readonly coverage: number | null;
+  readonly cancellationRate: number | null;
 }
 
 /** Missing days are gaps, never zero-delay or perfect-punctuality observations. */
@@ -25,7 +26,7 @@ export function completeHistoryTrend(points: readonly HistoryTrendPoint[], from:
   const byDate = new Map(points.map((point) => [point.date, point]));
   return Array.from({ length: calendarDaysInclusive(from, to) }, (_, index) => {
     const date = offsetCalendarDate(from, index);
-    return byDate.get(date) ?? { date, scheduled: 0, observed: 0, punctuality: null, meanDelaySeconds: null, medianDelaySeconds: null, delayedStops: 0, coverage: null };
+    return byDate.get(date) ?? { date, scheduled: 0, observed: 0, punctuality: null, meanDelaySeconds: null, medianDelaySeconds: null, delayedStops: 0, coverage: null, cancellationRate: null };
   });
 }
 

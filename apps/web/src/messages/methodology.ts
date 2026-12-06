@@ -5,8 +5,8 @@ interface MethodCopy { readonly kicker: string; readonly title: string; readonly
 
 export const methodologyCopy: Readonly<Record<Lang, MethodCopy>> = {
   es: {
-    kicker: "Evidencia antes que precisión falsa",
-    title: "Cómo medimos Cercanías",
+    kicker: "Nos basamos en la evidencia",
+    title: "Qué es lo que medimos",
     intro: "Andén Infinito transforma datos públicos de Renfe en una historia acumulada del servicio. Separa lo reportado, lo calculado y lo que sencillamente no puede saberse con la evidencia disponible.",
     sections: [
       { title: "Fuentes", paragraphs: ["Usamos el GTFS estático de Renfe para horarios, recorridos y estaciones, y GTFS-Realtime para actualizaciones de viaje, posiciones de vehículo y alertas. El navegador nunca consulta estas fuentes ni la base de datos directamente: el servidor publica modelos de lectura acotados.", "La salud del feed y la frescura de un tren son conceptos distintos. Un sondeo reciente puede indicar que la fuente está operativa, pero una fila de vehículo antigua no vuelve a ser activa por ello: las vistas en directo solo usan estados frescos del día de servicio actual de Madrid."] },

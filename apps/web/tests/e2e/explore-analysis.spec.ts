@@ -7,7 +7,8 @@ test("Explore trend switches metrics locally without changing the page filters",
   const mean = trend.getByRole("radio", { name: "Media", exact: true });
   const punctuality = trend.getByRole("radio", { name: "Puntualidad", exact: true });
   const median = trend.getByRole("radio", { name: "Mediana", exact: true });
-  await expect(trend.getByRole("radio")).toHaveCount(3);
+  const cancellations = trend.getByRole("radio", { name: "Cancelaciones", exact: true });
+  await expect(trend.getByRole("radio")).toHaveCount(4);
 
   await expect(mean).toHaveAttribute("aria-checked", "true");
   await punctuality.click();
@@ -15,6 +16,8 @@ test("Explore trend switches metrics locally without changing the page filters",
   await expect(mean).toHaveAttribute("aria-checked", "false");
   await median.click();
   await expect(median).toHaveAttribute("aria-checked", "true");
+  await cancellations.click();
+  await expect(cancellations).toHaveAttribute("aria-checked", "true");
   expect(page.url()).toBe(originalUrl);
 });
 
