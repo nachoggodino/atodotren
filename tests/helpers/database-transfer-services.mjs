@@ -142,9 +142,8 @@ async function webWorkload(databaseUrl, sample, serviceDate, previousDate, lineS
       for (const [label, path] of actions) {
         const response = await globalThis.fetch('http://127.0.0.1:' + port + path, { signal: globalThis.AbortSignal.timeout(45_000) });
         const body = await response.text();
-        // Audit existing production behavior without repairing other services.
-        // A failed endpoint is a diagnostic blocker, never a successful
-        // request reference; keep measuring the remaining independent paths.
+        // Record failures while measuring the remaining independent paths.
+        // The enclosing audit fails CI on every non-200 response.
         if (response.status !== 200) {
           const failure = { phase, label, status: response.status, body: body.slice(0, 500) };
           failedRequests.push(failure);
@@ -156,6 +155,16 @@ async function webWorkload(databaseUrl, sample, serviceDate, previousDate, lineS
         }
         if (response.status === 200 && label === 'current-day-matrix') {
           assert.ok(JSON.parse(body).cells.length > 0, 'Matrix must contain actual journey stops');
+        }
+        if (response.status === 200 && label === 'live-station-api') {
+          const data = JSON.parse(body);
+          assert.equal(data.context.id, 'atocha');
+          assert.ok(Array.isArray(data.stationInsights.delayTrend));
+        }
+        if (response.status === 200 && label === 'history-heatmap') {
+          const data = JSON.parse(body);
+          assert.equal(data.type, 'hour-weekday');
+          assert.ok(data.cells.some((cell) => cell.scheduled > 0), 'Historical heatmap must contain scheduled opportunities');
         }
         responses.push({ phase, label, status: response.status });
         sample(phase + ':' + label);
@@ -257,5 +266,24 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
   } finally { await liveSeed.end(); }
   const line = await admin.query('SELECT slug FROM api.line_catalog WHERE network_slug = $1', ['madrid']);
   assert.equal(line.rows.length, 1, 'Expected one synthetic route');
+  // Verify least privilege with the actual login, outside the transfer meter.
+  const reader = new Pool({ connectionString: webUrl, ssl: false, max: 1 });
+  try {
+    const privileges = await reader.query(`
+      SELECT has_schema_privilege(current_user, 'analytics', 'USAGE') AS analytics_usage,
+        has_table_privilege(current_user, 'analytics.daily_stop_call_hour', 'SELECT') AS analytics_read,
+        has_function_privilege(current_user, 'analytics.histogram_sum(integer[])', 'EXECUTE') AS histogram_execute,
+        has_function_privilege(current_user, 'analytics.histogram_add(integer[],integer[])', 'EXECUTE') AS transition_execute,
+        has_function_privilege(current_user, 'analytics.recompute_daily(date,text)', 'EXECUTE') AS recompute_execute
+    `);
+    assert.deepEqual(privileges.rows[0], {
+      analytics_usage: false, analytics_read: false, histogram_execute: true,
+      transition_execute: false, recompute_execute: false,
+    });
+    await assert.rejects(reader.query('SELECT * FROM analytics.daily_stop_call_hour LIMIT 1'), { code: '42501' });
+    await assert.rejects(reader.query('SELECT analytics.histogram_sum(ARRAY[1])'), { code: '42501' });
+    const hourly = await reader.query('SELECT delay_histogram FROM api.history_line_hour WHERE service_date = $1::date LIMIT 1', [previousDate]);
+    assert.equal(hourly.rows[0]?.delay_histogram.length, 72);
+  } finally { await reader.end(); }
   await measure('web', (_pool, sample, meteredUrl) => webWorkload(meteredUrl, sample, liveDate, previousDate, line.rows[0].slug), webUrl);
 }

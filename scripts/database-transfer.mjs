@@ -89,7 +89,7 @@ async function measure(name, operation, databaseUrl = workerUrl) {
     };
     if (name === 'web') {
       for (const failure of result.failedRequests ?? []) {
-        if (serviceBaseline.webDiagnostic.knownFailures[failure.label] !== failure.status) unexpectedWebFailures.push(failure);
+        unexpectedWebFailures.push(failure);
       }
     }
     const summary = { name, total, samples, sql, result, comparison };
@@ -153,7 +153,7 @@ async function writeReport() {
     ...scenarios.filter(({ name }) => serviceScenarios.includes(name)).flatMap(({ name, samples }) => samples.map((sample) =>
       '| ' + [name + ' / ' + sample.label, sample.receivedBytes, sample.sentBytes, sample.dataRows].join(' | ') + ' |')),
     '',
-    'Finalization and Telegram have independent enforced budgets. Web remains diagnostic-only until known blockers are fixed; unexpected HTTP failures fail CI. Failed HTTP requests are not normal response budgets.',
+    'Finalization and Telegram have independent enforced budgets. Web transfer is measured without ceilings pending a successful reference; every tested HTTP endpoint must return 200. The earlier failed-request diagnostic reference is retained for provenance.',
     '',
     ...report.diagnosticBlockers.map(({ phase, label, status, body }) => '- WEB BLOCKER: ' + phase + ' / ' + label + ' HTTP ' + status + ' — ' + body.replaceAll('\n', ' ').slice(0, 200)),
     '',
