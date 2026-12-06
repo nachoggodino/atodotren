@@ -4,6 +4,7 @@ import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YA
 import type { LandingDelayPoint, Lang } from "@/lib/domain/contracts";
 import { formatDuration, formatMadridTime } from "@/lib/domain/format";
 import type { Messages } from "@/messages/types";
+import { CHART_TOOLTIP_STYLE } from "./config";
 
 export function LandingDelayTrend({ points, lang, messages }: { readonly points: readonly LandingDelayPoint[]; readonly lang: Lang; readonly messages: Messages }) {
   const data = points.map((point) => ({
@@ -19,7 +20,7 @@ export function LandingDelayTrend({ points, lang, messages }: { readonly points:
           <CartesianGrid vertical={false} stroke="var(--border)" />
           <XAxis dataKey="time" ticks={ticks} axisLine={false} tickLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} />
           <YAxis axisLine={false} tickLine={false} width={42} tick={{ fill: "var(--muted)", fontSize: 11 }} tickFormatter={(value) => `${Math.round(Number(value) / 3600)}h`} />
-          <Tooltip cursor={false} contentStyle={{ background: "var(--surface-strong)", border: "1px solid var(--border)", borderRadius: 12, color: "var(--foreground)" }} formatter={(value) => [formatDuration(Number(value ?? 0), lang), messages.landing.todayDelay]} />
+          <Tooltip cursor={false} contentStyle={CHART_TOOLTIP_STYLE} formatter={(value) => [formatDuration(Number(value ?? 0), lang), messages.landing.todayDelay]} />
           <Area type="monotone" dataKey="delay" stroke="var(--landing-delay)" fill="var(--landing-delay)" fillOpacity={0.14} strokeWidth={3} dot={false} connectNulls={false} isAnimationActive={false} />
         </AreaChart>
       </ResponsiveContainer>

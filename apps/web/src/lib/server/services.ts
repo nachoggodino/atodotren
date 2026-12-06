@@ -1,6 +1,9 @@
 import "server-only";
 
 import type { HistoryFilters, HistoryResponse, MatrixResult } from "@/lib/domain/contracts";
+import { madridDateOffset } from "@/lib/domain/dates";
+import { MADRID_NETWORK } from "@/lib/domain/network";
+import { completeHistoryTrend } from "@/lib/domain/history-analysis";
 import { boundedDateRange } from "@/lib/domain/filters";
 import type { HistoryAnalysisContext, HistoryHeatmapRequest, HistoryHeatmapResponse, HistoryTrendPoint } from "@/lib/domain/history-analysis";
 import { LIVE_CACHE_SECONDS } from "@/lib/domain/live-policy";
@@ -30,6 +33,21 @@ export async function searchCatalog(query: string, scenario?: string) {
 export async function getLandingOverview(scenario?: string) {
   const adapter = await getDataAdapter(scenario);
   return getCached(cacheKey(["landing", "overview", scenarioKey(scenario)]), LIVE_CACHE_SECONDS, () => adapter.landingOverview());
+}
+
+export async function getLandingHistoryTrend(scenario?: string): Promise<readonly HistoryTrendPoint[]> {
+  const now = new Date();
+  const from = madridDateOffset(-29, now);
+  const yesterday = madridDateOffset(-1, now);
+  const today = madridDateOffset(0, now);
+  const context = { kind: "network", key: MADRID_NETWORK.slug } as const;
+  const filters = { weekdays: [], hour: null, direction: null } as const;
+  // Closed dates and the current date keep their existing independent cache lifetimes.
+  const [past, current] = await Promise.all([
+    getHistoryTrend(context, { ...filters, from, to: yesterday }, scenario),
+    getHistoryTrend(context, { ...filters, from: today, to: today }, scenario),
+  ]);
+  return completeHistoryTrend([...past, ...current], from, today);
 }
 
 export async function getLiveNetwork(scenario?: string) {

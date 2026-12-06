@@ -1,3 +1,4 @@
+import { stationDisplayName, segmentDisplayName } from "@/lib/domain/station-names";
 import type { DirectionDescriptor, DirectionId, HistoryFilters } from "@/lib/domain/contracts";
 import type {
   HistoryAnalysisContext,
@@ -95,7 +96,7 @@ function dimensionSpec(type: HistoryHeatmapType): DimensionSpec {
   const hour = { key: "history.scheduled_hour::text", label: "history.scheduled_hour::text || 'h'", order: "history.scheduled_hour::integer" };
   const weekday = { key: "extract(dow FROM history.service_date)::integer::text", label: "extract(dow FROM history.service_date)::integer::text", order: "extract(dow FROM history.service_date)::integer" };
   const station = { key: "history.station_id", label: "station.name_es", order: "dense_rank() OVER (ORDER BY station.name_es, history.station_id)" };
-  const line = { key: "history.line_slug", label: "line.public_code", order: "line.display_order" };
+  const line = { key: "history.line_slug", label: "line.public_code", order: "dense_rank() OVER (ORDER BY line.display_order, length(substring(line.public_code from '[0-9]+')), line.public_code)" };
   const segment = { key: "history.segment_id", label: "history.from_station_name_es || ' → ' || history.to_station_name_es", order: "dense_rank() OVER (ORDER BY history.segment_id)" };
 
   switch (type) {
@@ -160,7 +161,7 @@ function heatmapCell(row: RawPostgresRow, segment: boolean): HistoryHeatmapCell 
     xLabel: stringValue(row.x_label, "heatmap x label"),
     xOrder: integer(row.x_order, "heatmap x order"),
     y: stringValue(row.y_key, "heatmap y key"),
-    yLabel: stringValue(row.y_label, "heatmap y label"),
+    yLabel: segment ? segmentDisplayName(stringValue(row.y_label, "heatmap y label")) : stationDisplayName(stringValue(row.y_label, "heatmap y label")),
     yOrder: integer(row.y_order, "heatmap y order"),
     scheduled: stats.scheduled,
     observed: stats.observed,

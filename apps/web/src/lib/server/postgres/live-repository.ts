@@ -1,3 +1,4 @@
+import { stationDisplayName } from "@/lib/domain/station-names";
 import type { Capability, Comparison, LinePerformance, LineRef, LiveContextResponse, LiveNetworkResponse, LiveStationResponse, StationDelayTrendPoint, StationRef, StationUpcomingTrain } from "@/lib/domain/contracts";
 import { algorithmProvenance, liveResponseMeta } from "@/lib/domain/data-policy";
 import { currentMadridDate, madridHour } from "@/lib/domain/dates";
@@ -65,8 +66,8 @@ function lastStoppedStationFromRow(row: RawPostgresRow): StationRef | null {
       en: requiredString(row.last_stopped_station_slug_en, "last stopped station English slug"),
     },
     name: {
-      es: requiredString(row.last_stopped_station_name_es, "last stopped station Spanish name"),
-      en: requiredString(row.last_stopped_station_name_en, "last stopped station English name"),
+      es: stationDisplayName(requiredString(row.last_stopped_station_name_es, "last stopped station Spanish name")),
+      en: stationDisplayName(requiredString(row.last_stopped_station_name_en, "last stopped station English name")),
     },
   };
 }

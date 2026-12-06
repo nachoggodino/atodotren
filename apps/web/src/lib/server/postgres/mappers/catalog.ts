@@ -1,4 +1,5 @@
 import type { DirectionDescriptor, LineRef, SchematicPattern, StationRef } from "@/lib/domain/contracts";
+import { stationDisplayName } from "@/lib/domain/station-names";
 import { fallbackLineColor } from "@/lib/domain/network";
 import type { LineCatalogRow, StationCatalogRow, TopologyRow } from "../row-parser";
 
@@ -16,7 +17,7 @@ export function stationFromCatalogRow(row: StationCatalogRow): StationRef {
   return {
     id: row.id,
     slug: { es: row.slugEs, en: row.slugEn },
-    name: { es: row.nameEs, en: row.nameEn },
+    name: { es: stationDisplayName(row.nameEs), en: stationDisplayName(row.nameEn) },
   };
 }
 

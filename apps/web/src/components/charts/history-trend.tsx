@@ -7,7 +7,7 @@ import type { Lang } from "@/lib/domain/contracts";
 import { formatHistoryDate } from "@/lib/domain/format";
 import type { HistoryTrendPoint } from "@/lib/domain/history-analysis";
 import type { Messages } from "@/messages/types";
-import { CHART_LAYOUT } from "./config";
+import { CHART_LAYOUT, CHART_TOOLTIP_STYLE } from "./config";
 
 type TrendMetric = "punctuality" | "mean" | "median";
 
@@ -19,7 +19,7 @@ function metricValue(point: HistoryTrendPoint, metric: TrendMetric): number | nu
   return point.medianDelaySeconds === null ? null : Math.round(point.medianDelaySeconds / 6) / 10;
 }
 
-export function HistoryTrend({ points, lang, messages }: { readonly points: readonly HistoryTrendPoint[]; readonly lang: Lang; readonly messages: Messages }) {
+export function HistoryTrend({ points, lang, messages, testId = "explore-trend" }: { readonly points: readonly HistoryTrendPoint[]; readonly lang: Lang; readonly messages: Messages; readonly testId?: string }) {
   const [metric, setMetric] = useState<TrendMetric>("mean");
   const copy = historyAnalysisCopy(lang);
   const crossesYear = new Set(points.map((point) => point.date.slice(0, 4))).size > 1;
@@ -31,7 +31,7 @@ export function HistoryTrend({ points, lang, messages }: { readonly points: read
     value: metricValue(point, metric),
   }));
 
-  return <div data-testid="explore-trend">
+  return <div data-testid={testId}>
     <div className="mb-4 inline-flex max-w-full flex-wrap gap-1 rounded-xl border border-border bg-surface-strong p-1" role="radiogroup" aria-label={messages.history.trend}>
       {METRICS.map((option) => (
         <button
@@ -56,11 +56,11 @@ export function HistoryTrend({ points, lang, messages }: { readonly points: read
             {...(metric === "punctuality" ? { domain: [0, 100] as [number, number] } : {})}
             tickLine={false}
             tick={{ fill: "var(--muted)", fontSize: 11 }}
-            width={46}
+            width={42}
             unit={unit}
           />
-          <Tooltip cursor={false} contentStyle={{ background: "var(--surface-strong)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--foreground)" }} formatter={(value) => [`${String(value)}${unit}`, label]} />
-          <Line type="monotone" dataKey="value" name={label} stroke="var(--primary)" strokeWidth={3} dot={false} isAnimationActive={false} />
+          <Tooltip cursor={false} contentStyle={CHART_TOOLTIP_STYLE} formatter={(value) => [`${String(value)}${unit}`, label]} />
+          <Line type="monotone" dataKey="value" name={label} stroke="var(--primary)" strokeWidth={3} dot={data.length <= 31 ? { r: 2.5 } : false} connectNulls={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>
