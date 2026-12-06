@@ -253,11 +253,10 @@ export async function loadStaticMatchIndex(
     const date = normalizedDate(descriptor.startDate);
     return date === undefined ? [] : [date];
   })])];
-  const allRouteIds = [...new Set([...routeIds, ...alertRouteIds])];
-  if (tripIds.length === 0 && allRouteIds.length === 0 && alertStopIds.length === 0) {
+  if (tripIds.length === 0 && routeIds.length === 0 && alertRouteIds.length === 0 && alertStopIds.length === 0) {
     return { candidates: [], versionIdentity };
   }
-  const result = await pool.query<CandidateRow>(`
+  const result = tripIds.length === 0 && routeIds.length === 0 ? { rows: [] as CandidateRow[] } : await pool.query<CandidateRow>(`
     WITH versions AS (
       SELECT current.id, 'active'::text AS version_position
       FROM gtfs_static.current_feed_version AS current
@@ -306,7 +305,7 @@ export async function loadStaticMatchIndex(
     ) AS exceptions ON true
     WHERE trip.trip_id = ANY($1::text[]) OR trip.route_id = ANY($2::text[])
     ORDER BY versions.version_position, trip.trip_id, stop_time.stop_sequence
-  `, [tripIds, allRouteIds]);
+  `, [tripIds, routeIds]);
 
   const targetResult = await pool.query<{
     kind: 'route' | 'stop'; source_id: string; feed_version_id: string; stable_id: string;
