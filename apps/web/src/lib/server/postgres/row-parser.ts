@@ -118,7 +118,8 @@ export interface StationCatalogRow {
 
 export function parseStationCatalogRow(row: RawPostgresRow, context = "api.station_catalog"): StationCatalogRow {
   return {
-    id: stringField(row, row.station_id === undefined ? "public_id" : "station_id", context),
+    // The catalog exposes an internal station_id as well as the public ID used by all web read models.
+    id: stringField(row, row.public_id === undefined ? "station_id" : "public_id", context),
     slugEs: stringField(row, "station_slug_es" in row ? "station_slug_es" : "slug_es", context),
     slugEn: stringField(row, "station_slug_en" in row ? "station_slug_en" : "slug_en", context),
     nameEs: stringField(row, "station_name_es" in row ? "station_name_es" : "name_es", context),

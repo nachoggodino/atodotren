@@ -141,6 +141,7 @@ function lineRow(slug = "c1"): RawPostgresRow {
 
 function stationRow(id: string, suffix = ""): RawPostgresRow {
   return {
+    station_id: "31",
     public_id: id,
     slug_es: `${id}${suffix}`,
     slug_en: `${id}${suffix}`,

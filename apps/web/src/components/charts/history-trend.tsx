@@ -56,7 +56,7 @@ export function HistoryTrend({ points, lang, messages, testId = "explore-trend" 
             {...(metric === "punctuality" ? { domain: [0, 100] as [number, number] } : {})}
             tickLine={false}
             tick={{ fill: "var(--muted)", fontSize: 11 }}
-            width={46}
+            width={54}
             unit={unit}
           />
           <Tooltip cursor={false} contentStyle={CHART_TOOLTIP_STYLE} formatter={(value) => [`${String(value)}${unit}`, label]} />

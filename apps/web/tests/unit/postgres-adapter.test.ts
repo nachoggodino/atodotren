@@ -103,6 +103,32 @@ describe("PostgreSQL domain mapping", () => {
     }).direction).toBeNull();
   });
 
+  it("uses the public station ID for all live station reads", async () => {
+    const adapter = createPostgresAdapter(config, client(async (text, values = []) => {
+      if (text.includes("api.station_catalog")) return [{ station_id: "31", public_id: "18000", slug_es: "18000", slug_en: "18000", name_es: "Atocha", name_en: "Atocha" }];
+      if (text.includes("api.station_live_day_metrics")) {
+        expect(values[0]).toBe("18000");
+        return [{ total_added_delay_seconds: 120, usable_stop_count: 4 }];
+      }
+      if (text.includes("api.upcoming_station_live_vehicle")) {
+        expect(values[1]).toBe("18000");
+        return [];
+      }
+      if (text.includes("api.history_station_hour")) {
+        expect(values[1]).toBe("18000");
+        return text.includes("SELECT *") ? [{ ...aggregateRow(String(values[2])), scheduled_hour: 8 }] : [];
+      }
+      if (text.includes("api.live_health")) return [];
+      if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
+      if (text.includes("api.line_catalog") || text.includes("api.service_day_state")) return [];
+      throw new Error(`Unexpected query: ${text}`);
+    }));
+
+    const station = await adapter.liveStation("18000");
+    expect(station?.context.id).toBe("18000");
+    expect(station?.stats.observed).toBe(9);
+  });
+
   it("preserves signed station-added delay totals", async () => {
     const adapter = createPostgresAdapter(config, client(async (text) => {
       if (text.includes("api.station_catalog")) return [{ public_id: "atocha", slug_es: "atocha", slug_en: "atocha", name_es: "Atocha", name_en: "Atocha" }];
