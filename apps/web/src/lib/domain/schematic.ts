@@ -22,7 +22,7 @@ export interface TrainPoint extends Point { readonly patternId: string }
 
 const STOP_SPACING = 88;
 const BRANCH_SPACING = 64;
-const GROUP_GAP = 80;
+const GROUP_GAP = 108;
 const ORIGIN_X = 58;
 const ORIGIN_Y = 52;
 const DESTINATION_LABEL_OFFSET_Y = 24;

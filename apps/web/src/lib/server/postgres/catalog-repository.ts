@@ -21,9 +21,9 @@ export function createCatalogRepository(client: PostgresClient, version: StaticV
     const versions = await version();
     return cached(cacheKey(["lines", versions]), STATIC_CATALOG_TTL_SECONDS, async () => {
       const rows = await client.query(
-      "SELECT * FROM api.line_catalog WHERE network_slug = $1 ORDER BY display_order, public_code",
-      [MADRID_NETWORK.slug],
-    );
+        "SELECT * FROM api.line_catalog WHERE network_slug = $1 ORDER BY display_order, public_code",
+        [MADRID_NETWORK.slug],
+      );
       return rows.map(parseLineCatalogRow).map(lineFromCatalogRow);
     });
   }

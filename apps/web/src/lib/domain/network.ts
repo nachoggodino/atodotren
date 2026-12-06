@@ -11,7 +11,7 @@ export const MADRID_LINES = [
   { slug: "c7", code: "C7", color: "#e5202a", surfaceColor: "#c64845" },
   { slug: "c8", code: "C8", color: "#868584", surfaceColor: "#6e6d6c" },
   { slug: "c9", code: "C9", color: "#915419", surfaceColor: "#6f3f14" },
-  { slug: "c10", code: "C10", color: "#bccf00", surfaceColor: "#718000" },
+  { slug: "c10", code: "C10", color: "#bccf00", surfaceColor: "#6b7900" },
 ] as const;
 
 const MADRID_LINE_COLORS = Object.fromEntries(MADRID_LINES.map(({ slug, color }) => [slug, color])) as Readonly<Record<string, string>>;

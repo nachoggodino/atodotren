@@ -279,6 +279,34 @@ describe("PostgreSQL domain mapping", () => {
     expect(matrix.stationsByDirection?.[1]?.map((station) => station.id)).toEqual(["nuevos", "atocha"]);
   });
 
+  it("shares static reads and refreshes them after the active feed changes", async () => {
+    let feed = "1";
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes("api.active_feed_version")) return [{ feed_version_id: feed, previous_feed_version_id: null }];
+      if (sql.includes("api.line_catalog")) return [{ slug: "c1", public_code: "C1", name_es: "C1", name_en: "C1", color: "000000" }];
+      if (sql.includes("api.schematic_pattern_stop_versioned")) return topology("pattern-" + feed, 0, ["atocha", "nuevos"]);
+      throw new Error("Unexpected query: " + sql);
+    });
+    const adapter = createPostgresAdapter(config, client(query));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
+      const [catalog, first] = await Promise.all([adapter.lineCatalog(), adapter.lineDirections!("c1")]);
+      expect(catalog[0]?.color).toBe("#75b6e0");
+      expect(first).toHaveLength(1);
+      await adapter.lineCatalog();
+      await adapter.lineDirections!("c1");
+      expect(query.mock.calls.filter(([sql]) => sql.includes("api.line_catalog"))).toHaveLength(1);
+      expect(query.mock.calls.filter(([sql]) => sql.includes("api.schematic_pattern_stop_versioned"))).toHaveLength(1);
+      feed = "2";
+      vi.setSystemTime(new Date("2026-08-24T13:00:00Z"));
+      await adapter.lineCatalog();
+      await adapter.lineDirections!("c1");
+      expect(query.mock.calls.filter(([sql]) => sql.includes("api.line_catalog"))).toHaveLength(2);
+      expect(query.mock.calls.filter(([sql]) => sql.includes("api.schematic_pattern_stop_versioned"))).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("uses the actual historical feed and pattern identity instead of guessing a direction", async () => {
     const date = "2026-08-23";
     const rows = matrixRows(["atocha"], null, date).map((row) => ({ ...row, pattern_id: "old-pattern", feed_version_id: "7" }));

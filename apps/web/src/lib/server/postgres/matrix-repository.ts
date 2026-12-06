@@ -91,7 +91,7 @@ export function createMatrixRepository(client: PostgresClient, catalog: CatalogR
         journeyRows.sort((left, right) => left.stopSequence - right.stopSequence);
         const direction = inferDirection(journeyRows, candidates);
         const stations = journeyRows.map((row) => stationFromCatalogRow(row.station));
-        // A partial sequence is not proof of the train's final destination.
+        // Prefer the canonical pattern's endpoints; a partial sequence alone is not proof of the destination.
         const exact = patterns.find((pattern) => pattern.direction === direction && journeyRows.every((row) => row.patternId === pattern.id));
         const completePattern = exact ?? patterns.find((pattern) => pattern.direction === direction
           && pattern.stations.length === stations.length && pattern.stations.every((station, index) => station.id === stations[index]?.id));
