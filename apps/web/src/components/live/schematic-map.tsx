@@ -111,7 +111,7 @@ export function SchematicMap({ patterns, trains, directionByJourney, lineColor, 
             <g transform={`translate(22 ${destinationLabelY})`}>
               <ArrowRight aria-hidden="true" height="11" width="11" x="0" y="-8" />
               <text x="16" y="0" fill="var(--muted)" fontSize="10" fontWeight="700">
-                {[...new Set(rowPatterns.map(({ pattern }) => destinationLabel(pattern, lang, messages)))].join(" / ")}
+                {destinationLabel(rowPatterns[0]!.pattern, lang, messages)}
               </text>
             </g>
             {edges.map((edge) => <path key={`${edge.from.nodeId}:${edge.to.nodeId}`} d={edge.points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x} ${point.y}`).join(" ")} fill="none" stroke={lineColor} strokeLinecap="round" strokeLinejoin="round" strokeWidth="8" opacity=".86" />)}

@@ -67,19 +67,35 @@ describe("schematic geometry", () => {
     expect(fork!.edges).toHaveLength(2);
   });
 
-  it("bypasses stations skipped by an express pattern", async () => {
+  it("shares the established track for non-stop services instead of adding fictitious branches", async () => {
     const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
     const main = line!.patterns.find((pattern) => pattern.id === "c1-main-0")!;
     const express = { ...main, id: "express", stops: [main.stops[0]!, main.stops[3]!] };
     const [row] = layoutSchematicRows([main, express]);
-    const edge = row!.patterns[1]!.edges[0]!;
-    expect(edge.points.some((point) => point.y !== edge.from.y)).toBe(true);
-    const train = line!.trains.find((candidate) => candidate.position.kind === "between_stations")!;
-    if (train.position.kind !== "between_stations") throw new Error("Expected moving train");
-    const point = pointForTrain({ ...train, patternId: express.id, position: {
-      ...train.position, fromStationId: edge.from.station.id, toStationId: edge.to.station.id, progress: 0.5,
-    } }, row!.patterns);
-    expect(point?.y).not.toBe(edge.from.y);
+    expect(row!.edges).toHaveLength(main.stops.length - 1);
+    expect(row!.patterns[1]!.edges[0]!.points.every((point) => point.y === row!.stops[0]!.y)).toBe(true);
+    expect(row!.bottom).toBe(row!.stops[0]!.y);
+  });
+
+  it("places reversed partial GTFS patterns in the matching physical direction", async () => {
+    const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
+    const forward = line!.patterns.find((pattern) => pattern.id === "c1-main-0")!;
+    const reverse = line!.patterns.find((pattern) => pattern.id === "c1-main-1")!;
+    const partial = { ...forward, id: "reverse-labelled-forward", stops: reverse.stops.slice(1, 4) };
+    const rows = layoutSchematicRows([forward, reverse, partial]);
+    expect(rows[0]!.patterns.map(({ pattern }) => pattern.id)).toEqual([forward.id]);
+    expect(rows[1]!.patterns.map(({ pattern }) => pattern.id)).toContain(partial.id);
+    expect(rows[1]!.stops).toHaveLength(reverse.stops.length);
+  });
+
+  it("extends a partial trunk without allocating an additional lane", async () => {
+    const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
+    const main = line!.patterns.find((pattern) => pattern.id === "c1-main-0")!;
+    const first = { ...main, id: "first", stops: main.stops.slice(0, -1) };
+    const tail = { ...main, id: "tail", stops: main.stops.slice(-3) };
+    const [row] = layoutSchematicRows([first, tail]);
+    expect(row!.stops).toHaveLength(main.stops.length);
+    expect(new Set(row!.stops.map((stop) => stop.y)).size).toBe(1);
   });
 
   it("shares a row and coordinates for a short-turn contiguous pattern", async () => {

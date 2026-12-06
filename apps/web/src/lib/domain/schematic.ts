@@ -22,7 +22,7 @@ export interface TrainPoint extends Point { readonly patternId: string }
 
 const STOP_SPACING = 88;
 const BRANCH_SPACING = 64;
-const GROUP_GAP = 108;
+const GROUP_GAP = 90;
 const ORIGIN_X = 58;
 const ORIGIN_Y = 52;
 const DESTINATION_LABEL_OFFSET_Y = 24;
@@ -30,7 +30,7 @@ const DESTINATION_LABEL_OFFSET_Y = 24;
 interface Node {
   readonly id: number;
   readonly stop: SchematicStop;
-  readonly lane: number;
+  lane: number;
   readonly next: Set<Node>;
   rank: number;
 }
@@ -47,45 +47,26 @@ function layoutDirection(direction: DirectionId, patterns: readonly SchematicPat
     .filter(({ stops }) => stops.length > 0)
     .sort((left, right) => right.stops.length - left.stops.length || left.pattern.id.localeCompare(right.pattern.id));
   const nodes: Node[] = [];
-  const byStation = new Map<string, Node>();
+  const byStation = new Map<string, Node[]>();
   const paths: { pattern: SchematicPattern; stops: readonly SchematicStop[]; nodes: Node[] }[] = [];
-  let nextLane = 0;
-  // Share real junctions when they form a directed acyclic graph. A loop or
-  // contradictory order needs a separate occurrence, never an invented edge.
+  // Share each station wherever doing so preserves the directed order.
+  // For a genuine reversal or loop, duplicate only the conflicting station
+  // occurrence, not the whole route.
   for (const { pattern, stops } of routes) {
-    const lane = nextLane;
-    const created: Node[] = [];
-    const local = new Set<string>();
-    const path = stops.map((stop) => {
-      const existing = local.has(stop.station.id) ? undefined : byStation.get(stop.station.id);
-      local.add(stop.station.id);
-      if (existing !== undefined) return existing;
-      const node: Node = { id: nodes.length + created.length, stop, lane, next: new Set(), rank: 0 };
-      created.push(node);
-      return node;
-    });
-    const added: [Node, Node][] = [];
-    let conflict = false;
-    for (let index = 1; index < path.length; index += 1) {
-      const from = path[index - 1]!, to = path[index]!;
-      if (from.next.has(to)) continue;
-      if (reaches(to, from)) { conflict = true; break; }
-      from.next.add(to);
-      added.push([from, to]);
-    }
-    if (conflict) {
-      for (const [from, to] of added) from.next.delete(to);
-      created.length = 0;
-      path.splice(0, path.length, ...stops.map((stop, index): Node => ({
-        id: nodes.length + index, stop, lane, next: new Set(), rank: 0,
-      })));
-      for (let index = 1; index < path.length; index += 1) path[index - 1]!.next.add(path[index]!);
-      created.push(...path);
-    }
-    if (created.length > 0) nextLane += 1;
-    for (const node of created) {
-      nodes.push(node);
-      if (!byStation.has(node.stop.station.id)) byStation.set(node.stop.station.id, node);
+    const path: Node[] = [];
+    for (const stop of stops) {
+      const previous = path.at(-1);
+      const occurrences = byStation.get(stop.station.id) ?? [];
+      let node = occurrences.find((candidate) =>
+        !path.includes(candidate) && (previous === undefined || !reaches(candidate, previous)));
+      if (node === undefined) {
+        node = { id: nodes.length, stop, lane: -1, next: new Set(), rank: 0 };
+        nodes.push(node);
+        occurrences.push(node);
+        byStation.set(stop.station.id, occurrences);
+      }
+      previous?.next.add(node);
+      path.push(node);
     }
     paths.push({ pattern, stops, nodes: path });
   }
@@ -103,24 +84,60 @@ function layoutDirection(direction: DirectionId, patterns: readonly SchematicPat
       if (remaining === 0) queue.push(next);
     }
   }
+  // Assign lanes to contiguous new segments, not whole patterns. Extend
+  // an existing trunk when its ranks are free, and reuse branch lanes for
+  // non-overlapping intervals. This keeps short turns and extensions compact.
+  const occupied: { start: number; end: number }[][] = [];
+  function allocate(start: number, end: number, preferred: readonly number[]): number {
+    const choices = [...new Set([...preferred, ...occupied.keys()])].filter((lane) => lane >= 0);
+    const lane = choices.find((candidate) => !(occupied[candidate] ?? []).some((range) =>
+      start <= range.end && end >= range.start)) ?? occupied.length;
+    (occupied[lane] ??= []).push({ start, end });
+    return lane;
+  }
+  for (const { nodes: path } of paths) {
+    for (let index = 0; index < path.length;) {
+      if (path[index]!.lane >= 0) { index += 1; continue; }
+      const start = index;
+      while (index < path.length && path[index]!.lane < 0) index += 1;
+      const run = path.slice(start, index);
+      const before = path[start - 1], after = path[index];
+      const lane = allocate(run[0]!.rank, run.at(-1)!.rank, [before?.lane ?? -1, after?.lane ?? -1, 0]);
+      for (const node of run) node.lane = lane;
+    }
+  }
+
   const plotted = new Map(nodes.map((node): [Node, PlottedStop] => [node, {
     ...node.stop, nodeId: node.id, x: ORIGIN_X + node.rank * STOP_SPACING, y: originY + node.lane * BRANCH_SPACING,
   }]));
   const stops = [...plotted.values()];
   const edges = new Map<string, PlottedEdge>();
-  let bottom = Math.max(originY, ...stops.map((stop) => stop.y));
+  const bottom = Math.max(originY, ...stops.map((stop) => stop.y));
+  const renderedEdges: PlottedEdge[] = [];
+  // A non-stop service over an established straight track does not imply
+  // a physical fork. Reuse that track for train interpolation, and draw
+  // the existing consecutive edges once.
+  function hasIntermediateTrack(from: Node, to: Node): boolean {
+    const queue = [...from.next].filter((next) => next !== to && next.lane === from.lane);
+    const visited = new Set<Node>();
+    for (let index = 0; index < queue.length; index += 1) {
+      const current = queue[index]!;
+      if (current === to) return true;
+      if (visited.has(current) || current.rank >= to.rank) continue;
+      visited.add(current);
+      queue.push(...[...current.next].filter((next) => next.lane === from.lane));
+    }
+    return false;
+  }
   for (const node of nodes) for (const next of node.next) {
     const from = plotted.get(node)!, to = plotted.get(next)!;
     const middle = (from.x + to.x) / 2;
-    let points: readonly Point[] = from.y === to.y ? [from, to] : [
+    const points: readonly Point[] = from.y === to.y ? [from, to] : [
       from, { x: middle - 12, y: from.y }, { x: middle + 12, y: to.y }, to,
     ];
-    // Express paths must bypass intermediate stations they do not serve.
-    if (from.y === to.y && stops.some((stop) => stop.y === from.y && stop.x > from.x && stop.x < to.x)) {
-      bottom += BRANCH_SPACING;
-      points = [from, { x: from.x + 26, y: bottom }, { x: to.x - 26, y: bottom }, to];
-    }
-    edges.set(`${node.id}:${next.id}`, { from, to, points });
+    const edge = { from, to, points };
+    edges.set(`${node.id}:${next.id}`, edge);
+    if (node.lane !== next.lane || !hasIntermediateTrack(node, next)) renderedEdges.push(edge);
   }
   const plottedPatterns = paths.map(({ pattern, stops: routeStops, nodes: path }) => {
     const patternStops = path.map((node, index) => ({ ...plotted.get(node)!, order: routeStops[index]!.order }));
@@ -130,14 +147,43 @@ function layoutDirection(direction: DirectionId, patterns: readonly SchematicPat
       stopByStation: new Map(patternStops.map((stop) => [stop.station.id, stop])),
     };
   });
-  return { direction, stops, edges: [...edges.values()], patterns: plottedPatterns, destinationLabelY: originY - DESTINATION_LABEL_OFFSET_Y, bottom };
+  return { direction, stops, edges: renderedEdges, patterns: plottedPatterns, destinationLabelY: originY - DESTINATION_LABEL_OFFSET_Y, bottom };
+}
+
+// GTFS direction_id is a route-local label, not a physical bearing. A
+// partial route that is strictly reversed against its own direction's
+// longest pattern and agrees with the opposite trunk belongs to that
+// visual group. Leave ambiguous and genuine diverging routes untouched.
+function relativeOrder(pattern: SchematicPattern, trunk: SchematicPattern): number {
+  const ranks = new Map(orderedStops(trunk).map((stop, index) => [stop.station.id, index]));
+  const shared = orderedStops(pattern).flatMap((stop) => {
+    const rank = ranks.get(stop.station.id);
+    return rank === undefined ? [] : [rank];
+  });
+  if (shared.length < 2) return 0;
+  if (shared.slice(1).every((rank, index) => rank > shared[index]!)) return 1;
+  if (shared.slice(1).every((rank, index) => rank < shared[index]!)) return -1;
+  return 0;
 }
 
 export function layoutSchematicRows(patterns: readonly SchematicPattern[]): readonly PlottedRow[] {
+  const groups = ([0, 1] as const).map((direction) => patterns.filter((pattern) =>
+    pattern.direction.id === direction && pattern.stops.length > 0)
+    .sort((left, right) => right.stops.length - left.stops.length || left.id.localeCompare(right.id)));
+  const trunks = groups.map((group) => group[0]);
+  const visualGroups: SchematicPattern[][] = [[], []];
+  for (const [direction, group] of groups.entries()) {
+    for (const pattern of group) {
+      const own = trunks[direction], opposite = trunks[1 - direction];
+      const reversed = own !== undefined && opposite !== undefined && pattern !== own
+        && relativeOrder(pattern, own) === -1 && relativeOrder(pattern, opposite) === 1;
+      visualGroups[reversed ? 1 - direction : direction]!.push(pattern);
+    }
+  }
   const rows: PlottedRow[] = [];
   let originY = ORIGIN_Y;
   for (const direction of [0, 1] as const) {
-    const group = patterns.filter((pattern) => pattern.direction.id === direction && pattern.stops.length > 0);
+    const group = visualGroups[direction]!;
     if (group.length === 0) continue;
     const row = layoutDirection(direction, group, originY);
     rows.push(row);
