@@ -60,7 +60,7 @@ export function HistoryTrend({ points, lang, messages, testId = "explore-trend" 
             unit={unit}
           />
           <Tooltip cursor={false} contentStyle={CHART_TOOLTIP_STYLE} formatter={(value) => [`${String(value)}${unit}`, label]} />
-          <Line type="monotone" dataKey="value" name={label} stroke="var(--primary)" strokeWidth={3} dot={false} isAnimationActive={false} />
+          <Line type="monotone" dataKey="value" name={label} stroke="var(--primary)" strokeWidth={3} dot={data.length <= 31 ? { r: 2.5 } : false} connectNulls={false} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>
     </div>

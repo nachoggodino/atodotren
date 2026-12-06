@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -7,6 +8,9 @@ import { LandingDelayTrend } from "@/components/charts/landing-delay-trend";
 import { LandingActions } from "@/components/landing/landing-actions";
 import { LandingMetrics } from "@/components/landing/landing-metrics";
 import { EntitySearch } from "@/components/search/entity-search";
+import type { Lang } from "@/lib/domain/contracts";
+import type { HistoryTrendPoint } from "@/lib/domain/history-analysis";
+import type { Messages } from "@/messages/types";
 import { BRAND } from "@/lib/brand/config";
 import { formatDuration } from "@/lib/domain/format";
 import { getMessages, isLang } from "@/lib/i18n";
@@ -23,11 +27,20 @@ export async function generateMetadata({ params }: { readonly params: Promise<{ 
   return localizedPageMetadata({ lang, paths: sharedLocalizedPath(""), title: copy.landingTitle, description: copy.landingDescription });
 }
 
+async function LandingHistoryChart({ trend, lang, messages }: { readonly trend: Promise<readonly HistoryTrendPoint[] | null>; readonly lang: Lang; readonly messages: Messages }) {
+  const points = await trend;
+  return points === null ? <p className="text-sm text-muted">{messages.common.unavailable}</p> : <HistoryTrend points={points} lang={lang} messages={messages} testId="landing-history-chart" />;
+}
+
 export default async function LandingPage({ params, searchParams }: { readonly params: Promise<{ lang: string }>; readonly searchParams: Promise<{ scenario?: string }> }) {
   const [{ lang }, query] = await Promise.all([params, searchParams]);
   if (!isLang(lang)) notFound();
   const messages = getMessages(lang);
-  const [data, historyTrend] = await Promise.all([getLandingOverview(query.scenario), getLandingHistoryTrend(query.scenario)]);
+  const historyTrend = getLandingHistoryTrend(query.scenario).catch(() => {
+    console.error("Landing history trend unavailable");
+    return null;
+  });
+  const data = await getLandingOverview(query.scenario);
   const titleHighlightIndex = messages.landing.title.indexOf(messages.landing.titleHighlight);
   const hasTitleHighlight = titleHighlightIndex >= 0;
 
@@ -53,7 +66,9 @@ export default async function LandingPage({ params, searchParams }: { readonly p
 
     <section className="mt-10" data-testid="landing-history-trend">
       <h2 className="mb-4 text-2xl font-black tracking-tight">{messages.history.last30Days}</h2>
-      <HistoryTrend points={historyTrend} lang={lang} messages={messages} testId="landing-history-chart" />
+      <Suspense fallback={<div className="h-[280px] animate-pulse rounded-xl bg-surface-strong" role="status"><span className="sr-only">{messages.common.loading}</span></div>}>
+        <LandingHistoryChart trend={historyTrend} lang={lang} messages={messages} />
+      </Suspense>
     </section>
 
     <footer className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5 text-sm text-muted"><span>{BRAND.name} · {messages.landing.footerDescription}</span><Link className="flex items-center gap-1 rounded-md px-1 py-1 font-bold text-foreground transition-[transform,opacity] duration-100 active:scale-[.96] active:opacity-70" href={`/${lang}/methodology`}>{messages.landing.methodology}<ArrowUpRight className="size-4" /></Link></footer>
