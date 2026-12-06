@@ -6,7 +6,7 @@ import { URL } from 'node:url';
 import { Client, Pool } from 'pg';
 import { migrateToLatest } from '@atodotren/db';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
-import { OutageSpool, runIngest } from '@atodotren/gtfs-realtime';
+import { OutageSpool, runIngest, loadStaticMatchIndex, matchTrip } from '@atodotren/gtfs-realtime';
 import { runMaintenance } from '@atodotren/worker/maintenance';
 import { createPostgresMeter, difference } from '../tests/helpers/postgres-meter.mjs';
 import {
@@ -185,6 +185,19 @@ try {
     assert.equal(imported.result, 'imported', JSON.stringify(imported));
     assert.equal(imported.retained.trips, tripCount);
     assert.equal(imported.retained.stopTimes, tripCount * stopsPerTrip);
+    // Verify the real SQL candidate contract outside the measured workload.
+    const exact = { tripId: '10TRIP-METER-0320', routeId: '10T0001C1', scheduleRelationship: 'SCHEDULED' };
+    const exactIndex = await loadStaticMatchIndex(seed, [exact]);
+    assert.equal(exactIndex.candidates.length, 1);
+    assert.equal(matchTrip(exactIndex, exact).disposition, 'active-exact-trip');
+    const fallback = { tripId: 'unknown', routeId: '10T0001C1', startTime: '09:00:00', scheduleRelationship: 'SCHEDULED' };
+    const fallbackIndex = await loadStaticMatchIndex(seed, [fallback]);
+    assert.equal(fallbackIndex.candidates.length, 1);
+    assert.equal(matchTrip(fallbackIndex, fallback).candidate?.tripId, exact.tripId);
+    const alertIndex = await loadStaticMatchIndex(seed, [], ['10T0001C1'], ['10STOP-A']);
+    assert.equal(alertIndex.candidates.length, 0);
+    assert.ok(alertIndex.alertRoutes.has('10T0001C1'));
+    assert.ok(alertIndex.alertStops.has('10STOP-A'));
   } finally { await seed.end(); }
 
   // The immutable partition guard is relative to the real DB date. Use that

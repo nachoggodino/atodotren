@@ -248,15 +248,24 @@ export async function loadStaticMatchIndex(
     }),
   };
   const tripIds = [...new Set(descriptors.flatMap((descriptor) => descriptor.tripId === undefined ? [] : [descriptor.tripId]))];
-  const routeIds = [...new Set(descriptors.flatMap((descriptor) => descriptor.routeId === undefined ? [] : [descriptor.routeId]))];
+  // Exact IDs and fallback identities are independent: the previous version may
+  // match a route/time even when the active version has an exact trip ID.
+  const fallbackKeys = new Map<string, { routeId: string; seconds: number }>();
+  for (const descriptor of descriptors) {
+    const seconds = parseGtfsTime(descriptor.startTime);
+    if (descriptor.routeId !== undefined && seconds !== undefined) {
+      fallbackKeys.set(JSON.stringify([descriptor.routeId, seconds]), { routeId: descriptor.routeId, seconds });
+    }
+  }
+  const fallback = [...fallbackKeys.values()];
   const requestedDates = [...new Set([...inferenceDates, ...descriptors.flatMap((descriptor) => {
     const date = normalizedDate(descriptor.startDate);
     return date === undefined ? [] : [date];
   })])];
-  if (tripIds.length === 0 && routeIds.length === 0 && alertRouteIds.length === 0 && alertStopIds.length === 0) {
+  if (tripIds.length === 0 && fallback.length === 0 && alertRouteIds.length === 0 && alertStopIds.length === 0) {
     return { candidates: [], versionIdentity };
   }
-  const result = tripIds.length === 0 && routeIds.length === 0 ? { rows: [] as CandidateRow[] } : await pool.query<CandidateRow>(`
+  const result = tripIds.length === 0 && fallback.length === 0 ? { rows: [] as CandidateRow[] } : await pool.query<CandidateRow>(`
     WITH versions AS (
       SELECT current.id, 'active'::text AS version_position
       FROM gtfs_static.current_feed_version AS current
@@ -303,9 +312,13 @@ export async function loadStaticMatchIndex(
       FROM gtfs_static.calendar_exception AS exception
       WHERE exception.feed_version_id = trip.feed_version_id AND exception.service_id = trip.service_id
     ) AS exceptions ON true
-    WHERE trip.trip_id = ANY($1::text[]) OR trip.route_id = ANY($2::text[])
+    WHERE trip.trip_id = ANY($1::text[]) OR EXISTS (
+      SELECT 1 FROM unnest($2::text[], $3::integer[]) AS requested(route_id, first_seconds)
+      WHERE requested.route_id = trip.route_id
+        AND requested.first_seconds = COALESCE(first_stop.departure_seconds, first_stop.arrival_seconds)
+    )
     ORDER BY versions.version_position, trip.trip_id, stop_time.stop_sequence
-  `, [tripIds, routeIds]);
+  `, [tripIds, fallback.map((key) => key.routeId), fallback.map((key) => key.seconds)]);
 
   const targetResult = await pool.query<{
     kind: 'route' | 'stop'; source_id: string; feed_version_id: string; stable_id: string;
