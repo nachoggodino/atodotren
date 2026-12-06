@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
@@ -87,6 +87,8 @@ async function child(name, date) {
 if (process.argv[2] === '--scenario') {
   await child(process.argv[3], process.argv[4]);
 } else {
+  const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/worker-resource-baseline.json', import.meta.url), 'utf8'));
+  assert.equal(baseline.workloadVersion, workloadVersion);
   const admin = await prepareDatabase();
   const scenarios = [];
   let complete = false;
@@ -98,6 +100,13 @@ if (process.argv[2] === '--scenario') {
       const line = stdout.split('\n').find(l => l.startsWith('RESOURCE_RESULT '));
       assert.ok(line, 'Missing resource result for ' + spec.name);
       const metrics = JSON.parse(line.slice('RESOURCE_RESULT '.length));
+      const references = baseline.runs.map(run => run.scenarios.find(s => s.name === spec.name));
+      assert.ok(references.every(Boolean), 'Missing reference for ' + spec.name);
+      const referenceCpuMs = references.reduce((sum,r) => sum+r.cpuMs,0)/references.length;
+      const referenceRssBytes = Math.max(...references.map(r => r.processMaxRssBytes));
+      metrics.comparison = { referenceCpuMs, referenceRssBytes,
+        cpuDeltaPercent: (metrics.cpuMs/referenceCpuMs-1)*100,
+        rssDeltaPercent: (metrics.processMaxRssBytes/referenceRssBytes-1)*100 };
       scenarios.push(metrics);
       const {name,cpuMs,wallMs,cpuMsPerCycle,processMaxRssBytes,peakCandidates,before,peak,afterGc,phaseWallMs,polls} = metrics;
       console.log('RESOURCE_SCENARIO ' + JSON.stringify({name,cpuMs,wallMs,cpuMsPerCycle,processMaxRssBytes,peakCandidates,before,peak,afterGc,phaseWallMs,polls}));
@@ -105,16 +114,16 @@ if (process.argv[2] === '--scenario') {
     complete = true;
   } finally {
     try {
-      const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete,
+      const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete, referenceCommit: baseline.sourceCommit,
         environment: { node: process.version, arch: arch(), cpu: cpus()[0]?.model, logicalCpus: cpus().length },
         fixture: { cycles, trips: tripCount, stopsPerTrip },
         caveats: ['fresh Node process per scenario; local PostgreSQL CPU excluded','sampled memory and process lifetime high-water RSS', 'phase durations are wall time, not CPU attribution', 'fixture encoding outside CPU interval; fixture buffers in baseline memory', 'no absolute CPU or RSS regression gates on hosted runners'],
         scenarios };
       await writeAuditReport('worker-resource',report,[
         '## Worker resource reference', '', 'Separate Node processes on a hosted runner, excluding PostgreSQL CPU. No absolute timing/RSS gates.',
-        '', '| Scenario | CPU ms | Wall ms | CPU ms/cycle | Peak RSS MiB (lifetime) | Heap after GC MiB | Cache candidates |',
-        '|---|---:|---:|---:|---:|---:|---:|',
-        ...scenarios.map(s => '| ' + [s.name,s.cpuMs.toFixed(1),s.wallMs.toFixed(1),s.cpuMsPerCycle?.toFixed(2)??'—',(s.processMaxRssBytes/1048576).toFixed(1),(s.afterGc.heapUsed/1048576).toFixed(1),s.peakCandidates].join(' | ') + ' |'),
+        '', '| Scenario | CPU ms | Wall ms | CPU ms/cycle | Peak RSS MiB (lifetime) | Heap after GC MiB | Cache candidates | CPU vs ref | RSS vs ref |',
+        '|---|---:|---:|---:|---:|---:|---:|---:|---:|',
+        ...scenarios.map(s => '| ' + [s.name,s.cpuMs.toFixed(1),s.wallMs.toFixed(1),s.cpuMsPerCycle?.toFixed(2)??'—',(s.processMaxRssBytes/1048576).toFixed(1),(s.afterGc.heapUsed/1048576).toFixed(1),s.peakCandidates,s.comparison.cpuDeltaPercent.toFixed(2)+'%',s.comparison.rssDeltaPercent.toFixed(2)+'%'].join(' | ') + ' |'),
         '', 'Per-cycle CPU and sampled memory, cold/warm phases and wall-clock stage totals are available in JSON. Complete: ' + complete,
       ].join('\n'));
     } finally { await admin.end(); }

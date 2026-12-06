@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
@@ -8,6 +8,8 @@ import { prepareDatabase, workerPool, importFixture, prepareFeeds, runAuditInges
   workloadVersion, cycles, tripCount, stopsPerTrip } from '../tests/helpers/resource-audit-workload.mjs';
 
 const directory = await mkdtemp(join(tmpdir(), 'atodotren-storage-'));
+const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-storage-baseline.json', import.meta.url), 'utf8'));
+assert.equal(baseline.workloadVersion, workloadVersion);
 const snapshots = [];
 const retention = [];
 const retentionProbeSnapshots = [];
@@ -49,7 +51,9 @@ async function snapshot(label, db = admin, collection = snapshots) {
   const previous = collection.at(-1);
   const schemas = {};
   for (const r of relations) schemas[r.schema] = (schemas[r.schema] ?? 0) + r.total;
-  const stage = { label, databaseBytes, applicationBytes, deltaBytes: previous ? applicationBytes - previous.applicationBytes : null, schemas, families, relations };
+  const referenceBytes = Math.max(...baseline.runs.map(run => run.stages.find(stage => stage.label === label)?.applicationBytes ?? 0));
+  assert.ok(referenceBytes > 0, 'Unknown reference stage ' + label);
+  const stage = { label, databaseBytes, applicationBytes, deltaBytes: previous ? applicationBytes - previous.applicationBytes : null, referenceBytes, referenceDeltaPercent: (applicationBytes/referenceBytes-1)*100, schemas, families, relations };
   collection.push(stage);
   console.log('STORAGE_STAGE ' + JSON.stringify({ label, databaseBytes, applicationBytes, deltaBytes: stage.deltaBytes, schemas }));
   const top = Object.entries(families).sort((a,b) => b[1].total-a[1].total).slice(0,12);
@@ -148,14 +152,14 @@ try {
   complete = true;
 } finally {
   try {
-    const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete,
+    const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete, referenceCommit: baseline.sourceCommit,
       fixture: { days: 3, cyclesPerDay: cycles, trains: 12, trips: tripCount, stopsPerTrip },
       caveats: ['24 cycles per synthetic day, not full-day polling', 'physical allocated bytes include page overhead, no VACUUM FULL', 'no sealed-month canonical deletion', 'no production database used'],
       snapshots, days, retentionPlan, retentionProbe, retentionProbeSnapshots, retention };
     await writeAuditReport('database-storage', report, [
       '## Database storage reference', '', 'Physical allocated bytes (heap, indexes, TOAST), exact row counts by table family in JSON.',
-      '', '| Stage | Database bytes | Application bytes | Change |', '|---|---:|---:|---:|',
-      ...[...snapshots,...retentionProbeSnapshots].map(s => '| ' + [s.label,s.databaseBytes,s.applicationBytes,s.deltaBytes ?? '—'].join(' | ') + ' |'),
+      '', '| Stage | Database bytes | Application bytes | Change | Vs reference |', '|---|---:|---:|---:|---:|',
+      ...[...snapshots,...retentionProbeSnapshots].map(s => '| ' + [s.label,s.databaseBytes,s.applicationBytes,s.deltaBytes ?? '—',s.referenceDeltaPercent.toFixed(2)+'%'].join(' | ') + ' |'),
       '', 'Full workload retention planner: ' + JSON.stringify(retentionPlan), '', 'Separate retention probe: ' + retention.map(r => r.family + '/' + r.date + ': ' + r.status).join(', '),
       '', 'Three partial synthetic days; no extrapolation to full-day storage. Existing retention gates unchanged. Complete: ' + complete,
     ].join('\n'));
