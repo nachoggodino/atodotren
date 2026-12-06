@@ -40,11 +40,13 @@ function serverFrameCounter(totals) {
 export async function createPostgresMeter(targetUrl) {
   const target = new URL(targetUrl);
   assert.ok(['127.0.0.1', 'localhost'].includes(target.hostname), 'Benchmark database must be local');
+  const upstreamHost = target.hostname;
+  const upstreamPort = Number(target.port || 5432);
   const totals = { sentBytes: 0, receivedBytes: 0, dataRows: 0, dataRowBytes: 0, serverMessages: 0, connections: 0 };
   const sockets = new Set();
   const errors = [];
   const server = createServer((client) => {
-    const upstream = createConnection({ host: target.hostname, port: Number(target.port || 5432) });
+    const upstream = createConnection({ host: upstreamHost, port: upstreamPort });
     totals.connections += 1;
     const countFrames = serverFrameCounter(totals);
     for (const [socket, peer] of [[client, upstream], [upstream, client]]) {
@@ -57,7 +59,7 @@ export async function createPostgresMeter(targetUrl) {
     upstream.on('data', (chunk) => {
       totals.receivedBytes += chunk.length;
       try { countFrames(chunk); }
-      catch (error) { errors.push(error.message); client.destroy(); upstream.destroy(); }
+      catch (error) { errors.push(error.message); console.error('PostgreSQL metering frame error:', error.message); client.destroy(); upstream.destroy(); }
     });
     client.pipe(upstream);
     upstream.pipe(client);

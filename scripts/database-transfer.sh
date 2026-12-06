@@ -4,7 +4,11 @@ set -Eeuo pipefail
 # Always create a disposable database; never use inherited production URLs.
 container="atodotren-transfer-$$"
 password='local-transfer-password'
-cleanup() { docker rm -f "$container" >/dev/null 2>&1 || true; }
+cleanup() {
+  status=$?
+  if (( status != 0 )); then docker logs --tail 100 "$container" >&2 || true; fi
+  docker rm -f "$container" >/dev/null 2>&1 || true
+}
 trap cleanup EXIT
 
 docker run --detach --name "$container" \

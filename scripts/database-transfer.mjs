@@ -41,6 +41,7 @@ async function sqlStats() {
 }
 
 async function measure(name, operation) {
+  console.log('Measuring ' + name);
   await admin.query('SELECT pg_stat_statements_reset()');
   const meter = await createPostgresMeter(workerUrl);
   const pool = new Pool({ connectionString: meter.url, ssl: false, max: 5, idleTimeoutMillis: 30_000, statement_timeout: 30_000 });
@@ -107,6 +108,7 @@ async function writeReport() {
 }
 
 try {
+  console.log('Preparing disposable PostgreSQL schema');
   await admin.connect();
   await admin.query('REVOKE ALL ON SCHEMA public FROM PUBLIC');
   await admin.query('GRANT CREATE ON DATABASE atodotren_transfer TO atodotren_migration_admin');
@@ -121,6 +123,7 @@ try {
   await admin.query('CREATE EXTENSION IF NOT EXISTS pg_stat_statements');
   // Calibration: verify framing, byte direction and exact DataRow count
   // with a real query, before collecting workload measurements.
+  console.log('Calibrating metering proxy');
   const calibration = await createPostgresMeter(workerUrl);
   const probe = new Client({ connectionString: calibration.url, ssl: false });
   try {
@@ -135,6 +138,7 @@ try {
     try { await probe.end(); } finally { await calibration.close(); }
   }
 
+  console.log('Importing synthetic static GTFS');
   const seed = new Pool({ connectionString: workerUrl, ssl: false, max: 2 });
   try {
     const path = await buildTransferFixture(directory);
