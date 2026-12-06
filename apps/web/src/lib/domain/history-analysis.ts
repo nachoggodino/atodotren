@@ -17,6 +17,7 @@ export interface HistoryTrendPoint {
   readonly medianDelaySeconds: number | null;
   readonly delayedStops: number;
   readonly coverage: number | null;
+  readonly cancellationRate: number | null;
 }
 
 export type HistoryHeatmapType =

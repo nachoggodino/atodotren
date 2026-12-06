@@ -24,6 +24,7 @@ const copy = {
       punctuality: "Puntualidad",
       mean: "Media",
       median: "Mediana",
+      "cancellation-rate": "Cancelaciones",
     },
     heatmapTypes: {
       "hour-weekday": "Hora × día",
@@ -66,6 +67,7 @@ const copy = {
       punctuality: "Punctuality",
       mean: "Mean",
       median: "Median",
+      "cancellation-rate": "Cancellations",
     },
     heatmapTypes: {
       "hour-weekday": "Hour × weekday",

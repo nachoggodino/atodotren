@@ -79,6 +79,7 @@ export function fixtureHistoryTrend(context: HistoryAnalysisContext, filters: Hi
     const observed = Math.round(scheduled * (0.78 + (value % 17) / 100));
     const punctual = Math.round(observed * (0.62 + ((weekday * 3 + value) % 27) / 100));
     const mean = 95 + (value % 310);
+    const canceled = value % 9;
     return {
       date,
       scheduled,
@@ -88,6 +89,7 @@ export function fixtureHistoryTrend(context: HistoryAnalysisContext, filters: Hi
       medianDelaySeconds: Math.max(0, mean - 48),
       delayedStops: Math.max(0, observed - punctual),
       coverage: scheduled === 0 ? null : observed / scheduled,
+      cancellationRate: scheduled === 0 ? null : canceled / scheduled,
     };
   });
 }

@@ -234,6 +234,7 @@ export function createHistoryAnalysisRepository(client: PostgresClient, topology
           medianDelaySeconds: stats.medianDelaySeconds,
           delayedStops: Math.max(0, aggregate.observed - aggregate.punctual),
           coverage: stats.scheduled === 0 ? null : stats.observed / stats.scheduled,
+          cancellationRate: stats.scheduled === 0 || stats.canceled === null ? null : stats.canceled / stats.scheduled,
         } satisfies HistoryTrendPoint;
       });
     },
