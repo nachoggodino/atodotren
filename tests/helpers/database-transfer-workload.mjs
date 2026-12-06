@@ -28,7 +28,8 @@ export async function buildTransferFixture(directory) {
     trips.push(routeId + ',ALL,' + tripId(index) + ',Transfer fixture,0,10SHAPE-A');
     for (let stop = 0; stop < stopsPerTrip; stop += 1) {
       const time = gtfsTime(18_000 + index * 45 + stop * 120);
-      times.push([tripId(index), time, time, stops[stop % stops.length], stop + 1, 0, 0, 1].join(','));
+      const stopId = stop === stopsPerTrip - 1 ? '10STOP-B' : stops[stop % stops.length];
+      times.push([tripId(index), time, time, stopId, stop + 1, 0, 0, 1].join(','));
     }
   }
   const path = join(directory, 'database-transfer.zip');
