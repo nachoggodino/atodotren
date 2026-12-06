@@ -106,6 +106,24 @@ try {
     retentionPlan = { status: 'timeout', timeoutMs: 20000, durationMs: Math.round(performance.now()-planningStarted), code: error.code };
   } finally { await planner.query('RESET statement_timeout'); planner.release(); }
   console.log('STORAGE_PLAN ' + JSON.stringify(retentionPlan));
+  const histogram = (await admin.query(`
+    SELECT count(*)::int AS rows,
+      count(*) FILTER (WHERE array_length(delay_histogram,1)=72)::int AS valid,
+      count(*) FILTER (WHERE delay_histogram=array_fill(0,ARRAY[72]))::int AS empty,
+      count(*) FILTER (WHERE delay_histogram<>array_fill(0,ARRAY[72]))::int AS nonempty,
+      avg(pg_column_size(delay_histogram))::float8 AS avg_bytes,
+      avg(pg_column_size(delay_histogram)) FILTER (WHERE delay_histogram=array_fill(0,ARRAY[72]))::float8 AS empty_avg_bytes
+    FROM analytics.daily_schedule_contribution`)).rows[0];
+  assert.ok(histogram.rows > 0 && histogram.rows === histogram.valid);
+  assert.ok(histogram.empty > 0 && histogram.nonempty > 0);
+  assert.ok(histogram.empty_avg_bytes < 312, 'Sparse histograms must occupy less physical space');
+  const checksumChecks = (await admin.query(`
+    SELECT count(*)::int AS total,
+      count(*) FILTER (WHERE schedule_contribution_checksum =
+        analytics.schedule_contribution_checksum(service_date,aggregate_algorithm_version))::int AS valid
+    FROM operations.service_day_finalization WHERE status='verified'`)).rows[0];
+  assert.deepEqual(checksumChecks,{total:3,valid:3});
+  console.log('STORAGE_HISTOGRAM '+JSON.stringify(histogram));
   await importFixture(pool, directory, '-v2');
   await snapshot('static-version-2');
 

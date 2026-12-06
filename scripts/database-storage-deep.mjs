@@ -67,6 +67,7 @@ async function contributionProfile() {
       sum(pg_column_size(delay_histogram))::text AS histogram_bytes,
       count(*) FILTER (WHERE delay_histogram = array_fill(0, ARRAY[72]))::int AS empty_histograms,
       count(*) FILTER (WHERE valid_delay_observations=0)::int AS no_observations,
+      avg(pg_column_size(delay_histogram)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes,
       count(DISTINCT (family,network_id,feed_version_id,service_pattern_id,line_id,branch_id,direction,station_id,segment_id,scheduled_seconds))::int AS distinct_schedule_keys
     FROM analytics.daily_schedule_contribution t`)).rows[0];
   const columns = (await admin.query(`
