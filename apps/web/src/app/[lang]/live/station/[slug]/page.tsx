@@ -9,7 +9,7 @@ import { delayStatusLevel } from "@/lib/domain/live-status";
 import { humanizeSlug } from "@/lib/domain/slugs";
 import { getMessages, isLang } from "@/lib/i18n";
 import { localizedPageMetadata, sharedLocalizedPath } from "@/lib/seo";
-import { getLiveStation } from "@/lib/server/services";
+import { getLiveNetwork, getLiveStation } from "@/lib/server/services";
 import { contextDescription, metadataCopy } from "@/messages/metadata";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +26,7 @@ export default async function LiveStationPage({ params, searchParams }: { readon
   const [{ lang, slug }, query] = await Promise.all([params, searchParams]);
   if (!isLang(lang)) notFound();
   const messages = getMessages(lang);
-  const data = await getLiveStation(slug, query.scenario);
+  const [data, network] = await Promise.all([getLiveStation(slug, query.scenario), getLiveNetwork(query.scenario)]);
   if (data === null || "code" in data.context) notFound();
 
   const canonicalSlug = data.context.slug[lang];
@@ -40,7 +40,7 @@ export default async function LiveStationPage({ params, searchParams }: { readon
   const accumulatedDelayTone = delayStatusLevel(data.stationInsights.totalAddedDelaySeconds);
   return (
     <div className="page-shell pb-20 pt-7 sm:pt-9">
-      <LivePageSummary {...(nextTrain === undefined ? {} : { contextColor: nextTrain.line.color })} backLabel={messages.common.back} context="station" meta={data.meta} stats={data.stats} lang={lang} messages={messages} title={messages.nav.live} subtitle={data.context.name[lang]} />
+      <LivePageSummary {...(nextTrain === undefined ? {} : { contextColor: nextTrain.line.color })} backLabel={messages.common.back} context="station" lines={network.lines} meta={data.meta} stats={data.stats} lang={lang} messages={messages} title={messages.nav.live} subtitle={data.context.name[lang]} />
       <section className="mt-10 min-w-0" data-testid="station-total-delay">
         <p className="eyebrow block max-w-full truncate whitespace-nowrap" title={accumulatedDelayLabel}>{accumulatedDelayLabel}</p>
         <p className="live-tone live-tone-text metric-value mt-3 text-5xl font-black" data-tone={accumulatedDelayTone}>{formatCompactDelay(data.stationInsights.totalAddedDelaySeconds, lang)}</p>

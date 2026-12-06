@@ -51,4 +51,26 @@ describe("schematic geometry", () => {
     expect(new Set(reverseRows.flatMap(({ stops }) => stops.map((stop) => stop.y))).size).toBe(1);
     expect(schematicHeight(plotted)).toBeLessThan(260);
   });
+
+  it("aligns shared stations by identity when a branch inserts an extra stop", async () => {
+    const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
+    expect(line).not.toBeNull();
+    const main = line!.patterns.find((pattern) => pattern.id === "c1-main-0")!;
+    const branch = line!.patterns.find((pattern) => pattern.id === "c1-airport-0")!;
+    const shiftedBranch = {
+      ...branch,
+      stops: [
+        { station: branch.stops[0]!.station, order: 1 },
+        { station: branch.stops[3]!.station, order: 2 },
+        { station: branch.stops[1]!.station, order: 3 },
+        { station: branch.stops[2]!.station, order: 4 },
+      ],
+    };
+    const plotted = layoutSchematicPatterns([main, shiftedBranch]);
+    const plottedMain = plotted.find((candidate) => candidate.pattern.id === main.id)!;
+    const plottedBranch = plotted.find((candidate) => candidate.pattern.id === branch.id)!;
+
+    expect(plottedBranch.stopByStation.get(main.stops[1]!.station.id)?.x).toBe(plottedMain.stopByStation.get(main.stops[1]!.station.id)?.x);
+    expect(plottedBranch.stopByStation.get(main.stops[2]!.station.id)?.x).toBe(plottedMain.stopByStation.get(main.stops[2]!.station.id)?.x);
+  });
 });

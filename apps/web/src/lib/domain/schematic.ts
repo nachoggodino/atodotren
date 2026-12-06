@@ -8,6 +8,7 @@ export interface PlottedStop extends SchematicStop {
 export interface PlottedPattern {
   readonly pattern: SchematicPattern;
   readonly stops: readonly PlottedStop[];
+  readonly axisStops: readonly PlottedStop[];
   readonly stopByStation: ReadonlyMap<string, PlottedStop>;
   readonly destinationLabelY: number;
 }
@@ -24,23 +25,67 @@ const ORIGIN_X = 58;
 const ORIGIN_Y = 52;
 const DESTINATION_LABEL_OFFSET_Y = 24;
 
+function orderedStops(pattern: SchematicPattern): readonly SchematicStop[] {
+  return [...pattern.stops].sort((left, right) => left.order - right.order);
+}
+
+export function canonicalStopsByDirection(patterns: readonly SchematicPattern[]): ReadonlyMap<DirectionId, readonly SchematicStop[]> {
+  const grouped = new Map<DirectionId, SchematicPattern[]>();
+  for (const pattern of patterns) grouped.set(pattern.direction.id, [...(grouped.get(pattern.direction.id) ?? []), pattern]);
+
+  const canonical = new Map<DirectionId, readonly SchematicStop[]>();
+  for (const [direction, directionPatterns] of grouped) {
+    const orderedPatterns = [...directionPatterns].sort((left, right) => orderedStops(right).length - orderedStops(left).length || left.id.localeCompare(right.id));
+    const first = orderedPatterns[0];
+    if (first === undefined) continue;
+
+    const stations = [...orderedStops(first)];
+    const knownStationIds = new Set(stations.map((stop) => stop.station.id));
+    for (const pattern of orderedPatterns.slice(1)) {
+      const stops = orderedStops(pattern);
+      for (let index = 0; index < stops.length; index += 1) {
+        const stop = stops[index]!;
+        if (knownStationIds.has(stop.station.id)) continue;
+
+        const previousKnown = [...stops].slice(0, index).reverse().find((candidate) => knownStationIds.has(candidate.station.id));
+        const nextKnown = stops.slice(index + 1).find((candidate) => knownStationIds.has(candidate.station.id));
+        const previousIndex = previousKnown === undefined ? -1 : stations.findIndex((candidate) => candidate.station.id === previousKnown.station.id);
+        const nextIndex = nextKnown === undefined ? stations.length : stations.findIndex((candidate) => candidate.station.id === nextKnown.station.id);
+        const insertionIndex = nextIndex > previousIndex ? nextIndex : previousIndex + 1;
+
+        stations.splice(insertionIndex, 0, stop);
+        knownStationIds.add(stop.station.id);
+      }
+    }
+    canonical.set(direction, stations);
+  }
+  return canonical;
+}
+
 export function layoutSchematicPatterns(patterns: readonly SchematicPattern[]): readonly PlottedPattern[] {
   const directionRows = new Map<DirectionId, number>();
   for (const pattern of patterns) {
     if (!directionRows.has(pattern.direction.id)) directionRows.set(pattern.direction.id, directionRows.size);
   }
+  const canonicalStops = canonicalStopsByDirection(patterns);
   return patterns.map((pattern, patternIndex) => {
     const rowIndex = directionRows.get(pattern.direction.id) ?? patternIndex;
-    const stops = [...pattern.stops]
-      .sort((left, right) => left.order - right.order)
-      .map((stop, stopIndex) => ({
+    const axis = canonicalStops.get(pattern.direction.id) ?? orderedStops(pattern);
+    const xByStation = new Map(axis.map((stop, stopIndex) => [stop.station.id, ORIGIN_X + stopIndex * STOP_SPACING]));
+    const stops = orderedStops(pattern).map((stop) => ({
         ...stop,
-        x: ORIGIN_X + stopIndex * STOP_SPACING,
+        x: xByStation.get(stop.station.id) ?? ORIGIN_X,
         y: ORIGIN_Y + rowIndex * PATTERN_SPACING,
       }));
+    const axisStops = axis.map((stop) => ({
+      ...stop,
+      x: xByStation.get(stop.station.id) ?? ORIGIN_X,
+      y: ORIGIN_Y + rowIndex * PATTERN_SPACING,
+    }));
     return {
       pattern,
       stops,
+      axisStops,
       stopByStation: new Map(stops.map((stop) => [stop.station.id, stop])),
       destinationLabelY: (stops[0]?.y ?? ORIGIN_Y) - DESTINATION_LABEL_OFFSET_Y,
     };
@@ -48,7 +93,7 @@ export function layoutSchematicPatterns(patterns: readonly SchematicPattern[]): 
 }
 
 export function schematicWidth(patterns: readonly PlottedPattern[]): number {
-  const furthest = Math.max(0, ...patterns.flatMap((pattern) => pattern.stops.map((stop) => stop.x)));
+  const furthest = Math.max(0, ...patterns.flatMap((pattern) => pattern.axisStops.map((stop) => stop.x)));
   return Math.max(620, furthest + 78);
 }
 

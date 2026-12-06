@@ -1,13 +1,15 @@
-import type { DelayBucketId, MatrixCell, MatrixJourney, MatrixResponse, MatrixResult, SummaryStats } from "@/lib/domain/contracts";
+import type { DelayBucketId, DirectionId, MatrixCell, MatrixJourney, MatrixResponse, MatrixResult, SchematicPattern, StationRef, SummaryStats } from "@/lib/domain/contracts";
 import { historicalResponseMeta } from "@/lib/domain/data-policy";
 import { currentMadridDate, isCalendarDate, offsetCalendarDate } from "@/lib/domain/dates";
 import { delayBucketForSeconds, distributionFromCounts, PUNCTUALITY_THRESHOLD_SECONDS } from "@/lib/domain/delay-policy";
 import { ValidationError } from "@/lib/domain/errors";
+import { canonicalStopsByDirection } from "@/lib/domain/schematic";
 import type { CatalogRepository } from "./catalog-repository";
 import type { PostgresClient } from "./client";
 import { stationFromCatalogRow } from "./mappers/catalog";
 import type { MetadataRepository } from "./metadata-repository";
 import { parseMatrixRow } from "./row-parser";
+import type { TopologyRepository } from "./topology-repository";
 
 export const MATRIX_RETENTION_DAYS = 30;
 const MATRIX_DATABASE_MAX_ROWS = 6000;
@@ -32,7 +34,30 @@ function matrixSummary(cells: readonly MatrixCell[]): SummaryStats {
 
 export interface MatrixRepository { get(lineSlug: string, serviceDate: string, now?: Date): Promise<MatrixResult> }
 
-export function createMatrixRepository(client: PostgresClient, catalog: CatalogRepository, metadata: MetadataRepository): MatrixRepository {
+function inferDirection(rows: readonly ReturnType<typeof parseMatrixRow>[], patterns: readonly SchematicPattern[]): DirectionId | null {
+  const provided = rows.find((row) => row.direction !== null)?.direction ?? null;
+  if (provided !== null && rows.every((row) => row.direction === provided || row.direction === null)) return provided;
+  const stationIds = [...rows].sort((left, right) => left.stopSequence - right.stopSequence).map((row) => row.station.id);
+  const match = patterns.find((pattern) => {
+    const patternIds = [...pattern.stops].sort((left, right) => left.order - right.order).map((stop) => stop.station.id);
+    return stationIds.length > 0 && stationIds.every((stationId, index) => patternIds[index] === stationId);
+  });
+  return match?.direction.id ?? null;
+}
+
+function mergeStationsByDirection(rows: readonly ReturnType<typeof parseMatrixRow>[], patterns: readonly SchematicPattern[], directionByJourney: ReadonlyMap<string, DirectionId | null>): NonNullable<MatrixResponse["stationsByDirection"]> {
+  const stationsByDirection = new Map<DirectionId, StationRef[]>();
+  for (const [direction, stops] of canonicalStopsByDirection(patterns)) stationsByDirection.set(direction, stops.map((stop) => stop.station));
+  for (const row of rows) {
+    const direction = directionByJourney.get(row.journeyId);
+    if (direction === null || direction === undefined) continue;
+    const stations = stationsByDirection.get(direction) ?? [];
+    if (!stations.some((station) => station.id === row.station.id)) stations.push(stationFromCatalogRow(row.station));
+  }
+  return Object.fromEntries([...stationsByDirection.entries()].map(([direction, stations]) => [String(direction), stations]));
+}
+
+export function createMatrixRepository(client: PostgresClient, catalog: CatalogRepository, metadata: MetadataRepository, topology: TopologyRepository): MatrixRepository {
   return {
     async get(lineSlug, serviceDate, now = new Date()) {
       if (!isCalendarDate(serviceDate)) throw new ValidationError("Invalid matrix service date", "invalid-service-date");
@@ -46,23 +71,34 @@ export function createMatrixRepository(client: PostgresClient, catalog: CatalogR
       if (rawRows.length >= MATRIX_DATABASE_MAX_ROWS) return { status: "failed", reason: "result-too-large" };
       if (rawRows.length === 0) return { status: "unavailable", reason: "no-data" };
       const rows = rawRows.map(parseMatrixRow);
-      const stationOrder = new Map<string, { readonly station: ReturnType<typeof stationFromCatalogRow>; readonly order: number }>();
+      const patterns = await topology.patterns(lineSlug);
+      const rowsByJourney = new Map<string, typeof rows>();
+      for (const row of rows) rowsByJourney.set(row.journeyId, [...(rowsByJourney.get(row.journeyId) ?? []), row]);
+      const directionByJourney = new Map<string, DirectionId | null>();
+      for (const [journeyId, journeyRows] of rowsByJourney) directionByJourney.set(journeyId, inferDirection(journeyRows, patterns));
       const journeys = new Map<string, MatrixJourney>();
       const cells: MatrixCell[] = [];
       for (const row of rows) {
         const station = stationFromCatalogRow(row.station);
-        const existing = stationOrder.get(station.id);
-        if (existing === undefined || row.stopSequence < existing.order) stationOrder.set(station.id, { station, order: row.stopSequence });
-        if (!journeys.has(row.journeyId)) journeys.set(row.journeyId, { id: row.journeyId, label: row.sourceTripId, direction: row.direction === null ? null : { id: row.direction, headsign: null, from: null, to: null } });
+        if (!journeys.has(row.journeyId)) {
+          const direction = directionByJourney.get(row.journeyId) ?? null;
+          journeys.set(row.journeyId, { id: row.journeyId, label: row.sourceTripId, direction: direction === null ? null : { id: direction, headsign: null, from: null, to: null } });
+        }
         cells.push({ journeyId: row.journeyId, stationId: station.id, scheduledAt: row.scheduledArrivalAt, reportedAt: row.reportedAt, delaySeconds: row.selectedDelaySeconds, state: row.evidenceState });
       }
+      const stationsByDirection = mergeStationsByDirection(rows, patterns, directionByJourney);
+      const allStations = [...new Map([
+        ...Object.values(stationsByDirection ?? {}).flat(),
+        ...rows.map((row) => stationFromCatalogRow(row.station)),
+      ].map((station) => [station.id, station])).values()];
       const stats = matrixSummary(cells);
       const dayMetadata = await metadata.forDates([serviceDate], now);
       const matrix: MatrixResponse = {
         meta: historicalResponseMeta({ stats, serviceDate, finalization: dayMetadata.finalization, provenance: { kind: "none" }, precision: "reported", now }),
         line,
         date: serviceDate,
-        stations: [...stationOrder.values()].sort((left, right) => left.order - right.order).map((item) => item.station),
+        stations: allStations,
+        stationsByDirection,
         journeys: [...journeys.values()],
         cells,
       };

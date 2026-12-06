@@ -5,11 +5,10 @@ import Link from "next/link";
 import { useState } from "react";
 import type { CSSProperties } from "react";
 import { EntitySearch } from "@/components/search/entity-search";
-import type { Lang } from "@/lib/domain/contracts";
-import { MADRID_LINE_TEXT_COLOR, MADRID_NETWORK } from "@/lib/domain/network";
+import type { Lang, LineRef } from "@/lib/domain/contracts";
+import { lineSurfaceColor, MADRID_LINE_TEXT_COLOR, MADRID_NETWORK } from "@/lib/domain/network";
 import type { Messages } from "@/messages/types";
 
-const QUICK_LINES = MADRID_NETWORK.lines;
 type ContextMode = "live" | "explore";
 
 export function LiveContextSelector({
@@ -18,15 +17,18 @@ export function LiveContextSelector({
   lang,
   messages,
   mode = "live",
+  lines,
 }: {
   readonly subtitle: string;
   readonly contextColor: string | undefined;
   readonly lang: Lang;
   readonly messages: Messages;
   readonly mode?: ContextMode;
+  readonly lines?: readonly LineRef[];
 }) {
   const [open, setOpen] = useState(false);
   const [pressed, setPressed] = useState(false);
+  const quickLines = lines ?? MADRID_NETWORK.lines;
   const contextStyle: CSSProperties | undefined = contextColor === undefined
     ? undefined
     : { backgroundColor: contextColor, color: MADRID_LINE_TEXT_COLOR };
@@ -58,14 +60,14 @@ export function LiveContextSelector({
         portal
       >
         <div className="grid grid-cols-5 gap-1.5">
-          {QUICK_LINES.map((line) => (
+          {quickLines.map((line) => (
             <Link
               aria-label={`${messages.common.line} ${line.code}`}
               className="grid aspect-square min-w-0 place-items-center rounded-md text-[13px] font-black transition-[filter,transform,opacity] duration-100 hover:brightness-95 active:scale-95 active:opacity-75 focus-visible:outline-offset-2"
               href={`/${lang}/${mode}/line/${line.slug}`}
               key={line.slug}
               onClick={() => setOpen(false)}
-              style={{ backgroundColor: line.surfaceColor, color: MADRID_LINE_TEXT_COLOR }}
+              style={{ backgroundColor: lineSurfaceColor(line.slug), color: MADRID_LINE_TEXT_COLOR }}
             >
               {line.code}
             </Link>

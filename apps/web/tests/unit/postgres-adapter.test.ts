@@ -210,4 +210,63 @@ describe("PostgreSQL domain mapping", () => {
       vi.useRealTimers();
     }
   });
+
+  it("orders matrix stations by static direction and retains scheduled stops without cells", async () => {
+    const topology = (pattern: string, direction: 0 | 1, stopOrder: number, stationId: string): RawPostgresRow => ({
+      pattern_id: pattern,
+      branch_slug: "main",
+      direction,
+      stop_order: stopOrder,
+      station_id: stationId,
+      station_slug_es: stationId,
+      station_slug_en: stationId,
+      station_name_es: stationId,
+      station_name_en: stationId,
+    });
+    const staticRows = [
+      topology("c1-main-0", 0, 1, "chamartin"),
+      topology("c1-main-0", 0, 2, "atocha"),
+      topology("c1-main-1", 1, 1, "atocha"),
+      topology("c1-main-1", 1, 2, "chamartin"),
+      {
+        ...topology("c1-main-0", 0, 3, "nuevos"),
+        pattern_id: "c1-main-0",
+      },
+    ];
+    const scheduledRows = ["chamartin", "atocha"].map((stationId, index) => ({
+      service_date: "2026-08-24",
+      journey_id: 101,
+      source_trip_id: "trip-101",
+      direction: null,
+      stop_sequence: index + 1,
+      station_id: stationId,
+      station_slug_es: stationId,
+      station_slug_en: stationId,
+      station_name_es: stationId,
+      station_name_en: stationId,
+      scheduled_arrival_at: `2026-08-24T08:0${index}:00Z`,
+      renfe_arrival_at: null,
+      selected_delay_seconds: null,
+      evidence_status: "pending",
+      evidence_selected_captured_at: null,
+    }));
+    const adapter = createPostgresAdapter(config, client(async (text) => {
+      if (text.includes("api.line_catalog")) return [{ slug: "c1", public_code: "C1", name_es: "C1", name_en: "C1", color: "5aa1d8" }];
+      if (text.includes("api.recent_line_matrix")) return scheduledRows;
+      if (text.includes("api.schematic_pattern_stop")) return staticRows;
+      if (text.includes("api.service_day_state")) return [];
+      throw new Error(`Unexpected query: ${text}`);
+    }));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
+      const result = await adapter.matrix("c1", "2026-08-24");
+      expect(result.status).toBe("available");
+      if (result.status !== "available") throw new Error("Expected available matrix");
+      expect(result.matrix.journeys[0]?.direction?.id).toBe(0);
+      expect(result.matrix.stationsByDirection?.["0"]?.map((station) => station.id)).toEqual(["chamartin", "atocha", "nuevos"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

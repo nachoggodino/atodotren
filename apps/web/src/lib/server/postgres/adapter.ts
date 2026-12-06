@@ -23,7 +23,7 @@ export function createPostgresAdapter(config: WebServerConfig, clientOverride?: 
   const history = createHistoryRepository(client, catalog, metadata, topology);
   const historyAnalysis = createHistoryAnalysisRepository(client, topology);
   const journey = createJourneyRepository(client, catalog);
-  const matrix = createMatrixRepository(client, catalog, metadata);
+  const matrix = createMatrixRepository(client, catalog, metadata, topology);
 
   return {
     search: (query) => catalog.search(query),

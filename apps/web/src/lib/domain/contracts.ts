@@ -181,7 +181,7 @@ export interface HistoryResponse {
 
 export interface MatrixCell { readonly journeyId: string; readonly stationId: string; readonly scheduledAt: string; readonly reportedAt: string | null; readonly delaySeconds: number | null; readonly state: EvidenceState }
 export interface MatrixJourney { readonly id: string; readonly label: string; readonly direction: DirectionDescriptor | null }
-export interface MatrixResponse { readonly meta: ResponseMeta; readonly line: LineRef; readonly date: string; readonly stations: readonly StationRef[]; readonly journeys: readonly MatrixJourney[]; readonly cells: readonly MatrixCell[] }
+export interface MatrixResponse { readonly meta: ResponseMeta; readonly line: LineRef; readonly date: string; readonly stations: readonly StationRef[]; readonly stationsByDirection?: Readonly<Partial<Record<"0" | "1", readonly StationRef[]>>>; readonly journeys: readonly MatrixJourney[]; readonly cells: readonly MatrixCell[] }
 export type MatrixResult =
   | { readonly status: "available"; readonly matrix: MatrixResponse }
   | { readonly status: "unavailable"; readonly reason: "retention" | "no-data" | "not-supported" }

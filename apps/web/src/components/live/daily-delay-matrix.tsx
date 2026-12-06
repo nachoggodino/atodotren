@@ -33,6 +33,8 @@ function hasKnownDirections(matrix: MatrixResponse): boolean {
 }
 
 function stationsForDirection(matrix: MatrixResponse, direction: DirectionId): readonly StationRef[] {
+  const directional = matrix.stationsByDirection?.[String(direction) as "0" | "1"];
+  if (directional !== undefined && directional.length > 0) return directional;
   const representative = matrix.journeys.find((journey) => journey.direction?.id === direction);
   if (representative === undefined) return matrix.stations;
   const stationById = new Map(matrix.stations.map((station) => [station.id, station]));
