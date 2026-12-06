@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { URL } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { Pool } from 'pg';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
@@ -13,6 +14,8 @@ import { prepareDatabase, localAuditUrl, workerPool, importFixture, prepareFeeds
 // Only the two wall-clock partition creation guards receive a test clock.
 // All checksums, canonicalization, finalization, sealing, and deletion gates
 // remain the production implementations. Never run against a remote database.
+const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-storage-deep-baseline.json',import.meta.url),'utf8'));
+assert.equal(baseline.workloadVersion,1);
 const month = '2026-11-01';
 const end = '2026-12-01';
 const directory = await mkdtemp(join(tmpdir(), 'atodotren-deep-storage-'));
@@ -200,6 +203,17 @@ try {
   sealed={...sealed,durationMs:Math.round(performance.now()-sealStarted)};
   console.log('DEEP_SEAL '+JSON.stringify(sealed));
   assert.equal(sealed.status,'sealed',JSON.stringify(sealed));
+  assert.equal(sealed.monthlyRows,baseline.seal.monthlyRows,'Legacy monthly read contract row count');
+  assert.equal(sealed.contributionRows,baseline.seal.contributionRows);
+  assert.equal(sealed.checksum,baseline.seal.checksum,'Monthly read views must reproduce the pre-optimization seal checksum');
+  const deduplicated=(await admin.query(`
+    SELECT (SELECT count(*)::int FROM analytics.monthly_stop_schedule_legacy) AS stop,
+      (SELECT count(*)::int FROM analytics.monthly_segment_schedule_legacy) AS segment,
+      (SELECT count(*)::int FROM analytics.monthly_journey_schedule_legacy) AS journey,
+      (SELECT count(*)::int FROM analytics.monthly_schedule_legacy_scope) AS scopes
+  `)).rows[0];
+  assert.deepEqual(deduplicated,{stop:0,segment:0,journey:0,scopes:0});
+  console.log('DEEP_DEDUP '+JSON.stringify(deduplicated));
   const after=await snapshot('sealed');
   assert.equal(after.counts.contributions,0);
   assert.ok(after.counts.classified>0);
@@ -238,7 +252,7 @@ try {
 } finally {
   try {
     const report={workloadVersion:1,commit:process.env.GITHUB_SHA??null,complete,month,end,
-      fixture:{days:30,trains:12,cyclesPerDay:1,trips:tripCount,stopsPerTrip,partitionClock:'test-only simulated current_date in creation guards'},
+      referenceCommit:baseline.sourceCommit,fixture:{days:30,trains:12,cyclesPerDay:1,trips:tripCount,stopsPerTrip,partitionClock:'test-only simulated current_date in creation guards'},
       snapshots,days,profile,plans,sealed,retention};
     await writeAuditReport('database-storage-deep',report,[
       '## Deep database storage study','', '30 full timetable days, only one realtime cycle per day; no production database.',

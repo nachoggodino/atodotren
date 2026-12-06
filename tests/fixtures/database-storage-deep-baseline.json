@@ -1,0 +1,1189 @@
+{
+  "workloadVersion": 1,
+  "sourceCommit": "205b6fd0f45b4d382ddc73bec5e0ff5fe2c4e995",
+  "runId": 47640217027,
+  "jobId": 146052650329,
+  "artifact": "https://github.com/nachoggodino/atodotren/actions/runs/47640217027/artifacts/15984151082",
+  "stages": [
+    {
+      "label": "static",
+      "dbBytes": 28628671,
+      "applicationBytes": 10846208,
+      "counts": {
+        "contributions": 0,
+        "journeys": 0,
+        "stops": 0,
+        "classified": 0
+      },
+      "families": [
+        {
+          "family": "core.journey",
+          "heap": 0,
+          "indexes": 2801664,
+          "toast": 311296,
+          "total": 3112960
+        },
+        {
+          "family": "gtfs_static.stop_time",
+          "heap": 1515520,
+          "indexes": 868352,
+          "toast": 8192,
+          "total": 2416640
+        },
+        {
+          "family": "core.journey_stop",
+          "heap": 0,
+          "indexes": 1867776,
+          "toast": 311296,
+          "total": 2179072
+        },
+        {
+          "family": "gtfs_static.trip",
+          "heap": 131072,
+          "indexes": 122880,
+          "toast": 8192,
+          "total": 286720
+        },
+        {
+          "family": "ingest.stop_evidence",
+          "heap": 0,
+          "indexes": 245760,
+          "toast": 40960,
+          "total": 286720
+        },
+        {
+          "family": "gtfs_static.trip_pattern_map",
+          "heap": 131072,
+          "indexes": 106496,
+          "toast": 8192,
+          "total": 270336
+        },
+        {
+          "family": "ingest.poll_run",
+          "heap": 0,
+          "indexes": 163840,
+          "toast": 40960,
+          "total": 204800
+        },
+        {
+          "family": "ingest.quarantined_entity",
+          "heap": 0,
+          "indexes": 122880,
+          "toast": 40960,
+          "total": 163840
+        }
+      ]
+    },
+    {
+      "label": "day-1",
+      "dbBytes": 55400127,
+      "applicationBytes": 37429248,
+      "counts": {
+        "contributions": 19639,
+        "journeys": 1151,
+        "stops": 14963,
+        "classified": 0
+      },
+      "families": [
+        {
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 13107200,
+          "indexes": 5152768,
+          "toast": 8192,
+          "total": 18292736
+        },
+        {
+          "family": "core.journey_stop",
+          "heap": 3547136,
+          "indexes": 4931584,
+          "toast": 311296,
+          "total": 8814592
+        },
+        {
+          "family": "core.journey",
+          "heap": 360448,
+          "indexes": 3211264,
+          "toast": 311296,
+          "total": 3907584
+        },
+        {
+          "family": "gtfs_static.stop_time",
+          "heap": 1515520,
+          "indexes": 868352,
+          "toast": 8192,
+          "total": 2416640
+        },
+        {
+          "family": "ingest.stop_evidence",
+          "heap": 24576,
+          "indexes": 335872,
+          "toast": 49152,
+          "total": 434176
+        },
+        {
+          "family": "ingest.poll_run",
+          "heap": 8192,
+          "indexes": 229376,
+          "toast": 49152,
+          "total": 286720
+        },
+        {
+          "family": "gtfs_static.trip",
+          "heap": 131072,
+          "indexes": 122880,
+          "toast": 8192,
+          "total": 286720
+        },
+        {
+          "family": "gtfs_static.trip_pattern_map",
+          "heap": 131072,
+          "indexes": 106496,
+          "toast": 8192,
+          "total": 270336
+        }
+      ]
+    },
+    {
+      "label": "day-7",
+      "dbBytes": 215029439,
+      "applicationBytes": 196034560,
+      "counts": {
+        "contributions": 137473,
+        "journeys": 8057,
+        "stops": 104741,
+        "classified": 0
+      },
+      "families": [
+        {
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 93429760,
+          "indexes": 35864576,
+          "toast": 8192,
+          "total": 129343488
+        },
+        {
+          "family": "core.journey_stop",
+          "heap": 24829952,
+          "indexes": 23126016,
+          "toast": 311296,
+          "total": 48439296
+        },
+        {
+          "family": "core.journey",
+          "heap": 2523136,
+          "indexes": 5693440,
+          "toast": 311296,
+          "total": 8699904
+        },
+        {
+          "family": "gtfs_static.stop_time",
+          "heap": 1515520,
+          "indexes": 868352,
+          "toast": 8192,
+          "total": 2416640
+        },
+        {
+          "family": "ingest.stop_evidence",
+          "heap": 172032,
+          "indexes": 876544,
+          "toast": 98304,
+          "total": 1318912
+        },
+        {
+          "family": "analytics.daily_segment_hour",
+          "heap": 737280,
+          "indexes": 180224,
+          "toast": 8192,
+          "total": 950272
+        },
+        {
+          "family": "ingest.poll_run",
+          "heap": 57344,
+          "indexes": 622592,
+          "toast": 98304,
+          "total": 778240
+        },
+        {
+          "family": "ingest.filtered_payload",
+          "heap": 57344,
+          "indexes": 466944,
+          "toast": 98304,
+          "total": 622592
+        }
+      ]
+    },
+    {
+      "label": "day-30",
+      "dbBytes": 826775231,
+      "applicationBytes": 803119104,
+      "counts": {
+        "contributions": 589170,
+        "journeys": 34530,
+        "stops": 448890,
+        "classified": 0
+      },
+      "families": [
+        {
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 400400384,
+          "indexes": 152862720,
+          "toast": 8192,
+          "total": 553410560
+        },
+        {
+          "family": "core.journey_stop",
+          "heap": 106414080,
+          "indexes": 92807168,
+          "toast": 311296,
+          "total": 200474624
+        },
+        {
+          "family": "core.journey",
+          "heap": 10813440,
+          "indexes": 15294464,
+          "toast": 311296,
+          "total": 27361280
+        },
+        {
+          "family": "ingest.stop_evidence",
+          "heap": 737280,
+          "indexes": 2949120,
+          "toast": 286720,
+          "total": 4710400
+        },
+        {
+          "family": "analytics.daily_segment_hour",
+          "heap": 3162112,
+          "indexes": 679936,
+          "toast": 8192,
+          "total": 3883008
+        },
+        {
+          "family": "ingest.poll_run",
+          "heap": 245760,
+          "indexes": 2129920,
+          "toast": 286720,
+          "total": 2662400
+        },
+        {
+          "family": "gtfs_static.stop_time",
+          "heap": 1515520,
+          "indexes": 868352,
+          "toast": 8192,
+          "total": 2424832
+        },
+        {
+          "family": "ingest.filtered_payload",
+          "heap": 245760,
+          "indexes": 1597440,
+          "toast": 286720,
+          "total": 2129920
+        }
+      ]
+    },
+    {
+      "label": "sealed",
+      "dbBytes": 1089197759,
+      "applicationBytes": 1065484288,
+      "counts": {
+        "contributions": 0,
+        "journeys": 34530,
+        "stops": 448890,
+        "classified": 157112
+      },
+      "families": [
+        {
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 400400384,
+          "indexes": 152862720,
+          "toast": 8192,
+          "total": 553410560
+        },
+        {
+          "family": "core.journey_stop",
+          "heap": 106414080,
+          "indexes": 92807168,
+          "toast": 311296,
+          "total": 200515584
+        },
+        {
+          "family": "analytics.monthly_schedule_classification",
+          "heap": 104767488,
+          "indexes": 42885120,
+          "toast": 8192,
+          "total": 147709952
+        },
+        {
+          "family": "analytics.monthly_segment_schedule",
+          "heap": 60932096,
+          "indexes": 20553728,
+          "toast": 8192,
+          "total": 81526784
+        },
+        {
+          "family": "core.journey",
+          "heap": 10813440,
+          "indexes": 15294464,
+          "toast": 311296,
+          "total": 27402240
+        },
+        {
+          "family": "analytics.monthly_stop_schedule",
+          "heap": 20627456,
+          "indexes": 6488064,
+          "toast": 8192,
+          "total": 27148288
+        },
+        {
+          "family": "analytics.monthly_journey_schedule",
+          "heap": 4718592,
+          "indexes": 1228800,
+          "toast": 8192,
+          "total": 5980160
+        },
+        {
+          "family": "ingest.stop_evidence",
+          "heap": 737280,
+          "indexes": 2949120,
+          "toast": 286720,
+          "total": 4710400
+        }
+      ]
+    },
+    {
+      "label": "sealed-vacuum",
+      "dbBytes": 688674495,
+      "applicationBytes": 664961024,
+      "counts": {
+        "contributions": 0,
+        "journeys": 34530,
+        "stops": 448890,
+        "classified": 157112
+      },
+      "families": [
+        {
+          "family": "core.journey_stop",
+          "heap": 106414080,
+          "indexes": 92807168,
+          "toast": 311296,
+          "total": 200515584
+        },
+        {
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 0,
+          "indexes": 152862720,
+          "toast": 8192,
+          "total": 152887296
+        },
+        {
+          "family": "analytics.monthly_schedule_classification",
+          "heap": 104767488,
+          "indexes": 42885120,
+          "toast": 8192,
+          "total": 147709952
+        },
+        {
+          "family": "analytics.monthly_segment_schedule",
+          "heap": 60932096,
+          "indexes": 20553728,
+          "toast": 8192,
+          "total": 81526784
+        },
+        {
+          "family": "core.journey",
+          "heap": 10813440,
+          "indexes": 15294464,
+          "toast": 311296,
+          "total": 27402240
+        },
+        {
+          "family": "analytics.monthly_stop_schedule",
+          "heap": 20627456,
+          "indexes": 6488064,
+          "toast": 8192,
+          "total": 27148288
+        },
+        {
+          "family": "analytics.monthly_journey_schedule",
+          "heap": 4718592,
+          "indexes": 1228800,
+          "toast": 8192,
+          "total": 5980160
+        },
+        {
+          "family": "ingest.stop_evidence",
+          "heap": 737280,
+          "indexes": 2949120,
+          "toast": 286720,
+          "total": 4710400
+        }
+      ]
+    },
+    {
+      "label": "sealed-vacuum-full",
+      "dbBytes": 535819967,
+      "applicationBytes": 512106496,
+      "counts": {
+        "contributions": 0,
+        "journeys": 34530,
+        "stops": 448890,
+        "classified": 157112
+      },
+      "families": [
+        {
+          "family": "core.journey_stop",
+          "heap": 106414080,
+          "indexes": 92807168,
+          "toast": 311296,
+          "total": 200515584
+        },
+        {
+          "family": "analytics.monthly_schedule_classification",
+          "heap": 104767488,
+          "indexes": 42885120,
+          "toast": 8192,
+          "total": 147709952
+        },
+        {
+          "family": "analytics.monthly_segment_schedule",
+          "heap": 60932096,
+          "indexes": 20553728,
+          "toast": 8192,
+          "total": 81526784
+        },
+        {
+          "family": "core.journey",
+          "heap": 10813440,
+          "indexes": 15294464,
+          "toast": 311296,
+          "total": 27402240
+        },
+        {
+          "family": "analytics.monthly_stop_schedule",
+          "heap": 20627456,
+          "indexes": 6488064,
+          "toast": 8192,
+          "total": 27148288
+        },
+        {
+          "family": "analytics.monthly_journey_schedule",
+          "heap": 4718592,
+          "indexes": 1228800,
+          "toast": 8192,
+          "total": 5980160
+        },
+        {
+          "family": "ingest.stop_evidence",
+          "heap": 737280,
+          "indexes": 2949120,
+          "toast": 286720,
+          "total": 4710400
+        },
+        {
+          "family": "analytics.daily_segment_hour",
+          "heap": 3162112,
+          "indexes": 679936,
+          "toast": 8192,
+          "total": 3883008
+        }
+      ]
+    },
+    {
+      "label": "retention-attempted",
+      "dbBytes": 535836351,
+      "applicationBytes": 512122880,
+      "counts": {
+        "contributions": 0,
+        "journeys": 34530,
+        "stops": 448890,
+        "classified": 157112
+      },
+      "families": [
+        {
+          "family": "core.journey_stop",
+          "heap": 106414080,
+          "indexes": 92807168,
+          "toast": 311296,
+          "total": 200515584
+        },
+        {
+          "family": "analytics.monthly_schedule_classification",
+          "heap": 104767488,
+          "indexes": 42885120,
+          "toast": 8192,
+          "total": 147709952
+        },
+        {
+          "family": "analytics.monthly_segment_schedule",
+          "heap": 60932096,
+          "indexes": 20553728,
+          "toast": 8192,
+          "total": 81534976
+        },
+        {
+          "family": "core.journey",
+          "heap": 10813440,
+          "indexes": 15294464,
+          "toast": 311296,
+          "total": 27402240
+        },
+        {
+          "family": "analytics.monthly_stop_schedule",
+          "heap": 20627456,
+          "indexes": 6488064,
+          "toast": 8192,
+          "total": 27156480
+        },
+        {
+          "family": "analytics.monthly_journey_schedule",
+          "heap": 4718592,
+          "indexes": 1228800,
+          "toast": 8192,
+          "total": 5980160
+        },
+        {
+          "family": "ingest.stop_evidence",
+          "heap": 737280,
+          "indexes": 2949120,
+          "toast": 286720,
+          "total": 4710400
+        },
+        {
+          "family": "analytics.daily_segment_hour",
+          "heap": 3162112,
+          "indexes": 679936,
+          "toast": 8192,
+          "total": 3883008
+        }
+      ]
+    }
+  ],
+  "profile": {
+    "summary": {
+      "rows": 589170,
+      "avg_row_bytes": 636.3173701987541,
+      "avg_histogram_bytes": 312,
+      "histogram_bytes": "183821040",
+      "empty_histograms": 587370,
+      "no_observations": 587370,
+      "distinct_schedule_keys": 19639
+    },
+    "columns": [
+      {
+        "name": "id",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "service_date",
+        "type": "date",
+        "averageBytes": 4
+      },
+      {
+        "name": "family",
+        "type": "text",
+        "averageBytes": 7.2857070115586335
+      },
+      {
+        "name": "weekday_class",
+        "type": "text",
+        "averageBytes": 8.066666666666666
+      },
+      {
+        "name": "network_id",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "feed_version_id",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "service_pattern_id",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "line_id",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "branch_id",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "direction",
+        "type": "smallint",
+        "averageBytes": 2
+      },
+      {
+        "name": "station_id",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "segment_id",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "scheduled_seconds",
+        "type": "integer",
+        "averageBytes": 4
+      },
+      {
+        "name": "scheduled_opportunities",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "valid_delay_observations",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "punctual_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "early_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "zero_to_two_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "over_two_to_five_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "over_five_to_ten_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "over_ten_to_fifteen_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "over_fifteen_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "canceled_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "skipped_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "missing_evidence_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "pending_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "reported_only_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "observed_presence_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "discrepancy_count",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "signed_delay_sum",
+        "type": "bigint",
+        "averageBytes": 8
+      },
+      {
+        "name": "squared_delay_sum",
+        "type": "numeric",
+        "averageBytes": 3.0036661744488007
+      },
+      {
+        "name": "minimum_delay_seconds",
+        "type": "integer",
+        "averageBytes": 4
+      },
+      {
+        "name": "maximum_delay_seconds",
+        "type": "integer",
+        "averageBytes": 4
+      },
+      {
+        "name": "histogram_version",
+        "type": "text",
+        "averageBytes": 7
+      },
+      {
+        "name": "delay_histogram",
+        "type": "integer[]",
+        "averageBytes": 312
+      },
+      {
+        "name": "source_coverage",
+        "type": "numeric(9,8)",
+        "averageBytes": 3.0061102907480013
+      },
+      {
+        "name": "aggregate_algorithm_version",
+        "type": "text",
+        "averageBytes": 13
+      },
+      {
+        "name": "service_day_seconds",
+        "type": "integer",
+        "averageBytes": 4
+      },
+      {
+        "name": "civil_date",
+        "type": "date",
+        "averageBytes": 4
+      },
+      {
+        "name": "day_class",
+        "type": "text",
+        "averageBytes": 14
+      },
+      {
+        "name": "calendar_classification_version",
+        "type": "text",
+        "averageBytes": 12.1
+      }
+    ],
+    "indexes": [
+      {
+        "name": "daily_schedule_contribution_service_date_family_weekday_cla_key",
+        "bytes": "135626752",
+        "scans": "4142",
+        "definition": "CREATE UNIQUE INDEX daily_schedule_contribution_service_date_family_weekday_cla_key ON analytics.daily_schedule_contribution USING btree (service_date, family, weekday_class, network_id, feed_version_id, service_pattern_id, line_id, branch_id, direction, station_id, segment_id, scheduled_seconds, aggregate_algorithm_version) NULLS NOT DISTINCT"
+      },
+      {
+        "name": "daily_schedule_contribution_pkey",
+        "bytes": "13254656",
+        "scans": "1",
+        "definition": "CREATE UNIQUE INDEX daily_schedule_contribution_pkey ON analytics.daily_schedule_contribution USING btree (id)"
+      },
+      {
+        "name": "daily_schedule_contribution_month_idx",
+        "bytes": "3981312",
+        "scans": "120",
+        "definition": "CREATE INDEX daily_schedule_contribution_month_idx ON analytics.daily_schedule_contribution USING btree (aggregate_algorithm_version, service_date)"
+      }
+    ]
+  },
+  "plans": [
+    {
+      "label": "retention-full-7",
+      "status": "completed",
+      "durationMs": 10822,
+      "summary": {
+        "executionMs": 10818.239,
+        "planningMs": 0.021,
+        "nodes": [
+          {
+            "type": "Function Scan",
+            "rows": 86,
+            "loops": 1,
+            "timeMs": 10818.225,
+            "sharedHits": 226602,
+            "sharedReads": 612,
+            "tempRead": 0,
+            "tempWritten": 0
+          }
+        ]
+      },
+      "functions": [
+        {
+          "schemaname": "operations",
+          "funcname": "retention_candidates",
+          "calls": "1",
+          "total_time": 10818.133701,
+          "self_time": 169.449246
+        },
+        {
+          "schemaname": "analytics",
+          "funcname": "canonical_source_checksum",
+          "calls": "381",
+          "total_time": 10532.285961,
+          "self_time": 10532.285961
+        },
+        {
+          "schemaname": "operations",
+          "funcname": "retention_candidates_without_evidence_watermark",
+          "calls": "1",
+          "total_time": 567.709042,
+          "self_time": 55.838396
+        },
+        {
+          "schemaname": "operations",
+          "funcname": "partition_signature",
+          "calls": "86",
+          "total_time": 262.174385,
+          "self_time": 33.645781
+        },
+        {
+          "schemaname": "analytics",
+          "funcname": "daily_checksum",
+          "calls": "7",
+          "total_time": 26.914317,
+          "self_time": 26.914317
+        }
+      ]
+    },
+    {
+      "label": "canonical-checksum-body",
+      "status": "completed",
+      "durationMs": 36,
+      "summary": {
+        "executionMs": 32.58,
+        "planningMs": 0.466,
+        "nodes": [
+          {
+            "type": "Aggregate",
+            "rows": 1,
+            "loops": 1,
+            "timeMs": 32.54,
+            "sharedHits": 580,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Sort",
+            "rows": 16114,
+            "loops": 1,
+            "timeMs": 30.101,
+            "sharedHits": 580,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Append",
+            "rows": 16114,
+            "loops": 1,
+            "timeMs": 12.784,
+            "sharedHits": 580,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Bitmap Heap Scan",
+            "relation": "journey_stop_20261107",
+            "rows": 14963,
+            "loops": 1,
+            "timeMs": 10.719,
+            "sharedHits": 523,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Bitmap Heap Scan",
+            "relation": "journey_20261107",
+            "rows": 1151,
+            "loops": 1,
+            "timeMs": 1.132,
+            "sharedHits": 57,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Bitmap Index Scan",
+            "index": "journey_stop_20261107_service_date_journey_id_stop_sequence_idx",
+            "rows": 15054,
+            "loops": 1,
+            "timeMs": 0.351,
+            "sharedHits": 90,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Bitmap Index Scan",
+            "index": "journey_20261107_service_date_feed_version_id_source_trip_i_idx",
+            "rows": 1163,
+            "loops": 1,
+            "timeMs": 0.06,
+            "sharedHits": 13,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          }
+        ]
+      },
+      "functions": []
+    },
+    {
+      "label": "watermark-exists-one-partition",
+      "status": "completed",
+      "durationMs": 1468,
+      "summary": {
+        "executionMs": 1460.646,
+        "planningMs": 3.952,
+        "nodes": [
+          {
+            "type": "Result",
+            "rows": 1,
+            "loops": 1,
+            "timeMs": 1460.464,
+            "sharedHits": 28068,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Nested Loop",
+            "rows": 0,
+            "loops": 1,
+            "timeMs": 1460.46,
+            "sharedHits": 28068,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Nested Loop",
+            "rows": 48,
+            "loops": 1,
+            "timeMs": 2.529,
+            "sharedHits": 227,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Append",
+            "rows": 1,
+            "loops": 48,
+            "timeMs": 0.031,
+            "sharedHits": 192,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Index Scan",
+            "relation": "journey_20261107",
+            "index": "journey_20261107_feed_version_id_source_trip_id_idx",
+            "rows": 1,
+            "loops": 48,
+            "timeMs": 0.022,
+            "sharedHits": 192,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Append",
+            "rows": 48,
+            "loops": 1,
+            "timeMs": 0.289,
+            "sharedHits": 35,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Index Scan",
+            "relation": "stop_evidence_20261107",
+            "index": "stop_evidence_20261107_captured_at_idempotency_key_key",
+            "rows": 48,
+            "loops": 1,
+            "timeMs": 0.255,
+            "sharedHits": 35,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Materialize",
+            "rows": 7,
+            "loops": 48,
+            "timeMs": 0.002,
+            "sharedHits": 1,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Seq Scan",
+            "relation": "service_day_finalization",
+            "rows": 7,
+            "loops": 1,
+            "timeMs": 0.009,
+            "sharedHits": 1,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Index Scan",
+            "relation": "journey_20261101",
+            "index": "journey_20261101_feed_version_id_source_trip_id_idx",
+            "rows": 0,
+            "loops": 0,
+            "timeMs": 0,
+            "sharedHits": 0,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Index Scan",
+            "relation": "journey_20261102",
+            "index": "journey_20261102_feed_version_id_source_trip_id_idx",
+            "rows": 0,
+            "loops": 0,
+            "timeMs": 0,
+            "sharedHits": 0,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Index Scan",
+            "relation": "journey_20261103",
+            "index": "journey_20261103_feed_version_id_source_trip_id_idx",
+            "rows": 0,
+            "loops": 0,
+            "timeMs": 0,
+            "sharedHits": 0,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          }
+        ]
+      },
+      "functions": [
+        {
+          "schemaname": "analytics",
+          "funcname": "canonical_source_checksum",
+          "calls": "48",
+          "total_time": 1457.403865,
+          "self_time": 1457.403865
+        }
+      ]
+    },
+    {
+      "label": "checksum-per-evidence-row",
+      "status": "completed",
+      "durationMs": 367,
+      "summary": {
+        "executionMs": 362.745,
+        "planningMs": 1.552,
+        "nodes": [
+          {
+            "type": "Limit",
+            "rows": 12,
+            "loops": 1,
+            "timeMs": 362.712,
+            "sharedHits": 6971,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Append",
+            "rows": 12,
+            "loops": 1,
+            "timeMs": 362.692,
+            "sharedHits": 6971,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          },
+          {
+            "type": "Index Scan",
+            "relation": "stop_evidence_20261107",
+            "index": "stop_evidence_20261107_captured_at_idempotency_key_key",
+            "rows": 12,
+            "loops": 1,
+            "timeMs": 362.681,
+            "sharedHits": 6971,
+            "sharedReads": 0,
+            "tempRead": 0,
+            "tempWritten": 0
+          }
+        ]
+      },
+      "functions": [
+        {
+          "schemaname": "analytics",
+          "funcname": "canonical_source_checksum",
+          "calls": "12",
+          "total_time": 362.541174,
+          "self_time": 362.541174
+        }
+      ]
+    },
+    {
+      "label": "retention-full-30",
+      "status": "timeout",
+      "timeoutMs": 15000,
+      "durationMs": 15003,
+      "code": "57014"
+    },
+    {
+      "label": "retention-after-seal",
+      "status": "timeout",
+      "timeoutMs": 15000,
+      "durationMs": 15003,
+      "code": "57014"
+    }
+  ],
+  "seal": {
+    "month": "2026-11-01",
+    "status": "sealed",
+    "checksum": "f958eb05daaee7ee3385ab8abe14d1de975666d833e8ed90f6024308f577ce70",
+    "monthlyRows": 137473,
+    "serviceDays": 30,
+    "qualityStatus": "complete",
+    "contributionRows": 589170,
+    "incompleteServiceDays": 0,
+    "durationMs": 36009
+  },
+  "retention": [
+    {
+      "family": "filtered_payload",
+      "status": "timeout",
+      "code": "57014",
+      "message": "canceling statement due to statement timeout",
+      "durationMs": 15001
+    },
+    {
+      "family": "canonical_detail",
+      "status": "timeout",
+      "code": "57014",
+      "message": "canceling statement due to statement timeout",
+      "durationMs": 15001
+    }
+  ]
+}
