@@ -169,9 +169,17 @@ html[data-atodotren-offline="true"] .offline-status { display: flex; }
 .explore-table tbody td { white-space: nowrap; }
 .explore-table-label { display: block; max-width: 14rem; margin-inline: auto; white-space: normal; overflow-wrap: normal; word-break: normal; }
 .explore-table tbody td small { white-space: nowrap; }
+/* Rankings have one flexible label column and three intrinsic numeric columns. */
+.explore-ranking-table { width: 100%; }
+.explore-ranking-table th[scope="row"] { width: 100%; }
+.explore-ranking-table th[scope="row"] .explore-table-label { min-width: min-content; }
+.explore-ranking-table th[scope="row"] small { white-space: normal; }
+.explore-ranking-table td, .explore-ranking-table thead th { white-space: nowrap; }
 @media (max-width: 639px) {
   .explore-table-frame { width: calc(100% - .5rem); }
   .explore-table-label { max-width: 10rem; }
+  .explore-ranking-table th, .explore-ranking-table td { padding-inline: .35rem; }
+  .explore-ranking-table th[scope="row"] .explore-table-label { max-width: 8rem; }
 }
 .explore-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-strong) 45%, var(--surface)); }
 .explore-delay-value[data-band="unknown"] { color: var(--muted); }
