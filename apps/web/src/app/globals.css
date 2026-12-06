@@ -161,14 +161,18 @@ html[data-atodotren-offline="true"] .offline-status { display: flex; }
 }
 /* Explore data tables share one frame and cell treatment across contexts. */
 .explore-table-frame { width: fit-content; min-width: 0; max-width: calc(100% - .5rem); margin-inline: .25rem; overflow-x: auto; border: 1px solid var(--border); border-radius: .75rem; }
-.explore-table { width: max-content; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: .8125rem; background: var(--surface); }
-.explore-table th, .explore-table td { max-width: 16rem; overflow-wrap: break-word; padding: .65rem .5rem; vertical-align: middle; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.explore-table { width: max-content; min-width: 100%; table-layout: auto; border-collapse: separate; border-spacing: 0; font-size: .8125rem; background: var(--surface); }
+.explore-table th, .explore-table td { max-width: 16rem; overflow-wrap: normal; word-break: normal; padding: .65rem .5rem; text-align: center; vertical-align: middle; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .explore-table tr > :last-child { border-right: 0; }
 .explore-table tbody tr:last-child > * { border-bottom: 0; }
-.explore-table thead th { background: var(--surface-strong); color: var(--muted); font-size: .6875rem; font-weight: 750; text-align: center; }
-.explore-table tbody td { text-align: center; }
+.explore-table thead th { background: var(--surface-strong); color: var(--muted); font-size: .6875rem; font-weight: 750; white-space: nowrap; }
+.explore-table tbody td { white-space: nowrap; }
+.explore-table-label { display: block; max-width: 14rem; margin-inline: auto; white-space: normal; overflow-wrap: normal; word-break: normal; }
 .explore-table tbody td small { white-space: nowrap; }
-@media (max-width: 639px) { .explore-table th, .explore-table td { padding-inline: .35rem; } }
+@media (max-width: 639px) {
+  .explore-table-frame { width: calc(100% - .5rem); }
+  .explore-table-label { max-width: 10rem; }
+}
 .explore-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-strong) 45%, var(--surface)); }
 .explore-delay-value[data-band="unknown"] { color: var(--muted); }
 .explore-delay-value[data-band="punctual"] { color: var(--success); }

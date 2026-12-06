@@ -95,17 +95,17 @@ function HeatmapGrid({ data, metric, minimumSamples, lang }: { readonly data: Hi
   if (data.cells.length === 0) return <p className="border-y border-border py-8 text-sm text-muted">{historyAnalysisCopy(lang).noData}</p>;
 
   return <div className="explore-table-frame" data-testid="explore-heatmap-grid">
-    <div className="grid w-max gap-px bg-border" style={{ gridTemplateColumns: `fit-content(10rem) repeat(${xs.length}, minmax(3.75rem, max-content))` }}>
+    <div className="grid w-max min-w-full gap-px bg-border" style={{ gridTemplateColumns: `fit-content(10rem) repeat(${xs.length}, minmax(max-content, 1fr))` }}>
       <span className="bg-surface-strong" />
-      {xs.map((x) => <strong className="max-w-40 bg-surface-strong px-2 py-2 text-center text-[11px] [overflow-wrap:break-word]" key={x.key}>{axisLabel(data.xDimension, x.key, x.label, lang)}</strong>)}
+      {xs.map((x) => <strong className="min-w-[3.75rem] max-w-40 bg-surface-strong px-2 py-2 text-center text-[11px]" key={x.key}>{axisLabel(data.xDimension, x.key, x.label, lang)}</strong>)}
       {ys.flatMap((y) => [
-        <strong className="sticky left-0 z-10 min-w-0 max-w-[10rem] bg-surface-strong px-2 py-3 text-left text-[11px] [overflow-wrap:anywhere]" key={`label-${y.key}`}>{axisLabel(data.yDimension, y.key, y.label, lang)}</strong>,
+        <strong className="sticky left-0 z-10 grid max-w-40 place-items-center bg-surface-strong px-2 py-3 text-center text-[11px]" key={`label-${y.key}`}>{axisLabel(data.yDimension, y.key, y.label, lang)}</strong>,
         ...xs.map((x) => {
           const cell = byCell.get(`${y.key}:${x.key}`);
           const eligible = cell !== undefined && cell.observed >= minimumSamples;
           const value = eligible ? metricValue(cell, metric) : null;
           return <span
-            className="grid min-h-11 max-w-40 place-items-center whitespace-nowrap px-1.5 py-2 text-center text-[11px] font-bold tabular-nums"
+            className="grid min-h-11 min-w-[3.75rem] place-items-center whitespace-nowrap px-2 py-2 text-center text-[11px] font-bold tabular-nums"
             key={`${y.key}:${x.key}`}
             style={eligible ? heatStyle(value, min, max, metric) : { background: "var(--surface)" }}
             title={cell === undefined ? undefined : `${formatMetric(metricValue(cell, metric), metric, lang)} · n=${cell.observed} · ${Math.round((cell.coverage ?? 0) * 100)}% coverage`}

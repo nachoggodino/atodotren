@@ -15,8 +15,8 @@ export function RankingList({ ranking, lang, messages }: { readonly ranking: Cap
         <th scope="col">{messages.common.punctuality}</th>
       </tr></thead>
       <tbody>{ranking.value.map((item, index) => <tr key={item.id}>
-        <td className="text-center font-bold tabular-nums text-muted">{index + 1}</td>
-        <th scope="row" className="text-left font-bold">{item.label}<small className="block font-normal text-muted">{formatHistorySampleCount(item.sample, lang)}</small></th>
+        <td className="font-bold tabular-nums text-muted">{index + 1}</td>
+        <th scope="row" className="font-bold"><span className="explore-table-label">{item.label}</span><small className="block font-normal text-muted">{formatHistorySampleCount(item.sample, lang)}</small></th>
         <td className="explore-delay-value whitespace-nowrap font-bold tabular-nums" data-band={delayBand(item.meanDelaySeconds)}>{formatDelay(item.meanDelaySeconds, lang)}</td>
         <td className="whitespace-nowrap font-semibold tabular-nums text-primary">{formatPercent(item.punctuality)}</td>
       </tr>)}</tbody>
