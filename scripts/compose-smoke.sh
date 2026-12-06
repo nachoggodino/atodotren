@@ -8,19 +8,33 @@ if ! command -v docker >/dev/null 2>&1; then
   echo 'Docker is required for the Compose smoke test; the test was not run.' >&2
   exit 1
 fi
+if ! command -v python3 >/dev/null 2>&1; then
+  echo 'Python 3 is required to generate the dated Compose smoke fixture.' >&2
+  exit 1
+fi
 if [[ ! -f "${environment_file}" ]]; then
   echo "Environment file not found: ${environment_file}" >&2
   exit 1
 fi
 
+fixture_directory="$(mktemp -d)"
+export SMOKE_STATIC_FIXTURE="${fixture_directory}/representative-madrid.zip"
+# Pin the service day for the whole run, including executions crossing Madrid midnight.
+export FAKE_FEED_SERVICE_DATE="$(TZ=Europe/Madrid date +%Y%m%d)"
+
 cleanup() {
   POSTGRES_PORT=0 docker compose --project-name "${project_name}" --env-file "${environment_file}" \
     --file compose.yaml --file compose.smoke.yaml down \
     --volumes --remove-orphans >/dev/null 2>&1 || true
+  rm -rf -- "${fixture_directory}"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+
+python3 scripts/build-smoke-static-fixture.py \
+  tests/fixtures/gtfs-static/representative.zip "${SMOKE_STATIC_FIXTURE}" "${FAKE_FEED_SERVICE_DATE}"
+chmod 644 "${SMOKE_STATIC_FIXTURE}"
 
 compose() {
   POSTGRES_PORT=0 docker compose --project-name "${project_name}" --env-file "${environment_file}" \
@@ -102,6 +116,8 @@ compose run --rm --no-deps worker finalize --limit 1 --retention
 realtime_state="$(compose exec --no-TTY postgres sh -c 'psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --field-separator=, --command "SELECT (SELECT count(*) FROM ingest.stop_evidence WHERE evidence_classification = '\''reported_prediction'\''), (SELECT count(*) FROM ingest.stop_evidence WHERE evidence_classification = '\''observed_presence'\''), (SELECT count(*) FROM ingest.service_alert), (SELECT count(*) FROM ingest.live_vehicle_state)"')"
 IFS=',' read -r prediction_count presence_count alert_count vehicle_count <<<"${realtime_state}"
 if [[ "${prediction_count}" != '2' || "${presence_count}" != '1' || "${alert_count}" != '1' || "${vehicle_count}" != '1' ]]; then
+  compose exec --no-TTY postgres sh -c 'psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --command "SELECT feed_kind, sum(matched_madrid_count) AS matched, sum(unmatched_count) AS unmatched, sum(invalid_count) AS invalid FROM ingest.poll_run GROUP BY feed_kind"' >&2
+  compose logs --tail 100 worker fake-feed >&2
   echo "Unexpected realtime deduplication state: ${realtime_state}" >&2
   exit 1
 fi

@@ -91,7 +91,6 @@
 html { background: var(--background); scroll-behavior: smooth; }
 body { margin: 0; min-height: 100dvh; background: var(--background); color: var(--foreground); font-family: var(--font-sans); }
 a { text-decoration: none; }
-button, input, select { font: inherit; }
 button, a, input, select { -webkit-tap-highlight-color: transparent; }
 ::selection { background: color-mix(in srgb, var(--primary) 42%, transparent); }
 
@@ -160,3 +159,16 @@ html[data-atodotren-offline="true"] .offline-status { display: flex; }
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: 0.001ms !important; }
 }
+/* Explore data tables share one frame and cell treatment across contexts. */
+.explore-table-frame { min-width: 0; margin-inline: .25rem; overflow-x: auto; border: 1px solid var(--border); border-radius: .75rem; }
+.explore-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: .8125rem; background: var(--surface); }
+.explore-table th, .explore-table td { padding: .65rem .5rem; vertical-align: middle; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.explore-table tr > :last-child { border-right: 0; }
+.explore-table tbody tr:last-child > * { border-bottom: 0; }
+.explore-table thead th { background: var(--surface-strong); color: var(--muted); font-size: .6875rem; font-weight: 750; }
+.explore-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-strong) 45%, var(--surface)); }
+.explore-delay-value[data-band="unknown"] { color: var(--muted); }
+.explore-delay-value[data-band="punctual"] { color: var(--success); }
+.explore-delay-value[data-band="mild"] { color: var(--warning); }
+.explore-delay-value[data-band="delayed"], .explore-delay-value[data-band="severe"] { color: var(--danger); }
+@media (min-width: 640px) { .explore-table th, .explore-table td { padding: .75rem; } }

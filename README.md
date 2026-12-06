@@ -198,7 +198,7 @@ The frontend extends, rather than replaces, the existing gates:
 - bounded offline cached/no-cache scenarios;
 - worker amd64 and amd64/arm64 image builds;
 - standalone web amd64 and amd64/arm64 image builds;
-- isolated fake-feed/fake-Telegram Compose smoke.
+- isolated fake-feed/fake-Telegram Compose smoke (Docker and Python 3; generates a temporary GTFS calendar for the Madrid service date at test startup).
 
 The PostgreSQL web contract also records a small representative query timing rather than claiming performance from design alone. Larger real-data query-plan budgets remain part of managed/representative-data acceptance.
 

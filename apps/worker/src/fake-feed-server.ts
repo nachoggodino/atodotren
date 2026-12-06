@@ -3,6 +3,10 @@ import { createServer } from 'node:http';
 import { protobufTypes } from '@atodotren/gtfs-realtime';
 
 const port = Number(process.env.FAKE_FEED_PORT ?? '4010');
+const serviceDate = process.env.FAKE_FEED_SERVICE_DATE;
+if (serviceDate === undefined || !/^\d{8}$/u.test(serviceDate)) {
+  throw new Error('FAKE_FEED_SERVICE_DATE must match the generated static smoke fixture (YYYYMMDD)');
+}
 let tripRequests = 0;
 
 function message(entity: readonly object[]): Uint8Array {
@@ -26,7 +30,7 @@ const server = createServer((request, response) => {
       {
         id: 'madrid-trip-update',
         tripUpdate: {
-          trip: { tripId: '10TRIP-A', routeId: '10T0001C1' },
+          trip: { tripId: '10TRIP-A', routeId: '10T0001C1', startDate: serviceDate },
           timestamp: Math.floor(Date.now() / 1_000),
           stopTimeUpdate: [
             { stopSequence: 1, stopId: '10STOP-A', arrival: { delay } },
@@ -43,7 +47,7 @@ const server = createServer((request, response) => {
     body = message([{
       id: 'madrid-vehicle',
       vehicle: {
-        trip: { tripId: '10TRIP-A', routeId: '10T0001C1' }, vehicle: { id: 'fake-vehicle' },
+        trip: { tripId: '10TRIP-A', routeId: '10T0001C1', startDate: serviceDate }, vehicle: { id: 'fake-vehicle' },
         timestamp: Math.floor(Date.now() / 1_000), currentStatus: 1,
         currentStopSequence: 1, stopId: '10STOP-A',
         position: { latitude: 40.406, longitude: -3.689, speed: 0 },
