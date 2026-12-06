@@ -124,6 +124,8 @@ export interface StaticTripCandidate {
 
 export interface StaticMatchIndex {
   readonly candidates: readonly StaticTripCandidate[];
+  /** Requested identities whose complete candidate sets could not be loaded. */
+  readonly incompleteLookupKeys?: ReadonlySet<string> | undefined;
   readonly versionIdentity?: StaticVersionIdentity | undefined;
   readonly knownNationalTripIds?: ReadonlySet<string> | undefined;
   readonly alertRoutes?: ReadonlyMap<string, { readonly feedVersionId: string; readonly lineId: string }> | undefined;

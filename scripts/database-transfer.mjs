@@ -245,7 +245,7 @@ try {
           config: {
             endpoints, requestTimeoutMs: 10_000, maxResponseBytes: 32 * 1024 * 1024,
             cycleIntervalMs: cycleMs, alertIntervalMs: 60_000, failureThreshold: 3,
-            matchingRateMinimum: 0.02, matchingRecoveryMinimum: 0.05, matchingRecoveryThreshold: 3,
+            matchingRateMinimum: 0.02, matchingRateRecoveryMinimum: 0.05, matchingRecoveryThreshold: 3,
             malformedRateMaximum: 0.25, spoolWarningRatio: 0.75, staleAfterMs: 120_000,
           },
           now: () => new Date(clock),

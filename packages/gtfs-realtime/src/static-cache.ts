@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 
-import { loadStaticMatchIndex, parseGtfsTime, projectStaticMatchIndex, readStaticMatchVersion } from './matcher.js';
+import { fallbackLookupKey, loadStaticMatchIndex, parseGtfsTime, projectStaticMatchIndex, readStaticMatchVersion, tripLookupKey } from './matcher.js';
 import type { StaticMatchIndex, StaticVersionIdentity, TripDescriptor } from './types.js';
 
 const VERSION_CHECK_MS = 5 * 60_000;
@@ -34,12 +34,12 @@ function lookups(descriptors: readonly TripDescriptor[], routes: readonly string
   const entries = new Map<string, Lookup>();
   for (const descriptor of descriptors) {
     if (descriptor.tripId !== undefined) {
-      const key = JSON.stringify(['trip', descriptor.tripId]);
+      const key = tripLookupKey(descriptor.tripId);
       entries.set(key, { key, descriptor: { tripId: descriptor.tripId, scheduleRelationship: descriptor.scheduleRelationship } });
     }
     const seconds = parseGtfsTime(descriptor.startTime);
     if (descriptor.routeId !== undefined && seconds !== undefined) {
-      const key = JSON.stringify(['fallback', descriptor.routeId, seconds]);
+      const key = fallbackLookupKey(descriptor.routeId, seconds);
       entries.set(key, { key, descriptor: { routeId: descriptor.routeId, startTime: descriptor.startTime, scheduleRelationship: descriptor.scheduleRelationship } });
     }
   }
@@ -102,7 +102,10 @@ export class StaticMatchCache {
         // remain uncovered and will be retried after PostgreSQL recovers.
         if (this.#index === undefined || !this.#hasUsableIndex) throw error;
         this.#usedFallback = true;
-        return projectStaticMatchIndex(this.#index, descriptors, inferenceDates);
+        return projectStaticMatchIndex({
+          ...this.#index,
+          incompleteLookupKeys: new Set(requested.filter(({ key }) => !this.#covered.has(key)).map(({ key }) => key)),
+        }, descriptors, inferenceDates);
       }
     }
     const version = this.#index?.versionIdentity;
@@ -124,7 +127,10 @@ export class StaticMatchCache {
       } catch (error) {
         if (this.#index === undefined || !this.#hasUsableIndex) throw error;
         this.#usedFallback = true;
-        return projectStaticMatchIndex(this.#index, descriptors, inferenceDates);
+        return projectStaticMatchIndex({
+          ...this.#index,
+          incompleteLookupKeys: new Set(requested.filter(({ key }) => !this.#covered.has(key)).map(({ key }) => key)),
+        }, descriptors, inferenceDates);
       }
       const combined = mergeStaticMatchIndex(reset ? undefined : this.#index, loaded);
       if (combined.candidates.length > MAX_CACHE_ENTRIES || missing.length > MAX_CACHE_ENTRIES) {

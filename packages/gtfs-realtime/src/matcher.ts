@@ -40,6 +40,14 @@ export function parseGtfsTime(value: string | undefined): number | undefined {
   return hours * 3600 + minutes * 60 + seconds;
 }
 
+export function tripLookupKey(tripId: string): string {
+  return JSON.stringify(['trip', tripId]);
+}
+
+export function fallbackLookupKey(routeId: string, seconds: number): string {
+  return JSON.stringify(['fallback', routeId, seconds]);
+}
+
 function normalizedDate(value: string | undefined): string | undefined {
   if (value === undefined) return undefined;
   return /^\d{8}$/u.test(value) ? `${value.slice(0, 4)}-${value.slice(4, 6)}-${value.slice(6, 8)}` : undefined;
@@ -157,6 +165,18 @@ export function matchTrip(
   stops: readonly StopHint[] = [],
   context: MatchTemporalContext = {},
 ): ResolvedMatch {
+  // A partial lookup may hide an exact match, an ambiguous fallback, or a
+  // better temporal match in the previous version. Never infer uniqueness
+  // from candidates that happen to be present in the cache.
+  const incomplete = index.incompleteLookupKeys;
+  if (incomplete !== undefined) {
+    const seconds = parseGtfsTime(descriptor.startTime);
+    if ((descriptor.tripId !== undefined && incomplete.has(tripLookupKey(descriptor.tripId))) ||
+        (descriptor.routeId !== undefined && seconds !== undefined &&
+          incomplete.has(fallbackLookupKey(descriptor.routeId, seconds)))) {
+      return { disposition: 'unmatched' };
+    }
+  }
   const active = withinVersion(index.candidates, 'active', descriptor, stops, context);
   if (active?.result.disposition === 'ambiguous') return active.result;
   const previous = withinVersion(index.candidates, 'previous', descriptor, stops, context);

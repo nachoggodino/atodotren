@@ -94,6 +94,42 @@ void test('static cache shares positive and negative lookups, reprojects calenda
   assert.equal(cache.usedFallback, false);
 });
 
+void test('partial cache refuses incomplete exact and fallback lookups until all candidates are known', async () => {
+  const descriptor = { tripId: '10T1', startDate: '20260817', scheduleRelationship: 'SCHEDULED' };
+  const fallback = { routeId: '10R1', startTime: '25:15:00', startDate: '20260817', scheduleRelationship: 'SCHEDULED' };
+  const unknown = { ...fallback, tripId: '10T2' };
+  const second = { ...activeTrip, tripId: '10T2' };
+  let fail = false;
+  const cache = new StaticMatchCache({} as never, async () => ({ activeFeedVersionId: '10' }),
+    async (_pool, descriptors, _routes, _stops, _dates, version) => {
+      if (fail) throw new Error('lookup offline');
+      return {
+        versionIdentity: version,
+        candidates: descriptors.some((item) => item.routeId === '10R1') ? [activeTrip, second]
+          : descriptors.some((item) => item.tripId === '10T1') ? [activeTrip]
+          : descriptors.some((item) => item.tripId === '10T2') ? [second] : [],
+      };
+    });
+  await cache.load([descriptor], [], [], [], 0);
+  fail = true;
+  const partial = await cache.load([descriptor, fallback, unknown], [], [], [], 30_000);
+  assert.equal(cache.usedFallback, true);
+  assert.equal(matchTrip(partial, descriptor).disposition, 'active-exact-trip');
+  assert.equal(matchTrip(partial, fallback).disposition, 'unmatched');
+  assert.equal(matchTrip(partial, unknown).disposition, 'unmatched');
+  fail = false;
+  const complete = await cache.load([descriptor, fallback], [], [], [], 60_000);
+  assert.equal(matchTrip(complete, fallback).disposition, 'ambiguous');
+  fail = true;
+  const missingExact = await cache.load([unknown, fallback], [], [], [], 90_000);
+  assert.equal(matchTrip(missingExact, unknown).disposition, 'unmatched');
+  assert.equal(matchTrip(missingExact, fallback).disposition, 'ambiguous');
+  fail = false;
+  const recovered = await cache.load([unknown], [], [], [], 120_000);
+  assert.equal(cache.usedFallback, false);
+  assert.equal(matchTrip(recovered, unknown).candidate?.tripId, '10T2');
+});
+
 void test('cold static-index failure is deferred safely and a later cycle retries normally', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'atodotren-cold-index-'));
   const spool = new OutageSpool(join(directory, 'spool.sqlite'), 2_000_000);
