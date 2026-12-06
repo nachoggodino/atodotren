@@ -111,6 +111,7 @@ async function writeReport() {
     baselineSourceCommit: baseline.sourceCommit,
     violations,
     complete: scenarios.length === expectedScenarios.length,
+    diagnosticBlockers: scenarios.flatMap(({ name, result }) => (result.failedRequests ?? []).map((failure) => ({ scenario: name, ...failure }))),
     scenarios,
   };
   await writeFile(join(output, 'database-transfer.json'), JSON.stringify(report, null, 2) + '\n');
@@ -121,11 +122,11 @@ async function writeReport() {
     '',
     '| Scenario | DB → client bytes | Client → DB bytes | DataRows | SQL calls | First cycle bytes | Mean later cycle bytes | Egress vs reference | Budget |',
     '|---|---:|---:|---:|---:|---:|---:|---:|---|',
-    ...scenarios.map(({ name, total, samples, sql, comparison }) =>
+    ...scenarios.map(({ name, total, samples, sql, comparison, result }) =>
       '| ' + [name, total.receivedBytes, total.sentBytes, total.dataRows, sql.calls,
         samples[0]?.receivedBytes ?? '—',
         samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : '—',
-        comparison.receivedDeltaPercent === null ? '—' : comparison.receivedDeltaPercent.toFixed(2) + '%', comparison.ceilings === null ? 'REFERENCE ONLY' : comparison.exceeded.length === 0 ? 'PASS' : 'FAIL'].join(' | ') + ' |'),
+        comparison.receivedDeltaPercent === null ? '—' : comparison.receivedDeltaPercent.toFixed(2) + '%', result.failedRequests?.length > 0 ? 'DIAGNOSTIC BLOCKED' : comparison.ceilings === null ? 'REFERENCE ONLY' : comparison.exceeded.length === 0 ? 'PASS' : 'FAIL'].join(' | ') + ' |'),
     '',
     'Ingestion estimates (warm-cycle bytes × 120 cycles/hour; excludes maintenance, web, TLS and idle periods):',
     '',
@@ -141,12 +142,14 @@ async function writeReport() {
     ...scenarios.filter(({ name }) => serviceScenarios.includes(name)).flatMap(({ name, samples }) => samples.map((sample) =>
       '| ' + [name + ' / ' + sample.label, sample.receivedBytes, sample.sentBytes, sample.dataRows].join(' | ') + ' |')),
     '',
-    'Additional service scenarios are reference-only until stable measurements are committed.',
+    'Additional service scenarios are reference-only until stable measurements are committed. Failed HTTP requests are diagnostic samples, not normal response budgets.',
+    '',
+    ...report.diagnosticBlockers.map(({ phase, label, status, body }) => '- WEB BLOCKER: ' + phase + ' / ' + label + ' HTTP ' + status + ' — ' + body.replaceAll('\n', ' ').slice(0, 200)),
     '',
     'Reference commit: ' + baseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
     '',
     ...violations.map(({ scenario, metric, actual, ceiling }) => '- FAIL ' + scenario + ': ' + metric + ' ' + actual + ' > ' + ceiling),
-    scenarios.length !== expectedScenarios.length ? 'Incomplete workload; do not use partial results as a reference.' : violations.length === 0 ? 'All transfer budgets passed.' : 'Transfer regression detected.',
+    scenarios.length !== expectedScenarios.length ? 'Incomplete workload; do not use partial results as a reference.' : violations.length === 0 ? 'All enforced transfer budgets passed; see diagnostic blockers above.' : 'Transfer regression detected.',
     '',
   ].join('\n');
   await writeFile(join(output, 'database-transfer.md'), markdown);

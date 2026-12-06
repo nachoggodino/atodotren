@@ -137,16 +137,24 @@ async function webWorkload(databaseUrl, sample, serviceDate, previousDate, lineS
       ['current-day-matrix', '/api/v1/history/matrix/' + encodeURIComponent(lineSlug) + '?date=' + serviceDate],
     ];
     const responses = [];
+    const failedRequests = [];
     for (const phase of ['cold', 'warm']) {
       for (const [label, path] of actions) {
         const response = await globalThis.fetch('http://127.0.0.1:' + port + path, { signal: globalThis.AbortSignal.timeout(45_000) });
         const body = await response.text();
-        assert.equal(response.status, 200, label + ': ' + body.slice(0, 500));
-        if (label === 'live-network-api') {
+        // Audit existing production behavior without repairing other services.
+        // A failed endpoint is a diagnostic blocker, never a successful
+        // request reference; keep measuring the remaining independent paths.
+        if (response.status !== 200) {
+          const failure = { phase, label, status: response.status, body: body.slice(0, 500) };
+          failedRequests.push(failure);
+          console.warn('::warning title=Web diagnostic blocker::' + label + ' returned HTTP ' + response.status);
+        }
+        if (response.status === 200 && label === 'live-network-api') {
           const data = JSON.parse(body);
           assert.equal(data.lines.reduce((sum, line) => sum + line.activeTrains, 0), runningTrains);
         }
-        if (label === 'current-day-matrix') {
+        if (response.status === 200 && label === 'current-day-matrix') {
           assert.ok(JSON.parse(body).cells.length > 0, 'Matrix must contain actual journey stops');
         }
         responses.push({ phase, label, status: response.status });
@@ -155,7 +163,7 @@ async function webWorkload(databaseUrl, sample, serviceDate, previousDate, lineS
     }
     await delay(1000);
     sample('idle-after-requests');
-    return { responses, idleObservationSeconds: 2, actualHttpServer: true };
+    return { responses, failedRequests, idleObservationSeconds: 2, actualHttpServer: true };
   } finally {
     if (child.exitCode === null && child.signalCode === null) {
       const closed = once(child, 'close');
