@@ -211,62 +211,75 @@ describe("PostgreSQL domain mapping", () => {
     }
   });
 
-  it("orders matrix stations by static direction and retains scheduled stops without cells", async () => {
-    const topology = (pattern: string, direction: 0 | 1, stopOrder: number, stationId: string): RawPostgresRow => ({
-      pattern_id: pattern,
-      branch_slug: "main",
-      direction,
-      stop_order: stopOrder,
-      station_id: stationId,
-      station_slug_es: stationId,
-      station_slug_en: stationId,
-      station_name_es: stationId,
-      station_name_en: stationId,
-    });
-    const staticRows = [
-      topology("c1-main-0", 0, 1, "chamartin"),
-      topology("c1-main-0", 0, 2, "atocha"),
-      topology("c1-main-1", 1, 1, "atocha"),
-      topology("c1-main-1", 1, 2, "chamartin"),
-      {
-        ...topology("c1-main-0", 0, 3, "nuevos"),
-        pattern_id: "c1-main-0",
-      },
-    ];
-    const scheduledRows = ["chamartin", "atocha"].map((stationId, index) => ({
-      service_date: "2026-08-24",
-      journey_id: 101,
-      source_trip_id: "trip-101",
-      direction: null,
-      stop_sequence: index + 1,
-      station_id: stationId,
-      station_slug_es: stationId,
-      station_slug_en: stationId,
-      station_name_es: stationId,
-      station_name_en: stationId,
-      scheduled_arrival_at: `2026-08-24T08:0${index}:00Z`,
-      renfe_arrival_at: null,
-      selected_delay_seconds: null,
-      evidence_status: "pending",
-      evidence_selected_captured_at: null,
+  const topology = (pattern: string, direction: 0 | 1, stationIds: readonly string[]): RawPostgresRow[] =>
+    stationIds.map((stationId, index) => ({
+      pattern_id: pattern, branch_slug: "main", direction, stop_order: index + 1,
+      station_id: stationId, station_slug_es: stationId, station_slug_en: stationId,
+      station_name_es: stationId, station_name_en: stationId,
     }));
-    const adapter = createPostgresAdapter(config, client(async (text) => {
+  const matrixRows = (stationIds: readonly string[], direction: 0 | 1 | null, serviceDate = "2026-08-24"): RawPostgresRow[] =>
+    stationIds.map((stationId, index) => ({
+      service_date: serviceDate, journey_id: 101, source_trip_id: "trip-101", direction, stop_sequence: index + 1,
+      station_id: stationId, station_slug_es: stationId, station_slug_en: stationId,
+      station_name_es: stationId, station_name_en: stationId,
+      scheduled_arrival_at: `${serviceDate}T08:0${index}:00Z`, renfe_arrival_at: null,
+      selected_delay_seconds: null, evidence_status: "pending", evidence_selected_captured_at: null,
+    }));
+  async function loadMatrix(scheduledRows: RawPostgresRow[], staticRows: RawPostgresRow[], date = "2026-08-24") {
+    const query = vi.fn(async (text: string) => {
       if (text.includes("api.line_catalog")) return [{ slug: "c1", public_code: "C1", name_es: "C1", name_en: "C1", color: "5aa1d8" }];
       if (text.includes("api.recent_line_matrix")) return scheduledRows;
       if (text.includes("api.schematic_pattern_stop")) return staticRows;
       if (text.includes("api.service_day_state")) return [];
       throw new Error(`Unexpected query: ${text}`);
-    }));
+    });
+    const adapter = createPostgresAdapter(config, client(query));
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(new Date("2026-08-24T12:00:00Z"));
-      const result = await adapter.matrix("c1", "2026-08-24");
-      expect(result.status).toBe("available");
+      const result = await adapter.matrix("c1", date);
       if (result.status !== "available") throw new Error("Expected available matrix");
-      expect(result.matrix.journeys[0]?.direction?.id).toBe(0);
-      expect(result.matrix.stationsByDirection?.["0"]?.map((station) => station.id)).toEqual(["chamartin", "atocha", "nuevos"]);
+      return { matrix: result.matrix, query };
     } finally {
       vi.useRealTimers();
     }
+  }
+
+  it("infers a unique direction from an interior partial journey and keeps the static axis", async () => {
+    const { matrix } = await loadMatrix(matrixRows(["atocha", "nuevos"], null), [
+      ...topology("forward", 0, ["chamartin", "atocha", "nuevos", "sol"]),
+      ...topology("reverse", 1, ["sol", "nuevos", "atocha", "chamartin"]),
+    ]);
+    expect(matrix.journeys[0]?.direction).toMatchObject({ id: 0, to: null });
+    expect(matrix.stationsByDirection?.[0]?.map((station) => station.id)).toEqual(["chamartin", "atocha", "nuevos", "sol"]);
+  });
+
+  it("keeps ambiguous directions unknown even if several patterns match", async () => {
+    const { matrix } = await loadMatrix(matrixRows(["atocha", "nuevos"], null), [
+      ...topology("forward", 0, ["chamartin", "atocha", "nuevos"]),
+      ...topology("reverse", 1, ["atocha", "nuevos", "sol"]),
+    ]);
+    expect(matrix.journeys[0]?.direction).toBeNull();
+    expect(matrix.stationsByDirection?.unknown?.map((station) => station.id)).toEqual(["atocha", "nuevos"]);
+    expect(matrix.cells).toHaveLength(2);
+  });
+
+  it("keeps conflicting reported directions unknown instead of guessing", async () => {
+    const rows = matrixRows(["atocha", "nuevos"], 0);
+    rows[1] = { ...rows[1], direction: 1 };
+    const { matrix } = await loadMatrix(rows, topology("forward", 0, ["atocha", "nuevos"]));
+    expect(matrix.journeys[0]?.direction).toBeNull();
+  });
+
+  it("builds columns from ordered journey stops when its direction has no static pattern", async () => {
+    const { matrix } = await loadMatrix(matrixRows(["nuevos", "atocha"], 1), topology("forward", 0, ["atocha", "nuevos"]));
+    expect(matrix.stationsByDirection?.[1]?.map((station) => station.id)).toEqual(["nuevos", "atocha"]);
+  });
+
+  it("does not apply the current topology to historical service dates", async () => {
+    const date = "2026-08-23";
+    const { matrix, query } = await loadMatrix(matrixRows(["old-stop", "atocha"], 0, date), topology("current", 0, ["new-stop", "atocha"]), date);
+    expect(matrix.stations.map((station) => station.id)).toEqual(["old-stop", "atocha"]);
+    expect(query.mock.calls.some(([sql]) => sql.includes("api.schematic_pattern_stop"))).toBe(false);
   });
 });

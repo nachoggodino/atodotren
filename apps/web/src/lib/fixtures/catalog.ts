@@ -1,12 +1,12 @@
 import type { LineRef, StationRef } from "@/lib/domain/contracts";
-import { fallbackLineColor } from "@/lib/domain/network";
+import { MADRID_LINES } from "@/lib/domain/network";
 
-export const fixtureLines: readonly LineRef[] = ["c1", "c2", "c3", "c4", "c5", "c7", "c8", "c10"].map((slug) => ({
+export const fixtureLines: readonly LineRef[] = MADRID_LINES.map(({ slug, code, color }) => ({
   id: `line-${slug}`,
   slug,
-  code: slug.toUpperCase(),
-  name: { es: slug.toUpperCase(), en: slug.toUpperCase() },
-  color: fallbackLineColor(slug),
+  code,
+  name: { es: code, en: code },
+  color,
 }));
 
 const STATION_FIXTURES: readonly (readonly [id: string, slugEs: string, slugEn: string, nameEs: string, nameEn: string])[] = [

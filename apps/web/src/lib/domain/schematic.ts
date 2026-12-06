@@ -45,7 +45,7 @@ export function layoutSchematicRows(patterns: readonly SchematicPattern[]): read
       offset = candidate.stops.findIndex((_, start) => stops.every((stop, index) => candidate.stops[start + index]?.station.id === stop.station.id));
       return offset >= 0;
     });
-    const target = row ?? {
+    const target: (typeof rows)[number] = row ?? {
       stops: stops.map((stop, index) => ({ ...stop, x: ORIGIN_X + index * STOP_SPACING, y: ORIGIN_Y + rows.length * PATTERN_SPACING })),
       patterns: [],
       destinationLabelY: ORIGIN_Y + rows.length * PATTERN_SPACING - DESTINATION_LABEL_OFFSET_Y,
@@ -54,7 +54,10 @@ export function layoutSchematicRows(patterns: readonly SchematicPattern[]): read
       rows.push(target);
       offset = 0;
     }
-    const plotted = target.stops.slice(offset, offset + stops.length);
+    const plotted = stops.map((stop, index) => {
+      const { x, y } = target.stops[offset + index]!;
+      return { ...stop, x, y };
+    });
     target.patterns.push({ pattern, stops: plotted, stopByStation: new Map(plotted.map((stop) => [stop.station.id, stop])) });
   }
   return rows;
