@@ -8,6 +8,7 @@ import { migrateToLatest } from '@atodotren/db';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
 import { OutageSpool, runIngest, loadStaticMatchIndex, matchTrip } from '@atodotren/gtfs-realtime';
 import { runMaintenance } from '@atodotren/worker/maintenance';
+import { auditAdditionalServices, serviceScenarios } from '../tests/helpers/database-transfer-services.mjs';
 import { createPostgresMeter, difference } from '../tests/helpers/postgres-meter.mjs';
 import {
   buildTransferFixture, cycles, cycleMs, endpoints, feedFor,
@@ -25,17 +26,20 @@ const output = resolve(process.env.TRANSFER_REPORT_DIR ?? 'transfer-report');
 const adminUrl = localUrl('TEST_ADMIN_DATABASE_URL');
 const workerUrl = localUrl('TEST_WORKER_DATABASE_URL');
 const migratorUrl = localUrl('TEST_MIGRATOR_DATABASE_URL');
+const telegramUrl = localUrl('TEST_TELEGRAM_DATABASE_URL');
+const webUrl = localUrl('TEST_WEB_DATABASE_URL');
 const directory = await mkdtemp(join(tmpdir(), 'atodotren-transfer-'));
 const admin = new Client({ connectionString: adminUrl, ssl: false });
 const scenarios = [];
 const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-transfer-baseline.json', import.meta.url), 'utf8'));
 assert.equal(baseline.workloadVersion, workloadVersion, 'Update the reference explicitly when changing workload version');
 const violations = [];
+const expectedScenarios = [...Object.keys(baseline.scenarios), ...serviceScenarios];
 
-async function sqlStats() {
-  const filter = "userid = (SELECT oid FROM pg_roles WHERE rolname = 'atodotren_worker') AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())";
-  const total = await admin.query('SELECT coalesce(sum(calls),0)::text AS calls, coalesce(sum(rows),0)::text AS rows FROM pg_stat_statements WHERE ' + filter);
-  const top = await admin.query('SELECT calls::text, rows::text, left(query, 4000) AS query FROM pg_stat_statements WHERE ' + filter + ' ORDER BY rows DESC, calls DESC, query LIMIT 15');
+async function sqlStats(role) {
+  const filter = "userid = (SELECT oid FROM pg_roles WHERE rolname = $1) AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())";
+  const total = await admin.query('SELECT coalesce(sum(calls),0)::text AS calls, coalesce(sum(rows),0)::text AS rows FROM pg_stat_statements WHERE ' + filter, [role]);
+  const top = await admin.query('SELECT calls::text, rows::text, left(query, 4000) AS query FROM pg_stat_statements WHERE ' + filter + ' ORDER BY rows DESC, calls DESC, query LIMIT 15', [role]);
   return {
     calls: Number(total.rows[0].calls),
     rowsAffectedOrReturned: Number(total.rows[0].rows),
@@ -43,22 +47,22 @@ async function sqlStats() {
   };
 }
 
-async function measure(name, operation) {
+async function measure(name, operation, databaseUrl = workerUrl) {
   console.log('Measuring ' + name);
   await admin.query('SELECT pg_stat_statements_reset()');
-  const meter = await createPostgresMeter(workerUrl);
+  const meter = await createPostgresMeter(databaseUrl);
   const pool = new Pool({ connectionString: meter.url, ssl: false, max: 5, idleTimeoutMillis: 30_000, statement_timeout: 30_000 });
   const samples = [];
   let previous = meter.snapshot();
-  const sample = () => {
+  const sample = (label) => {
     const current = meter.snapshot();
-    samples.push(difference(current, previous));
+    samples.push({ ...difference(current, previous), ...(label === undefined ? {} : { label }) });
     previous = current;
   };
   try {
-    const result = await operation(pool, sample);
+    const result = await operation(pool, sample, meter.url);
     const total = meter.snapshot(); // exclude termination messages
-    const sql = await sqlStats();
+    const sql = await sqlStats(new URL(databaseUrl).username);
     assert.ok(total.receivedBytes > 0 && total.sentBytes > 0 && sql.calls > 0, name + ': no measured workload');
     assert.ok(total.dataRowBytes <= total.receivedBytes, name + ': invalid frame accounting');
     const measured = {
@@ -68,16 +72,16 @@ async function measure(name, operation) {
       warmReceivedBytes: samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : null,
     };
     const budget = baseline.scenarios[name];
-    assert.ok(budget, 'Missing committed transfer reference for ' + name);
+    assert.ok(budget || serviceScenarios.includes(name), 'Unknown transfer workload ' + name);
     const exceeded = [];
-    for (const [metric, ceiling] of Object.entries(budget.ceilings)) {
+    for (const [metric, ceiling] of Object.entries(budget?.ceilings ?? {})) {
       assert.ok(Number.isFinite(measured[metric]) && Number.isFinite(ceiling), 'Invalid budget metric ' + metric);
       if (measured[metric] > ceiling) exceeded.push({ metric, actual: measured[metric], ceiling });
     }
     violations.push(...exceeded.map((violation) => ({ scenario: name, ...violation })));
     const comparison = {
-      measured, reference: budget.reference, ceilings: budget.ceilings,
-      receivedDeltaPercent: (measured.receivedBytes / budget.reference.receivedBytes - 1) * 100,
+      measured, reference: budget?.reference ?? null, ceilings: budget?.ceilings ?? null,
+      receivedDeltaPercent: budget ? (measured.receivedBytes / budget.reference.receivedBytes - 1) * 100 : null,
       exceeded,
     };
     const summary = { name, total, samples, sql, result, comparison };
@@ -103,7 +107,7 @@ async function writeReport() {
     measurement: 'PostgreSQL plaintext wire bytes; no TCP/IP, TLS, or provider billing overhead. Setup excluded.',
     baselineSourceCommit: baseline.sourceCommit,
     violations,
-    complete: scenarios.length === Object.keys(baseline.scenarios).length,
+    complete: scenarios.length === expectedScenarios.length,
     scenarios,
   };
   await writeFile(join(output, 'database-transfer.json'), JSON.stringify(report, null, 2) + '\n');
@@ -118,19 +122,28 @@ async function writeReport() {
       '| ' + [name, total.receivedBytes, total.sentBytes, total.dataRows, sql.calls,
         samples[0]?.receivedBytes ?? '—',
         samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : '—',
-        comparison.receivedDeltaPercent.toFixed(2) + '%', comparison.exceeded.length === 0 ? 'PASS' : 'FAIL'].join(' | ') + ' |'),
+        comparison.receivedDeltaPercent === null ? '—' : comparison.receivedDeltaPercent.toFixed(2) + '%', comparison.ceilings === null ? 'REFERENCE ONLY' : comparison.exceeded.length === 0 ? 'PASS' : 'FAIL'].join(' | ') + ' |'),
     '',
     'Ingestion estimates (warm-cycle bytes × 120 cycles/hour; excludes maintenance, web, TLS and idle periods):',
     '',
-    ...scenarios.filter(({ samples }) => samples.length === cycles).map(({ name, total, samples }) => {
+    ...scenarios.filter(({ name }) => ['night-empty', 'night-alerts', 'running'].includes(name)).map(({ name, total, samples }) => {
       const hourly = (total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1) * 120;
       return '- ' + name + ': ' + (hourly / 1e6).toFixed(2) + ' MB/h; ' + (hourly * 720 / 1e9).toFixed(2) + ' GB/30d if continuously sustained.';
     }),
     '',
+    '### Additional service operations',
+    '',
+    '| Scenario / operation | DB → client bytes | Client → DB bytes | DataRows |',
+    '|---|---:|---:|---:|',
+    ...scenarios.filter(({ name }) => serviceScenarios.includes(name)).flatMap(({ name, samples }) => samples.map((sample) =>
+      '| ' + [name + ' / ' + sample.label, sample.receivedBytes, sample.sentBytes, sample.dataRows].join(' | ') + ' |')),
+    '',
+    'Additional service scenarios are reference-only until stable measurements are committed.',
+    '',
     'Reference commit: ' + baseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
     '',
     ...violations.map(({ scenario, metric, actual, ceiling }) => '- FAIL ' + scenario + ': ' + metric + ' ' + actual + ' > ' + ceiling),
-    scenarios.length !== Object.keys(baseline.scenarios).length ? 'Incomplete workload; do not use partial results as a reference.' : violations.length === 0 ? 'All transfer budgets passed.' : 'Transfer regression detected.',
+    scenarios.length !== expectedScenarios.length ? 'Incomplete workload; do not use partial results as a reference.' : violations.length === 0 ? 'All transfer budgets passed.' : 'Transfer regression detected.',
     '',
   ].join('\n');
   await writeFile(join(output, 'database-transfer.md'), markdown);
@@ -261,7 +274,8 @@ try {
     assert.equal(report.operationFailures, 0);
     return report;
   });
-  assert.deepEqual(scenarios.map(({ name }) => name).sort(), Object.keys(baseline.scenarios).sort(), 'Every reference scenario must run');
+  await auditAdditionalServices({ admin, workerUrl, telegramUrl, webUrl, directory, date, measure });
+  assert.deepEqual(scenarios.map(({ name }) => name).sort(), [...expectedScenarios].sort(), 'Every reference scenario must run');
   assert.deepEqual(violations, [], 'Database transfer regression: see transfer report');
 } finally {
   try { await writeReport(); }

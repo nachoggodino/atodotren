@@ -37,7 +37,10 @@ port="$(docker port "$container" 5432/tcp | sed -E 's/.*:([0-9]+)$/\1/')"
 export TEST_ADMIN_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/atodotren_transfer"
 export TEST_MIGRATOR_DATABASE_URL="postgresql://atodotren_migrator:$password@127.0.0.1:$port/atodotren_transfer"
 export TEST_WORKER_DATABASE_URL="postgresql://atodotren_worker:$password@127.0.0.1:$port/atodotren_transfer"
+export TEST_TELEGRAM_DATABASE_URL="postgresql://atodotren_telegram:$password@127.0.0.1:$port/atodotren_transfer"
+export TEST_WEB_DATABASE_URL="postgresql://atodotren_web:$password@127.0.0.1:$port/atodotren_transfer"
 export TZ=UTC
 npm run build --silent
 npm run test:compile --silent
+NEXT_TELEMETRY_DISABLED=1 WEB_DATA_MODE=fixture WEB_ALLOW_FIXTURE_PRODUCTION=true npm run web:build
 node scripts/database-transfer.mjs
