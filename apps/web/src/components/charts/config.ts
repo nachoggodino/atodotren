@@ -1,7 +1,7 @@
 export const CHART_LAYOUT = {
   distributionHeight: 260,
   trendHeight: 280,
-  margin: { top: 8, right: 20, bottom: 8, left: 4 },
+  margin: { top: 8, right: 16, bottom: 4, left: 0 },
   distributionMargin: { top: 8, right: 12, bottom: 4, left: -8 },
   distributionYAxisWidth: 48,
 } as const;
