@@ -8,7 +8,7 @@ import { Pool } from 'pg';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 import { DEFAULT_AGGREGATE_ALGORITHM_VERSION as algorithm } from '@atodotren/worker/analytics';
 import { prepareDatabase, localAuditUrl, workerPool, importFixture, prepareFeeds, runAuditIngest,
-  shiftDate, writeAuditReport, tripCount, stopsPerTrip } from '../tests/helpers/resource-audit-workload.mjs';
+  shiftDate, writeAuditReport, tripCount, stopsPerTrip, installFixtureClock } from '../tests/helpers/resource-audit-workload.mjs';
 
 // Fixed 30-day calendar month in the fixture's published timetable range.
 // Only the two wall-clock partition creation guards receive a test clock.
@@ -29,15 +29,6 @@ let profile = null;
 let sealed = null;
 let complete = false;
 
-async function installFixtureClock() {
-  for (const name of ['ingest.ensure_realtime_partitions(date)', 'core.ensure_journey_partitions(date)']) {
-    const { rows } = await admin.query('SELECT pg_get_functiondef($1::regprocedure) AS definition', [name]);
-    const definition = rows[0].definition;
-    assert.equal((definition.match(/\bcurrent_date\b/gi) ?? []).length, 2, 'Unexpected partition clock contract: ' + name);
-    await admin.query(definition.replace(/\bcurrent_date\b/gi,
-      "COALESCE(NULLIF(current_setting('atodotren.audit_today', true), '')::date, CURRENT_DATE)"));
-  }
-}
 
 async function snapshot(label) {
   const { rows } = await admin.query(`
@@ -163,7 +154,7 @@ async function probeRetention(dayCount, date) {
 }
 
 try {
-  await installFixtureClock();
+  await installFixtureClock(admin);
   await importFixture(pool,directory);
   await snapshot('static');
   for(let day=0;day<30;day+=1) {
@@ -230,7 +221,7 @@ try {
   // Do not bypass retention checks. A timeout is a finding, not success.
   const asOf=new Date('2027-01-15T12:00:00Z');
   await explain('retention-after-seal','SELECT * FROM operations.retention_candidates($1::timestamptz,$2::text) WHERE expired',[asOf,algorithm]);
-  for(const family of ['filtered_payload','canonical_detail']) {
+  for(const family of ['filtered_payload','stop_evidence','canonical_detail']) {
     const client=await pool.connect();
     const started=performance.now();
     let result;

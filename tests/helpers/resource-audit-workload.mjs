@@ -18,8 +18,8 @@ export function localAuditUrl(name) {
   return url.toString();
 }
 
-function auditDatabaseUrl(name, database) {
-  assert.ok(['atodotren_audit', 'atodotren_audit_retention'].includes(database));
+export function auditDatabaseUrl(name, database) {
+  assert.ok(['atodotren_audit', 'atodotren_audit_retention', 'atodotren_audit_upgrade'].includes(database));
   const url = new URL(localAuditUrl(name));
   url.pathname = '/' + database;
   return url.toString();
@@ -29,19 +29,35 @@ export function workerPool(database = 'atodotren_audit') {
   return new Pool({ connectionString: auditDatabaseUrl('TEST_WORKER_DATABASE_URL', database), ssl: false, max: 5, statement_timeout: 60_000 });
 }
 
-export async function prepareDatabase(database = 'atodotren_audit') {
+export async function migrateAuditDatabase(database, migrationsDirectory = resolve('migrations')) {
+  return migrateToLatest({
+    connection: { url: auditDatabaseUrl('TEST_MIGRATOR_DATABASE_URL', database), sslMode: 'disable', poolMax: 2,
+      connectionTimeoutMs: 5_000, idleTimeoutMs: 5_000, statementTimeoutMs: 120_000, applicationName: 'local-resource-audit-migrate' },
+    migrationsDirectory,
+  });
+}
+
+export async function prepareDatabase(database = 'atodotren_audit', migrationsDirectory = resolve('migrations')) {
   const admin = new Client({ connectionString: auditDatabaseUrl('TEST_ADMIN_DATABASE_URL', database), ssl: false, statement_timeout: 120_000 });
   await admin.connect();
   try {
     await admin.query('REVOKE ALL ON SCHEMA public FROM PUBLIC');
     await admin.query('GRANT CREATE ON DATABASE ' + database + ' TO atodotren_migration_admin');
-    await migrateToLatest({
-      connection: { url: auditDatabaseUrl('TEST_MIGRATOR_DATABASE_URL', database), sslMode: 'disable', poolMax: 2,
-        connectionTimeoutMs: 5_000, idleTimeoutMs: 5_000, statementTimeoutMs: 60_000, applicationName: 'local-resource-audit-migrate' },
-      migrationsDirectory: resolve('migrations'),
-    });
+    await migrateAuditDatabase(database,migrationsDirectory);
     return admin;
   } catch (error) { await admin.end(); throw error; }
+}
+
+// The production partition windows stay unchanged; inject only the wall
+// clock into the two creation guards in a disposable audit database.
+export async function installFixtureClock(admin) {
+  for (const name of ['ingest.ensure_realtime_partitions(date)', 'core.ensure_journey_partitions(date)']) {
+    const { rows } = await admin.query('SELECT pg_get_functiondef($1::regprocedure) AS definition', [name]);
+    const definition = rows[0].definition;
+    assert.equal((definition.match(/\bcurrent_date\b/gi) ?? []).length, 2, 'Unexpected partition clock contract: ' + name);
+    await admin.query(definition.replace(/\bcurrent_date\b/gi,
+      "COALESCE(NULLIF(current_setting('atodotren.audit_today', true), '')::date, CURRENT_DATE)"));
+  }
 }
 
 export function shiftDate(date, days) {

@@ -18,7 +18,7 @@ function gtfsTime(seconds) {
     .map((part) => String(part).padStart(2, '0')).join(':');
 }
 
-export async function buildTransferFixture(directory, variant = '') {
+export async function buildTransferFixture(directory, variant = '', calendar = { start: '20200101', end: '20991231' }) {
   const base = resolve('tests/fixtures/gtfs-static/representative');
   const entries = await Promise.all(['agency.txt', 'routes.txt', 'stops.txt', 'shapes.txt']
     .map(async (name) => ({ name, data: await readFile(join(base, name)) })));
@@ -37,7 +37,7 @@ export async function buildTransferFixture(directory, variant = '') {
     ...entries,
     { name: 'trips.txt', data: trips.join('\n') + '\n' },
     { name: 'stop_times.txt', data: times.join('\n') + '\n' },
-    { name: 'calendar.txt', data: 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,20200101,20991231\n' },
+    { name: 'calendar.txt', data: 'service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\nALL,1,1,1,1,1,1,1,' + calendar.start + ',' + calendar.end + '\n' },
   ]));
   return path;
 }

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { auditStorageUpgrade } from '../tests/helpers/storage-upgrade.mjs';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 import { finalizeAnalytics, DEFAULT_AGGREGATE_ALGORITHM_VERSION } from '@atodotren/worker/analytics';
 import { prepareDatabase, workerPool, importFixture, prepareFeeds, runAuditIngest, shiftDate, writeAuditReport,
@@ -17,6 +18,7 @@ const retention = [];
 const retentionProbeSnapshots = [];
 let retentionPlan = null;
 let retentionProbe = null;
+let upgrade = null;
 const days = [];
 const admin = await prepareDatabase();
 const pool = workerPool();
@@ -210,19 +212,20 @@ try {
     retentionProbe = { trains:1, cycles:1, ingest, cleanup, reclaimedBytes:before.applicationBytes-after.applicationBytes };
     console.log('STORAGE_PROBE ' + JSON.stringify({trains:1,cycles:1,reclaimedBytes:retentionProbe.reclaimedBytes}));
   } finally { await probePool.end(); await probeAdmin.end(); }
+  upgrade = await auditStorageUpgrade(admin,directory);
   complete = true;
 } finally {
   try {
     const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete, referenceCommit: baseline.sourceCommit,
       fixture: { days: 3, cyclesPerDay: cycles, trains: 12, trips: tripCount, stopsPerTrip },
       caveats: ['24 cycles per synthetic day, not full-day polling', 'physical allocated bytes include page overhead, no VACUUM FULL', 'no sealed-month canonical deletion', 'no production database used'],
-      snapshots, days, retentionPlan, retentionProbe, retentionProbeSnapshots, retention };
+      snapshots, days, retentionPlan, retentionProbe, retentionProbeSnapshots, retention, upgrade };
     await writeAuditReport('database-storage', report, [
       '## Database storage reference', '', 'Physical allocated bytes (heap, indexes, TOAST), exact row counts by table family in JSON.',
       '', '| Stage | Database bytes | Application bytes | Change | Vs reference |', '|---|---:|---:|---:|---:|',
       ...[...snapshots,...retentionProbeSnapshots].map(s => '| ' + [s.label,s.databaseBytes,s.applicationBytes,s.deltaBytes ?? '—',s.referenceDeltaPercent.toFixed(2)+'%'].join(' | ') + ' |'),
       '', 'Full workload retention planner: ' + JSON.stringify(retentionPlan), '', 'Separate retention probe: ' + retention.map(r => r.family + '/' + r.date + ': ' + r.status).join(', '),
-      '', 'Three partial synthetic days; no extrapolation to full-day storage. Existing retention gates unchanged. Complete: ' + complete,
+      '', 'Upgrade contract: '+JSON.stringify(upgrade), '', 'Three partial synthetic days; no extrapolation to full-day storage. Existing retention gates unchanged. Complete: ' + complete,
     ].join('\n'));
   } finally { await pool.end(); await admin.end(); await rm(directory,{recursive:true,force:true}); }
 }
