@@ -76,8 +76,31 @@ export async function auditStorageUpgrade(admin, directory) {
         (SELECT count(*)::int FROM analytics.monthly_schedule_legacy_scope WHERE aggregate_algorithm_version=$2) AS redundant
     `,[legacyAlgorithm,algorithm])).rows[0];
     assert.deepEqual(storage,{stop:1,segment:0,journey:0,fallback:1,redundant:0});
+    const readers = [];
+    for (const role of ['atodotren_ingest_writer','atodotren_backup_reader']) {
+      await old.query('BEGIN');
+      try {
+        await old.query('SET LOCAL ROLE '+role);
+        const facts=(await old.query(`
+          SELECT (SELECT count(*)::int FROM analytics.daily_schedule_contribution
+                    WHERE service_date=$1::date AND array_length(delay_histogram,1)=72) AS daily,
+            (SELECT count(*)::int FROM analytics.monthly_stop_schedule
+                    WHERE calendar_month=$2::date AND aggregate_algorithm_version=$3
+                      AND array_length(delay_histogram,1)=72) AS stop,
+            (SELECT count(*)::int FROM analytics.monthly_segment_schedule
+                    WHERE calendar_month=$2::date AND aggregate_algorithm_version=$3
+                      AND array_length(delay_histogram,1)=72) AS segment,
+            (SELECT count(*)::int FROM analytics.monthly_journey_schedule
+                    WHERE calendar_month=$2::date AND aggregate_algorithm_version=$3
+                      AND array_length(delay_histogram,1)=72) AS journey
+        `,[openDay,oldMonth,algorithm])).rows[0];
+        assert.equal(facts.daily,before.open_rows);
+        assert.ok(facts.stop>0 && facts.segment>0 && facts.journey>0);
+        readers.push({role,...facts});
+      } finally {await old.query('ROLLBACK');}
+    }
     const result={openRows:before.open_rows,openChecksum:before.open_checksum,
-      historicalChecksum:before.sealed_checksum,legacyChecksum:before.legacy_checksum,storage};
+      historicalChecksum:before.sealed_checksum,legacyChecksum:before.legacy_checksum,storage,readers};
     console.log('STORAGE_UPGRADE '+JSON.stringify(result));
     return result;
   } finally {await seed.end();await old.end();}
