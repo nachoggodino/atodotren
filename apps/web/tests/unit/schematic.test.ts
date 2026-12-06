@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createFixtureAdapter } from "@/lib/fixtures/scenarios";
-import { layoutSchematicPatterns, pointForTrain, schematicHeight } from "@/lib/domain/schematic";
+import { layoutSchematicRows, pointForTrain, schematicHeight } from "@/lib/domain/schematic";
 
 describe("schematic geometry", () => {
   it("positions forward and reverse trains from their own ordered patterns when progress is known", async () => {
@@ -41,36 +41,24 @@ describe("schematic geometry", () => {
     expect(midpoint?.y).toBe(((from?.y ?? 0) + (to?.y ?? 0)) / 2);
   });
 
-  it("shares one visual row per direction while keeping branch coordinates resolvable", async () => {
+  it("keeps divergent branches on separate rows with their actual destinations", async () => {
     const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
-    const plotted = layoutSchematicPatterns(line!.patterns);
-    const forwardRows = plotted.filter(({ pattern }) => pattern.direction.id === 0);
-    const reverseRows = plotted.filter(({ pattern }) => pattern.direction.id === 1);
-
-    expect(new Set(forwardRows.flatMap(({ stops }) => stops.map((stop) => stop.y))).size).toBe(1);
-    expect(new Set(reverseRows.flatMap(({ stops }) => stops.map((stop) => stop.y))).size).toBe(1);
-    expect(schematicHeight(plotted)).toBeLessThan(260);
+    const rows = layoutSchematicRows(line!.patterns);
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row.stops.map((stop) => stop.station.id)).toEqual(row.patterns[0]!.pattern.stops.map((stop) => stop.station.id));
+    }
+    expect(new Set(rows.map((row) => row.stops[0]!.y)).size).toBe(3);
+    expect(schematicHeight(rows)).toBeGreaterThan(schematicHeight(rows.slice(0, 2)));
   });
 
-  it("aligns shared stations by identity when a branch inserts an extra stop", async () => {
+  it("shares a row and coordinates for a short-turn contiguous pattern", async () => {
     const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
-    expect(line).not.toBeNull();
     const main = line!.patterns.find((pattern) => pattern.id === "c1-main-0")!;
-    const branch = line!.patterns.find((pattern) => pattern.id === "c1-airport-0")!;
-    const shiftedBranch = {
-      ...branch,
-      stops: [
-        { station: branch.stops[0]!.station, order: 1 },
-        { station: branch.stops[3]!.station, order: 2 },
-        { station: branch.stops[1]!.station, order: 3 },
-        { station: branch.stops[2]!.station, order: 4 },
-      ],
-    };
-    const plotted = layoutSchematicPatterns([main, shiftedBranch]);
-    const plottedMain = plotted.find((candidate) => candidate.pattern.id === main.id)!;
-    const plottedBranch = plotted.find((candidate) => candidate.pattern.id === branch.id)!;
-
-    expect(plottedBranch.stopByStation.get(main.stops[1]!.station.id)?.x).toBe(plottedMain.stopByStation.get(main.stops[1]!.station.id)?.x);
-    expect(plottedBranch.stopByStation.get(main.stops[2]!.station.id)?.x).toBe(plottedMain.stopByStation.get(main.stops[2]!.station.id)?.x);
+    const short = { ...main, id: "short", stops: main.stops.slice(1, 4), destination: main.stops[3]!.station };
+    const rows = layoutSchematicRows([short, main]);
+    expect(rows).toHaveLength(1);
+    const [full, partial] = rows[0]!.patterns;
+    expect(partial!.stops.map(({ x, y }) => [x, y])).toEqual(full!.stops.slice(1, 4).map(({ x, y }) => [x, y]));
   });
 });
