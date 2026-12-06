@@ -4,7 +4,7 @@ import { CartesianGrid, Legend, Line, LineChart, ResponsiveContainer, Tooltip, X
 import type { StationDelayTrendPoint } from "@/lib/domain/contracts";
 import { LIVE_SERVICE_HOURS } from "@/lib/domain/live-policy";
 import type { Messages } from "@/messages/types";
-import { CHART_LAYOUT } from "./config";
+import { CHART_LAYOUT, CHART_TOOLTIP_STYLE } from "./config";
 
 function delayMinutes(seconds: number | null): number | null {
   return seconds === null ? null : Math.round(seconds / 6) / 10;
@@ -30,7 +30,7 @@ export function StationDelayTrend({ points, messages }: { readonly points: reado
             <CartesianGrid vertical={false} stroke="var(--border)" />
             <XAxis dataKey="hour" axisLine={false} tickLine={false} minTickGap={16} tick={{ fill: "var(--muted)", fontSize: 11 }} />
             <YAxis axisLine={false} tickLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} width={42} unit="m" />
-            <Tooltip cursor={false} contentStyle={{ background: "var(--surface-strong)", border: "1px solid var(--border)", borderRadius: 8, color: "var(--foreground)" }} />
+            <Tooltip cursor={false} contentStyle={CHART_TOOLTIP_STYLE} />
             <Legend wrapperStyle={{ fontSize: 11 }} />
             <Line type="monotone" dataKey="mean" name={messages.common.mean} stroke="var(--primary)" strokeWidth={3} dot={{ r: 2.5 }} isAnimationActive={false} />
             <Line type="monotone" dataKey="median" name={messages.common.median} stroke="var(--landing-highlight)" strokeWidth={2.5} dot={{ r: 2.5 }} isAnimationActive={false} />

@@ -5,6 +5,7 @@ import { SEARCH_RESULT_LIMIT } from "@/lib/domain/search";
 import type { PostgresClient } from "./client";
 import { createCache, cacheKey } from "../cache";
 import { STATIC_CATALOG_TTL_SECONDS, type StaticVersion } from "./static-version";
+import { stationDisplayName } from "@/lib/domain/station-names";
 import { lineFromCatalogRow, stationFromCatalogRow } from "./mappers/catalog";
 import { parseLineCatalogRow, parseSearchRow, parseStationCatalogRow } from "./row-parser";
 
@@ -21,7 +22,7 @@ export function createCatalogRepository(client: PostgresClient, version: StaticV
     const versions = await version();
     return cached(cacheKey(["lines", versions]), STATIC_CATALOG_TTL_SECONDS, async () => {
       const rows = await client.query(
-        "SELECT * FROM api.line_catalog WHERE network_slug = $1 ORDER BY display_order, public_code",
+        "SELECT * FROM api.line_catalog WHERE network_slug = $1 ORDER BY display_order, length(substring(public_code from '[0-9]+')), public_code",
         [MADRID_NETWORK.slug],
       );
       return rows.map(parseLineCatalogRow).map(lineFromCatalogRow);
@@ -50,7 +51,7 @@ export function createCatalogRepository(client: PostgresClient, version: StaticV
         id: row.id,
         slug: { es: row.slugEs, en: row.slugEn },
         code: row.code,
-        name: { es: row.nameEs, en: row.nameEn },
+        name: row.kind === "station" ? { es: stationDisplayName(row.nameEs), en: stationDisplayName(row.nameEn) } : { es: row.nameEs, en: row.nameEn },
       }));
     },
   };

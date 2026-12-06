@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { ArrowUpRight } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { HistoryTrend } from "@/components/charts/history-trend";
 import { LandingDelayTrend } from "@/components/charts/landing-delay-trend";
 import { LandingActions } from "@/components/landing/landing-actions";
 import { LandingMetrics } from "@/components/landing/landing-metrics";
@@ -10,7 +11,7 @@ import { BRAND } from "@/lib/brand/config";
 import { formatDuration } from "@/lib/domain/format";
 import { getMessages, isLang } from "@/lib/i18n";
 import { localizedPageMetadata, sharedLocalizedPath } from "@/lib/seo";
-import { getLandingOverview } from "@/lib/server/services";
+import { getLandingOverview, getLandingHistoryTrend } from "@/lib/server/services";
 import { metadataCopy } from "@/messages/metadata";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +27,7 @@ export default async function LandingPage({ params, searchParams }: { readonly p
   const [{ lang }, query] = await Promise.all([params, searchParams]);
   if (!isLang(lang)) notFound();
   const messages = getMessages(lang);
-  const data = await getLandingOverview(query.scenario);
+  const [data, historyTrend] = await Promise.all([getLandingOverview(query.scenario), getLandingHistoryTrend(query.scenario)]);
   const titleHighlightIndex = messages.landing.title.indexOf(messages.landing.titleHighlight);
   const hasTitleHighlight = titleHighlightIndex >= 0;
 
@@ -48,6 +49,11 @@ export default async function LandingPage({ params, searchParams }: { readonly p
     <section className="mt-10" data-testid="landing-delay-trend">
       <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><div><p className="eyebrow">{messages.landing.delayTrend}</p><h2 className="mt-1 text-2xl font-black tracking-tight text-[var(--landing-delay)]">{formatDuration(data.dayDelaySeconds, lang)}</h2></div><span className="text-xs font-bold text-muted">{messages.landing.delayTrendWindow}</span></div>
       <LandingDelayTrend points={data.trend} lang={lang} messages={messages} />
+    </section>
+
+    <section className="mt-10" data-testid="landing-history-trend">
+      <h2 className="mb-4 text-2xl font-black tracking-tight">{messages.history.last30Days}</h2>
+      <HistoryTrend points={historyTrend} lang={lang} messages={messages} testId="landing-history-chart" />
     </section>
 
     <footer className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5 text-sm text-muted"><span>{BRAND.name} · {messages.landing.footerDescription}</span><Link className="flex items-center gap-1 rounded-md px-1 py-1 font-bold text-foreground transition-[transform,opacity] duration-100 active:scale-[.96] active:opacity-70" href={`/${lang}/methodology`}>{messages.landing.methodology}<ArrowUpRight className="size-4" /></Link></footer>

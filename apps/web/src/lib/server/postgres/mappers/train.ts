@@ -1,4 +1,5 @@
 import type { Confidence, DirectionDescriptor, InformationOrigin, LineRef, StationRef, TrainDetail, TrainFieldEvidence, TrainPosition } from "@/lib/domain/contracts";
+import { stationDisplayName } from "@/lib/domain/station-names";
 import type { JourneyRow, LiveVehicleRow } from "../row-parser";
 
 function evidence(origin: InformationOrigin, confidence: Confidence): TrainFieldEvidence {
@@ -15,7 +16,7 @@ function stationFromColumns(
   nameEn: string | null,
 ): StationRef | null {
   if (id === null || slugEs === null || slugEn === null || nameEs === null || nameEn === null) return null;
-  return { id, slug: { es: slugEs, en: slugEn }, name: { es: nameEs, en: nameEn } };
+  return { id, slug: { es: slugEs, en: slugEn }, name: { es: stationDisplayName(nameEs), en: stationDisplayName(nameEn) } };
 }
 
 function currentStationFromLive(row: LiveVehicleRow): StationRef | null {
@@ -116,7 +117,7 @@ export function journeyFromRows(rows: readonly JourneyRow[], line: LineRef): Tra
   const first = rows[0];
   const last = rows.at(-1);
   if (first === undefined || last === undefined) return null;
-  const stations = rows.map<StationRef>((row) => ({ id: row.stationId, slug: { es: row.stationId, en: row.stationId }, name: { es: row.stationNameEs, en: row.stationNameEn } }));
+  const stations = rows.map<StationRef>((row) => ({ id: row.stationId, slug: { es: row.stationId, en: row.stationId }, name: { es: stationDisplayName(row.stationNameEs), en: stationDisplayName(row.stationNameEn) } }));
   const scheduled = last.scheduledArrivalAt;
   const delay = last.selectedDelaySeconds;
   const destination = stations.at(-1) ?? null;

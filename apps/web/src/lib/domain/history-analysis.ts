@@ -1,4 +1,5 @@
 import type { DirectionId, HistoryFilters } from "./contracts";
+import { calendarDaysInclusive, offsetCalendarDate } from "./dates";
 
 export type HistoryAnalysisContextKind = "network" | "line" | "station";
 
@@ -17,6 +18,15 @@ export interface HistoryTrendPoint {
   readonly medianDelaySeconds: number | null;
   readonly delayedStops: number;
   readonly coverage: number | null;
+}
+
+/** Missing days are gaps, never zero-delay or perfect-punctuality observations. */
+export function completeHistoryTrend(points: readonly HistoryTrendPoint[], from: string, to: string): readonly HistoryTrendPoint[] {
+  const byDate = new Map(points.map((point) => [point.date, point]));
+  return Array.from({ length: calendarDaysInclusive(from, to) }, (_, index) => {
+    const date = offsetCalendarDate(from, index);
+    return byDate.get(date) ?? { date, scheduled: 0, observed: 0, punctuality: null, meanDelaySeconds: null, medianDelaySeconds: null, delayedStops: 0, coverage: null };
+  });
 }
 
 export type HistoryHeatmapType =

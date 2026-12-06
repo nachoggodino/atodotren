@@ -1,3 +1,4 @@
+import { stationDisplayName, segmentDisplayName } from "@/lib/domain/station-names";
 import type { Capability, DirectionDescriptor, HistoryFilters, HistoryInsights, HistoryResponse, HourWeekdayItem, LocalizedSlug, RankingItem, SegmentDelayItem, VolumeReliabilityItem } from "@/lib/domain/contracts";
 import { algorithmProvenance, historicalResponseMeta } from "@/lib/domain/data-policy";
 import { MADRID_NETWORK } from "@/lib/domain/network";
@@ -157,7 +158,7 @@ function rankingFromAggregate(row: RawPostgresRow, idField: string, labelField: 
   const id = row[idField];
   const label = row[labelField];
   if (typeof id !== "string" || id === "" || typeof label !== "string" || label === "") throw new Error("Invalid ranking identity");
-  return { id, label, sample, meanDelaySeconds: sample === 0 ? null : Math.round(signed / sample), punctuality: sample === 0 ? null : punctual / sample };
+  return { id, label: idField === "station_id" ? stationDisplayName(label) : label, sample, meanDelaySeconds: sample === 0 ? null : Math.round(signed / sample), punctuality: sample === 0 ? null : punctual / sample };
 }
 
 function availableOrSample<T>(items: readonly T[]): Capability<readonly T[]> {
@@ -342,7 +343,7 @@ async function volumeReliability(client: PostgresClient, kind: "network" | "line
     const sample = strictInteger(row.valid_delay_observations, "observed sample");
     const punctual = strictInteger(row.punctual_count, "punctual count");
     const signed = strictInteger(row.signed_delay_sum, "signed delay", true);
-    return { id, label, scheduled, sample, meanDelaySeconds: sample === 0 ? null : Math.round(signed / sample), punctuality: sample === 0 ? null : punctual / sample, coverage: scheduled === 0 ? null : sample / scheduled };
+    return { id, label: kind === "line" ? stationDisplayName(label) : label, scheduled, sample, meanDelaySeconds: sample === 0 ? null : Math.round(signed / sample), punctuality: sample === 0 ? null : punctual / sample, coverage: scheduled === 0 ? null : sample / scheduled };
   });
   return availableOrSample(items);
 }
@@ -374,7 +375,7 @@ async function segmentDelays(client: PostgresClient, kind: "network" | "line" | 
     if (typeof id !== "string" || id === "" || typeof label !== "string" || label === "") throw new Error("Invalid segment identity");
     const sample = strictInteger(row.valid_delay_observations, "segment sample");
     const signed = strictInteger(row.signed_delay_sum, "segment signed delay", true);
-    return { id: `${id}-${direction}`, label, direction, sample, addedDelaySeconds: sample === 0 ? null : Math.round(signed / sample) };
+    return { id: `${id}-${direction}`, label: segmentDisplayName(label), direction, sample, addedDelaySeconds: sample === 0 ? null : Math.round(signed / sample) };
   });
   return availableOrSample(items);
 }
