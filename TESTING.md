@@ -179,3 +179,13 @@ Before finishing any change that touches tests:
 ## Non-goals
 
 Atodotren does not target a particular global coverage percentage, one test per function, one test per component, or snapshot coverage of the UI. More tests are not automatically safer. The suite should remain small enough that a failing test provides a precise, actionable signal.
+
+## Database transfer benchmark
+
+The independent Database transfer audit workflow runs on pushes and pull requests using an isolated PostgreSQL 18 container and real production ingestion and maintenance code. Run locally with `npm ci` and `bash scripts/database-transfer.sh` (Docker required). No Neon, external feeds or production credentials are used.
+
+The versioned synthetic workload has 1,151 scheduled trips, 13 stops per trip and 24 simulated 30-second ingestion cycles per scenario: empty overnight snapshots, overnight route alerts, and twelve circulating trains with both real-time feeds. A separate three-cycle maintenance workload runs after ingestion. Static import, migrations and calibration are outside the measured window. The fixture date tracks the database's current date solely to respect the immutable partition guard; schedules and clock progression are deterministic.
+
+The TCP proxy counts actual plaintext PostgreSQL protocol bytes in each direction and DataRow messages/bytes; a real-query calibration verifies the measurement. `pg_stat_statements` supplies execution counts and top statements by rows affected or returned, not exact per-query bytes. The JSON report includes each cycle (first/cold vs later/warm), SQL statistics and functional ingestion counters. The GitHub Actions job summary shows aggregate results and the report artifact is retained for 30 days. The synthetic projection is not a Neon invoice and excludes TLS, TCP/IP, other clients and provider-specific overhead.
+
+This first stage collects an unoptimized reference; it does not invent a numeric transfer ceiling before observing it. Workload validity, successful PostgreSQL persistence, matching, absence of spooling and proxy calibration are required for a green job. Commit measured ceilings as the next step, reduce them with each verified optimization, and version fixture changes rather than silently changing the workload. Web and Telegram measurements, static import transfer, previous-version activation and day rollover are subsequent focused workloads, not covered by the initial ingestion reference.

@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { URL } from 'node:url';
+import { Client, Pool } from 'pg';
+import { migrateToLatest } from '@atodotren/db';
+import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
+import { OutageSpool, runIngest } from '@atodotren/gtfs-realtime';
+import { runMaintenance } from '@atodotren/worker/maintenance';
+import { createPostgresMeter, difference } from '../tests/helpers/postgres-meter.mjs';
+import {
+  buildTransferFixture, cycles, cycleMs, endpoints, feedFor,
+  runningTrains, stopsPerTrip, tripCount, workloadVersion,
+} from '../tests/helpers/database-transfer-workload.mjs';
+
+function localUrl(name) {
+  const url = new URL(process.env[name] ?? '');
+  assert.ok(['127.0.0.1', 'localhost'].includes(url.hostname), name + ' must point to a disposable local database');
+  assert.equal(url.pathname, '/atodotren_transfer', 'Refusing to benchmark a non-disposable database');
+  return url.toString();
+}
+
+const output = resolve(process.env.TRANSFER_REPORT_DIR ?? 'transfer-report');
+const adminUrl = localUrl('TEST_ADMIN_DATABASE_URL');
+const workerUrl = localUrl('TEST_WORKER_DATABASE_URL');
+const migratorUrl = localUrl('TEST_MIGRATOR_DATABASE_URL');
+const directory = await mkdtemp(join(tmpdir(), 'atodotren-transfer-'));
+const admin = new Client({ connectionString: adminUrl, ssl: false });
+const scenarios = [];
+
+async function sqlStats() {
+  const filter = "userid = (SELECT oid FROM pg_roles WHERE rolname = 'atodotren_worker') AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())";
+  const total = await admin.query('SELECT coalesce(sum(calls),0)::text AS calls, coalesce(sum(rows),0)::text AS rows FROM pg_stat_statements WHERE ' + filter);
+  const top = await admin.query('SELECT calls::text, rows::text, left(query, 4000) AS query FROM pg_stat_statements WHERE ' + filter + ' ORDER BY rows DESC, calls DESC, query LIMIT 15');
+  return {
+    calls: Number(total.rows[0].calls),
+    rowsAffectedOrReturned: Number(total.rows[0].rows),
+    topByRows: top.rows.map((row) => ({ calls: Number(row.calls), rows: Number(row.rows), query: row.query })),
+  };
+}
+
+async function measure(name, operation) {
+  await admin.query('SELECT pg_stat_statements_reset()');
+  const meter = await createPostgresMeter(workerUrl);
+  const pool = new Pool({ connectionString: meter.url, ssl: false, max: 5, idleTimeoutMillis: 30_000, statement_timeout: 30_000 });
+  const samples = [];
+  let previous = meter.snapshot();
+  const sample = () => {
+    const current = meter.snapshot();
+    samples.push(difference(current, previous));
+    previous = current;
+  };
+  try {
+    const result = await operation(pool, sample);
+    const total = meter.snapshot(); // exclude termination messages
+    const sql = await sqlStats();
+    assert.ok(total.receivedBytes > 0 && total.sentBytes > 0 && sql.calls > 0, name + ': no measured workload');
+    assert.ok(total.dataRowBytes <= total.receivedBytes, name + ': invalid frame accounting');
+    const summary = { name, total, samples, sql, result };
+    scenarios.push(summary);
+    console.log('TRANSFER_SCENARIO ' + JSON.stringify({
+      name, total, calls: sql.calls, rowsAffectedOrReturned: sql.rowsAffectedOrReturned,
+      coldReceivedBytes: samples[0]?.receivedBytes ?? null,
+      warmReceivedBytes: samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : null,
+    }));
+    return summary;
+  } finally {
+    try { await pool.end(); } finally { await meter.close(); }
+  }
+}
+
+async function writeReport() {
+  await mkdir(output, { recursive: true });
+  const report = {
+    workloadVersion,
+    commit: process.env.GITHUB_SHA ?? null,
+    fixture: { trips: tripCount, stopsPerTrip, runningTrains, cycleMs, cycles },
+    measurement: 'PostgreSQL plaintext wire bytes; no TCP/IP, TLS, or provider billing overhead. Setup excluded.',
+    scenarios,
+  };
+  await writeFile(join(output, 'database-transfer.json'), JSON.stringify(report, null, 2) + '\n');
+  const markdown = [
+    '## Database transfer reference',
+    '',
+    'Synthetic, local PostgreSQL 18 workload; no production services used.',
+    '',
+    '| Scenario | DB → client bytes | Client → DB bytes | DataRows | SQL calls | First cycle bytes | Mean later cycle bytes |',
+    '|---|---:|---:|---:|---:|---:|---:|',
+    ...scenarios.map(({ name, total, samples, sql }) =>
+      '| ' + [name, total.receivedBytes, total.sentBytes, total.dataRows, sql.calls,
+        samples[0]?.receivedBytes ?? '—',
+        samples.length > 1 ? Math.round((total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1)) : '—'].join(' | ') + ' |'),
+    '',
+    'Ingestion estimates (warm-cycle bytes × 120 cycles/hour; excludes maintenance, web, TLS and idle periods):',
+    '',
+    ...scenarios.filter(({ samples }) => samples.length === cycles).map(({ name, total, samples }) => {
+      const hourly = (total.receivedBytes - samples[0].receivedBytes) / (samples.length - 1) * 120;
+      return '- ' + name + ': ' + (hourly / 1e6).toFixed(2) + ' MB/h; ' + (hourly * 720 / 1e9).toFixed(2) + ' GB/30d if continuously sustained.';
+    }),
+    '',
+    'Baseline collection only: transfer ceilings will be committed after observing the unoptimized run. Functional and measurement failures are fatal.',
+    '',
+  ].join('\n');
+  await writeFile(join(output, 'database-transfer.md'), markdown);
+  if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, markdown);
+}
+
+try {
+  await admin.connect();
+  await admin.query('REVOKE ALL ON SCHEMA public FROM PUBLIC');
+  await admin.query('GRANT CREATE ON DATABASE atodotren_transfer TO atodotren_migration_admin');
+  await migrateToLatest({
+    connection: {
+      url: migratorUrl, sslMode: 'disable', poolMax: 2,
+      connectionTimeoutMs: 5_000, idleTimeoutMs: 5_000, statementTimeoutMs: 30_000,
+      applicationName: 'atodotren-transfer-migrate',
+    },
+    migrationsDirectory: resolve('migrations'),
+  });
+  await admin.query('CREATE EXTENSION IF NOT EXISTS pg_stat_statements');
+  // Calibration: verify framing, byte direction and exact DataRow count
+  // with a real query, before collecting workload measurements.
+  const calibration = await createPostgresMeter(workerUrl);
+  const probe = new Client({ connectionString: calibration.url, ssl: false });
+  try {
+    await probe.connect();
+    const before = calibration.snapshot();
+    const rows = await probe.query("SELECT repeat('x', 8192) FROM generate_series(1, 5)");
+    const measured = difference(calibration.snapshot(), before);
+    assert.equal(rows.rowCount, 5);
+    assert.equal(measured.dataRows, 5);
+    assert.ok(measured.dataRowBytes >= 5 * 8192 && measured.receivedBytes > measured.sentBytes);
+  } finally {
+    try { await probe.end(); } finally { await calibration.close(); }
+  }
+
+  const seed = new Pool({ connectionString: workerUrl, ssl: false, max: 2 });
+  try {
+    const path = await buildTransferFixture(directory);
+    const imported = await importStaticFeed({
+      pool: seed, source: { kind: 'file', path }, temporaryDirectory: directory,
+      mapping: {
+        ...renfeMadridMapping,
+        canaries: {
+          requiredLineCodes: ['C-1'], requiredStationPublicIds: ['atocha', 'aeropuerto-t4'],
+          minimumStations: 3, minimumTrips: tripCount, requireReferencedShapes: true,
+        },
+      },
+    });
+    assert.equal(imported.result, 'imported', JSON.stringify(imported));
+    assert.equal(imported.retained.trips, tripCount);
+    assert.equal(imported.retained.stopTimes, tripCount * stopsPerTrip);
+  } finally { await seed.end(); }
+
+  // The immutable partition guard is relative to the real DB date. Use that
+  // date and fixed time-of-day, with a simulated clock advancing 30s/cycle.
+  const date = (await admin.query('SELECT current_date::text AS date')).rows[0].date;
+  for (const [name, hour] of [['night-empty', '02'], ['night-alerts', '03'], ['running', '10']]) {
+    const summary = await measure(name, async (pool, sample) => {
+      const spool = new OutageSpool(join(directory, name + '.sqlite'), 64 * 1024 * 1024);
+      let clock = Date.parse(date + 'T' + hour + ':00:00Z');
+      let polls = 0;
+      try {
+        const report = await runIngest({
+          pool, spool, cycles,
+          config: {
+            endpoints, requestTimeoutMs: 10_000, maxResponseBytes: 32 * 1024 * 1024,
+            cycleIntervalMs: cycleMs, alertIntervalMs: 60_000, failureThreshold: 3,
+            matchingRateMinimum: 0.02, matchingRecoveryMinimum: 0.05, matchingRecoveryThreshold: 3,
+            malformedRateMaximum: 0.25, spoolWarningRatio: 0.75, staleAfterMs: 120_000,
+          },
+          now: () => new Date(clock),
+          sleep: async () => { sample(); clock += cycleMs; },
+          fetchImplementation: async (url) => new globalThis.Response(
+            feedFor(name, new URL(String(url)).pathname.slice(1), clock, date),
+            { status: 200 },
+          ),
+          onEvent: (event, fields) => {
+            if (event === 'ingest.poll') {
+              polls += 1;
+              assert.equal(fields.resultClass, 'success', name + ': failed feed');
+              assert.equal(fields.postgres, true, name + ': feed not persisted in PostgreSQL');
+            }
+          },
+        });
+        sample();
+        assert.equal(report.successfulCycles, cycles);
+        assert.equal(report.postgresPersistedFeeds, cycles * 2 + cycles / 2);
+        assert.equal(polls, report.postgresPersistedFeeds);
+        assert.equal(report.spooledFeeds, 0);
+        assert.equal(spool.stats().pendingCount, 0);
+        assert.equal(report.invalid, 0);
+        assert.equal(report.unmatched, 0);
+        const expected = name === 'running' ? cycles * 2 * runningTrains : name === 'night-alerts' ? cycles / 2 : 0;
+        assert.equal(report.matchedMadrid, expected, name + ': fixture matching contract');
+        if (name === 'running') assert.ok(report.evidenceInserted > 0, 'Running fixture must persist evidence');
+        return { cycles: report.cyclesAttempted, polls, matchedMadrid: report.matchedMadrid, evidenceInserted: report.evidenceInserted, evidenceRepeated: report.evidenceRepeated, renfeFixtureBytes: report.responseBytes };
+      } finally { spool.close(); }
+    });
+    assert.equal(summary.samples.length, cycles, 'Simulated clock must exercise every cycle');
+  }
+
+  await measure('maintenance', async (pool, sample) => {
+    let clock = Date.parse(date + 'T11:00:00Z');
+    const report = await runMaintenance({
+      pool, cycles: 3, intervalMs: 300_000,
+      finalizeAfter: '04:30', finalizeBefore: '06:30',
+      now: () => new Date(clock),
+      sleep: async () => { sample(); clock += 300_000; },
+    });
+    sample();
+    assert.equal(report.cyclesAttempted, 3);
+    assert.equal(report.operationFailures, 0);
+    return report;
+  });
+} finally {
+  try { await writeReport(); }
+  finally {
+    try { await admin.end(); }
+    finally { await rm(directory, { recursive: true, force: true }); }
+  }
+}
