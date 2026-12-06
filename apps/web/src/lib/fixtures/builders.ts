@@ -196,9 +196,14 @@ export function matrixResponse(scenario: FixtureScenario): MatrixResponse {
   const large = scenario === "large-matrix";
   const stations = large ? Array.from({ length: 32 }, (_, index) => syntheticStation(index + 1)) : fixtureStations.slice(0, 6);
   const journeyCount = large ? 90 : 7;
-  const journeys: MatrixJourney[] = Array.from({ length: journeyCount }, (_, index) => ({ id: `mx-${index + 1}`, label: `C1 ${String(700 + index * 13)}`, direction: { id: index % 2 === 0 ? 0 : 1, headsign: null, from: null, to: null } }));
+  const reverse = [...stations].reverse();
+  const journeys: MatrixJourney[] = Array.from({ length: journeyCount }, (_, index) => {
+    const direction = index % 2 === 0 ? 0 : 1;
+    const route = direction === 0 ? stations : reverse;
+    return { id: `mx-${index + 1}`, label: `C1 ${String(700 + index * 13)}`, direction: scenario === "partial" && index === journeyCount - 1 ? null : { id: direction, headsign: null, from: route[0] ?? null, to: route.at(-1) ?? null } };
+  });
   const cells: MatrixCell[] = [];
-  for (const [journeyIndex, journey] of journeys.entries()) for (const [stationIndex, station] of stations.entries()) {
+  for (const [journeyIndex, journey] of journeys.entries()) for (const [stationIndex, station] of (journey.direction?.id === 1 ? reverse : stations).entries()) {
     const scheduled = new Date(Date.UTC(2026, 7, 24, 5, 10 + journeyIndex * 4 + stationIndex * 2)).toISOString();
     let state: EvidenceState = stationIndex + journeyIndex > journeyCount + stations.length - 8 && scenario !== "finalized" ? "pending" : "reported_only";
     if (scenario === "cancellations" && journeyIndex === 3 && stationIndex >= 3) state = "canceled";
@@ -208,5 +213,5 @@ export function matrixResponse(scenario: FixtureScenario): MatrixResponse {
     cells.push({ journeyId: journey.id, stationId: station.id, scheduledAt: scheduled, reportedAt: delay === null ? null : new Date(Date.parse(scheduled) + delay * 1000).toISOString(), delaySeconds: delay, state });
   }
   const stats = statsForScenario({ ...baseStats, scheduled: cells.length, observed: cells.filter((cell) => cell.delaySeconds !== null).length }, scenario);
-  return { meta: historyMeta(scenario, stats, { from: FIXTURE_TODAY, to: FIXTURE_TODAY, weekdays: [], hour: null, direction: null }), line: fixtureLines[0]!, date: FIXTURE_TODAY, stations, journeys, cells };
+  return { meta: historyMeta(scenario, stats, { from: FIXTURE_TODAY, to: FIXTURE_TODAY, weekdays: [], hour: null, direction: null }), line: fixtureLines[0]!, date: FIXTURE_TODAY, stations, stationsByDirection: { 0: stations, 1: reverse, ...(scenario === "partial" ? { unknown: stations } : {}) }, journeys, cells };
 }

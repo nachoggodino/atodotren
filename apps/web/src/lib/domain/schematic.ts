@@ -1,5 +1,5 @@
 import type { DirectionId, SchematicPattern, SchematicStop, TrainDetail } from "./contracts";
-import { mergeStationSequences, orderedStops } from "./station-order";
+import { orderedStops } from "./station-order";
 
 export interface PlottedStop extends SchematicStop {
   readonly x: number;
@@ -23,19 +23,6 @@ const PATTERN_SPACING = 108;
 const ORIGIN_X = 58;
 const ORIGIN_Y = 52;
 const DESTINATION_LABEL_OFFSET_Y = 24;
-
-export function canonicalStopsByDirection(patterns: readonly SchematicPattern[]): ReadonlyMap<DirectionId, readonly SchematicStop[]> {
-  const grouped = new Map<DirectionId, SchematicPattern[]>();
-  for (const pattern of patterns) {
-    const group = grouped.get(pattern.direction.id) ?? [];
-    group.push(pattern);
-    grouped.set(pattern.direction.id, group);
-  }
-  return new Map([...grouped].map(([direction, group]) => [direction, mergeStationSequences(
-    group.sort((left, right) => right.stops.length - left.stops.length || left.id.localeCompare(right.id))
-      .map((pattern) => orderedStops(pattern).map((stop) => stop.station)),
-  ).map((station, order) => ({ station, order }))]));
-}
 
 export interface PlottedRow {
   readonly stops: readonly PlottedStop[];
