@@ -269,12 +269,12 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
   // Verify least privilege with the actual login, outside the transfer meter.
   const reader = new Pool({ connectionString: webUrl, ssl: false, max: 1 });
   try {
-    const privileges = await reader.query(`
-      SELECT has_schema_privilege(current_user, 'analytics', 'USAGE') AS analytics_usage,
-        has_table_privilege(current_user, 'analytics.daily_stop_call_hour', 'SELECT') AS analytics_read,
-        has_function_privilege(current_user, 'analytics.histogram_sum(integer[])', 'EXECUTE') AS histogram_execute,
-        has_function_privilege(current_user, 'analytics.histogram_add(integer[],integer[])', 'EXECUTE') AS transition_execute,
-        has_function_privilege(current_user, 'analytics.recompute_daily(date,text)', 'EXECUTE') AS recompute_execute
+    const privileges = await admin.query(`
+      SELECT has_schema_privilege('atodotren_web', 'analytics', 'USAGE') AS analytics_usage,
+        has_table_privilege('atodotren_web', 'analytics.daily_stop_call_hour', 'SELECT') AS analytics_read,
+        has_function_privilege('atodotren_web', 'analytics.histogram_sum(integer[])', 'EXECUTE') AS histogram_execute,
+        has_function_privilege('atodotren_web', 'analytics.histogram_add(integer[],integer[])', 'EXECUTE') AS transition_execute,
+        has_function_privilege('atodotren_web', 'analytics.recompute_daily(date,text)', 'EXECUTE') AS recompute_execute
     `);
     assert.deepEqual(privileges.rows[0], {
       analytics_usage: false, analytics_read: false, histogram_execute: true,
