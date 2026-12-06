@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { URL } from "node:url";
 import { Client } from "pg";
-import { migrateToLatest } from "../packages/db/dist/index.js";
+import { migrateToLatest, readMigrationInventory } from "../packages/db/dist/index.js";
 
 function required(name) {
   const value = process.env[name];
@@ -38,6 +38,8 @@ try {
     await bootstrap.end();
   }
 
+  const migrationsDirectory = new URL("../migrations", import.meta.url).pathname;
+  const expectedMigrations = (await readMigrationInventory(migrationsDirectory)).map(({ name }) => name);
   const migrated = await migrateToLatest({
     connection: {
       url: migratorDb,
@@ -48,9 +50,10 @@ try {
       statementTimeoutMs: 30_000,
       applicationName: "atodotren-postgres-compat-migrate",
     },
-    migrationsDirectory: new URL("../migrations", import.meta.url).pathname,
+    migrationsDirectory,
   });
-  assert.equal(migrated.applied.at(-1), "0022_web_station_added_delay.sql");
+  assert.deepEqual(migrated.applied, expectedMigrations);
+  assert.deepEqual(migrated.alreadyApplied, []);
 
   const databaseAdmin = new Client({ connectionString: adminDb });
   await databaseAdmin.connect();
@@ -101,13 +104,16 @@ try {
     await web.query("SELECT * FROM api.active_live_vehicle LIMIT 1");
     await web.query("SELECT * FROM api.upcoming_station_live_vehicle LIMIT 1");
     await web.query("SELECT * FROM api.history_segment_hour LIMIT 1");
+    await web.query("SELECT delay_histogram FROM api.history_line_hour LIMIT 1");
+    await web.query("SELECT delay_histogram FROM api.history_station_hour LIMIT 1");
+    await assert.rejects(web.query("SELECT analytics.histogram_sum(ARRAY[1])"), /permission denied/);
     await web.query("SELECT * FROM api.station_live_day_metrics('atocha', (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Madrid')::date, CURRENT_TIMESTAMP)");
     await assert.rejects(web.query("SELECT * FROM core.line LIMIT 1"), /permission denied/);
   } finally {
     await web.end();
   }
 
-  console.log(JSON.stringify({ postgres_compat_contract: true, migrations_latest: "0022_web_station_added_delay.sql" }));
+  console.log(JSON.stringify({ postgres_compat_contract: true, migrations_latest: expectedMigrations.at(-1) }));
 } finally {
   try {
     await admin.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()", [databaseName]);
