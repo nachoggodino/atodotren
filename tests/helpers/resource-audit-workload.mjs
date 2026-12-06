@@ -1,3 +1,4 @@
+import { URL } from 'node:url';
 import assert from 'node:assert/strict';
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';

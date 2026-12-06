@@ -1,0 +1,40 @@
+name: Database storage deep study
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/database-transfer-audit
+    paths:
+      - '.github/workflows/database-storage-deep.yml'
+      - 'scripts/database-storage-deep.mjs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-storage-deep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.15.0
+          cache: npm
+      - run: npm ci
+      - run: ./scripts/check-test-architecture.sh
+      - name: Study month lifecycle and retention query plans
+        run: bash scripts/local-resource-audit.sh database-storage-deep
+      - name: Upload diagnostic report
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: database-storage-deep-report
+          path: database-storage-deep-report/
+          if-no-files-found: warn
+          retention-days: 30

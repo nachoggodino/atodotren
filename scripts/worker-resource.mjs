@@ -1,3 +1,5 @@
+import { performance } from 'node:perf_hooks';
+import { URL } from 'node:url';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';

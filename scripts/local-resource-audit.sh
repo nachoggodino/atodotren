@@ -2,8 +2,8 @@
 set -Eeuo pipefail
 
 # Always create a disposable database; never use inherited production URLs.
-mode="${1:?usage: local-resource-audit.sh database-storage|worker-resource}"
-case "$mode" in database-storage|worker-resource) ;; *) exit 2 ;; esac
+mode="${1:?usage: local-resource-audit.sh database-storage|worker-resource|database-storage-deep}"
+case "$mode" in database-storage|worker-resource|database-storage-deep) ;; *) exit 2 ;; esac
 container="atodotren-resource-audit-${BASHPID}"
 password='local-transfer-password'
 cleanup() {
