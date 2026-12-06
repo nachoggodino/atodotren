@@ -65,25 +65,25 @@ async function contributionProfile() {
     SELECT count(*)::int AS rows, avg(pg_column_size(t))::float8 AS avg_row_bytes,
       avg(pg_column_size(delay_histogram))::float8 AS avg_histogram_bytes,
       sum(pg_column_size(delay_histogram))::text AS histogram_bytes,
-      count(*) FILTER (WHERE delay_histogram = array_fill(0, ARRAY[72]))::int AS empty_histograms,
+      count(*) FILTER (WHERE valid_delay_observations=0)::int AS empty_histograms,
       count(*) FILTER (WHERE valid_delay_observations=0)::int AS no_observations,
       avg(pg_column_size(delay_histogram)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes,
       count(DISTINCT (family,network_id,feed_version_id,service_pattern_id,line_id,branch_id,direction,station_id,segment_id,scheduled_seconds))::int AS distinct_schedule_keys
-    FROM analytics.daily_schedule_contribution t`)).rows[0];
+    FROM analytics.daily_schedule_contribution_storage t`)).rows[0];
   const columns = (await admin.query(`
     SELECT attname AS name, format_type(atttypid,atttypmod) AS type
-    FROM pg_attribute WHERE attrelid='analytics.daily_schedule_contribution'::regclass
+    FROM pg_attribute WHERE attrelid='analytics.daily_schedule_contribution_storage'::regclass
       AND attnum>0 AND NOT attisdropped ORDER BY attnum`)).rows;
   // Measure column datum widths in a single scan; these do not add exactly to
   // physical relation bytes (tuple alignment, null bitmap, page/index overhead).
   const expressions = columns.map((c,i) => 'avg(pg_column_size("'+c.name.replaceAll('"','""')+'"))::float8 AS c'+i);
-  const widths = (await admin.query('SELECT '+expressions.join(',')+' FROM analytics.daily_schedule_contribution')).rows[0];
+  const widths = (await admin.query('SELECT '+expressions.join(',')+' FROM analytics.daily_schedule_contribution_storage')).rows[0];
   const indexes = (await admin.query(`
     SELECT indexrelname AS name, pg_relation_size(indexrelid)::text AS bytes,
       idx_scan::text AS scans, pg_get_indexdef(indexrelid) AS definition
     FROM pg_stat_user_indexes WHERE relid IN (
-      SELECT relid FROM pg_partition_tree('analytics.daily_schedule_contribution') WHERE isleaf
-    ) OR relid='analytics.daily_schedule_contribution'::regclass
+      SELECT relid FROM pg_partition_tree('analytics.daily_schedule_contribution_storage') WHERE isleaf
+    ) OR relid='analytics.daily_schedule_contribution_storage'::regclass
     ORDER BY pg_relation_size(indexrelid) DESC`)).rows;
   const result = {summary,columns:columns.map((c,i)=>({...c,averageBytes:widths['c'+i]})),indexes};
   console.log('DEEP_PROFILE '+JSON.stringify(result));
@@ -192,7 +192,7 @@ try {
       if(day===6) await probeRetention(7,date);
     }
   }
-  await admin.query('ANALYZE analytics.daily_schedule_contribution');
+  await admin.query('ANALYZE analytics.daily_schedule_contribution_storage');
   profile=await contributionProfile();
   await probeRetention(30,shiftDate(month,29));
   const sealStarted=performance.now();
@@ -203,14 +203,14 @@ try {
   const after=await snapshot('sealed');
   assert.equal(after.counts.contributions,0);
   assert.ok(after.counts.classified>0);
-  const contributionFamily = after.families.find(f=>f.family==='analytics.daily_schedule_contribution');
+  const contributionFamily = after.families.find(f=>f.family==='analytics.daily_schedule_contribution_storage');
   assert.ok(contributionFamily && contributionFamily.total < 1024*1024, 'Sealed empty contribution partition must reclaim allocated storage');
   console.log('DEEP_PARTITION_RECLAIM '+JSON.stringify(contributionFamily));
   // Distinguish logical deletion from physical space reclaimed. These are
   // explicitly test-only maintenance operations, not proposed production DDL.
-  await admin.query('VACUUM (ANALYZE) analytics.daily_schedule_contribution');
+  await admin.query('VACUUM (ANALYZE) analytics.daily_schedule_contribution_storage');
   await snapshot('sealed-vacuum');
-  await admin.query('VACUUM (FULL, ANALYZE) analytics.daily_schedule_contribution');
+  await admin.query('VACUUM (FULL, ANALYZE) analytics.daily_schedule_contribution_storage');
   await snapshot('sealed-vacuum-full');
 
   // Do not bypass retention checks. A timeout is a finding, not success.

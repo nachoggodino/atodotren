@@ -109,14 +109,20 @@ try {
   const histogram = (await admin.query(`
     SELECT count(*)::int AS rows,
       count(*) FILTER (WHERE array_length(delay_histogram,1)=72)::int AS valid,
-      count(*) FILTER (WHERE delay_histogram=array_fill(0,ARRAY[72]))::int AS empty,
-      count(*) FILTER (WHERE delay_histogram<>array_fill(0,ARRAY[72]))::int AS nonempty,
+      count(*) FILTER (WHERE valid_delay_observations=0)::int AS empty,
+      count(*) FILTER (WHERE valid_delay_observations>0)::int AS nonempty,
       avg(pg_column_size(delay_histogram))::float8 AS avg_bytes,
-      avg(pg_column_size(delay_histogram)) FILTER (WHERE delay_histogram=array_fill(0,ARRAY[72]))::float8 AS empty_avg_bytes
-    FROM analytics.daily_schedule_contribution`)).rows[0];
+      avg(pg_column_size(delay_histogram)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes
+    FROM analytics.daily_schedule_contribution_storage`)).rows[0];
   assert.ok(histogram.rows > 0 && histogram.rows === histogram.valid);
   assert.ok(histogram.empty > 0 && histogram.nonempty > 0);
-  assert.ok(histogram.empty_avg_bytes < 312, 'Sparse histograms must occupy less physical space');
+  assert.ok(histogram.empty_avg_bytes < 100, 'Sparse histograms must occupy less physical space');
+  const logical = (await admin.query(`
+    SELECT count(*) FILTER (WHERE array_position(delay_histogram,NULL::integer) IS NOT NULL
+      OR array_length(delay_histogram,1)<>72
+      OR (SELECT sum(bin) FROM unnest(delay_histogram) AS bin)<>valid_delay_observations)::int AS invalid
+    FROM analytics.daily_schedule_contribution`)).rows[0];
+  assert.equal(logical.invalid,0,'Read view must reconstruct every bin and observation count');
   const checksumChecks = (await admin.query(`
     SELECT count(*)::int AS total,
       count(*) FILTER (WHERE schedule_contribution_checksum =
@@ -124,7 +130,7 @@ try {
     FROM operations.service_day_finalization WHERE status='verified'`)).rows[0];
   assert.deepEqual(checksumChecks,{total:3,valid:3});
   console.log('STORAGE_HISTOGRAM '+JSON.stringify(histogram));
-  const partitions = (await admin.query("SELECT count(*)::int AS count FROM pg_partition_tree('analytics.daily_schedule_contribution') WHERE isleaf")).rows[0].count;
+  const partitions = (await admin.query("SELECT count(*)::int AS count FROM pg_partition_tree('analytics.daily_schedule_contribution_storage') WHERE isleaf")).rows[0].count;
   assert.ok(partitions >= 1, 'Contribution rows must be stored in monthly partitions');
   await importFixture(pool, directory, '-v2');
   await snapshot('static-version-2');
