@@ -6,7 +6,7 @@ describe("schematic geometry", () => {
   it("positions forward and reverse trains from their own ordered patterns when progress is known", async () => {
     const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
     expect(line).not.toBeNull();
-    const plotted = layoutSchematicPatterns(line!.patterns);
+    const plotted = layoutSchematicRows(line!.patterns).flatMap((row) => row.patterns);
     const reverse = line!.trains.find((train) => train.direction?.id === 1 && train.position.kind === "between_stations");
     expect(reverse).toBeDefined();
     if (reverse?.position.kind !== "between_stations") throw new Error("Expected reverse between-stations fixture");
@@ -17,7 +17,7 @@ describe("schematic geometry", () => {
 
   it("uses known station and journey direction hints without fabricating coordinates", async () => {
     const line = await createFixtureAdapter("reverse-branch").liveLine("c1");
-    const plotted = layoutSchematicPatterns(line!.patterns);
+    const plotted = layoutSchematicRows(line!.patterns).flatMap((row) => row.patterns);
     const unknown = line!.trains.find((train) => train.position.kind === "unknown");
     expect(unknown).toBeDefined();
     expect(pointForTrain(unknown!, plotted)).not.toBeNull();
