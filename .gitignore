@@ -11,3 +11,6 @@ atodotren-worker-multiarch.tar
 
 # Local database transfer benchmark reports
 /transfer-report/
+
+/database-storage-report/
+/worker-resource-report/

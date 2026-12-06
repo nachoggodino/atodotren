@@ -18,7 +18,7 @@ function gtfsTime(seconds) {
     .map((part) => String(part).padStart(2, '0')).join(':');
 }
 
-export async function buildTransferFixture(directory) {
+export async function buildTransferFixture(directory, variant = '') {
   const base = resolve('tests/fixtures/gtfs-static/representative');
   const entries = await Promise.all(['agency.txt', 'routes.txt', 'stops.txt', 'shapes.txt']
     .map(async (name) => ({ name, data: await readFile(join(base, name)) })));
@@ -27,12 +27,12 @@ export async function buildTransferFixture(directory) {
   for (let index = 0; index < tripCount; index += 1) {
     trips.push(routeId + ',ALL,' + tripId(index) + ',Transfer fixture,0,10SHAPE-A');
     for (let stop = 0; stop < stopsPerTrip; stop += 1) {
-      const time = gtfsTime(18_000 + index * 45 + stop * 120);
+      const time = gtfsTime(18_000 + index * 45 + stop * 120 + (variant === '' ? 0 : 1));
       const stopId = stop === stopsPerTrip - 1 ? '10STOP-B' : stops[stop % stops.length];
       times.push([tripId(index), time, time, stopId, stop + 1, 0, 0, 1].join(','));
     }
   }
-  const path = join(directory, 'database-transfer.zip');
+  const path = join(directory, 'database-transfer' + variant + '.zip');
   await writeFile(path, createStoredZip([
     ...entries,
     { name: 'trips.txt', data: trips.join('\n') + '\n' },

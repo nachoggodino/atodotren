@@ -1,0 +1,38 @@
+name: Database storage audit
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-storage-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Database storage audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.15.0
+          cache: npm
+      - run: npm ci
+      - run: ./scripts/check-test-architecture.sh
+      - name: Measure isolated workload
+        run: bash scripts/local-resource-audit.sh database-storage
+      - name: Upload reference
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: database-storage-report
+          path: database-storage-report/
+          if-no-files-found: warn
+          retention-days: 30
