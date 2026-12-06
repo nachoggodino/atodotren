@@ -158,7 +158,7 @@ async function webWorkload(databaseUrl, sample, serviceDate, previousDate, lineS
         }
         if (response.status === 200 && label === 'live-station-api') {
           const data = JSON.parse(body);
-          assert.equal(data.context.id, 'atocha');
+          assert.equal(data.context.slug.es, 'atocha');
           assert.ok(Array.isArray(data.stationInsights.delayTrend));
         }
         if (response.status === 200 && label === 'history-heatmap') {
