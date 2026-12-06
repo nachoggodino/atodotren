@@ -106,18 +106,18 @@ export function SchematicMap({ patterns, trains, directionByJourney, lineColor, 
   return (
     <div className="overflow-x-auto" data-testid="schematic-map"><div className="relative" style={{ width, height }}>
       <svg aria-label={messages.live.schematic} className="absolute inset-0" role="img" viewBox={`0 0 ${width} ${height}`} width={width} height={height}>
-        {plottedRows.map(({ patterns: rowPatterns, stops, destinationLabelY }) => (
-          <g key={rowPatterns[0]!.pattern.id}>
+        {plottedRows.map(({ direction, patterns: rowPatterns, stops, edges, destinationLabelY }) => (
+          <g key={direction} data-testid="schematic-direction">
             <g transform={`translate(22 ${destinationLabelY})`}>
               <ArrowRight aria-hidden="true" height="11" width="11" x="0" y="-8" />
               <text x="16" y="0" fill="var(--muted)" fontSize="10" fontWeight="700">
                 {[...new Set(rowPatterns.map(({ pattern }) => destinationLabel(pattern, lang, messages)))].join(" / ")}
               </text>
             </g>
-            <path d={stops.map((stop, index) => `${index === 0 ? "M" : "L"}${stop.x} ${stop.y}`).join(" ")} fill="none" stroke={lineColor} strokeLinecap="round" strokeLinejoin="round" strokeWidth="8" opacity=".86" />
-            {stops.map((stop, index) => {
+            {edges.map((edge) => <path key={`${edge.from.nodeId}:${edge.to.nodeId}`} d={edge.points.map((point, index) => `${index === 0 ? "M" : "L"}${point.x} ${point.y}`).join(" ")} fill="none" stroke={lineColor} strokeLinecap="round" strokeLinejoin="round" strokeWidth="8" opacity=".86" />)}
+            {stops.map((stop) => {
               const [first, second] = stationLabel(stop.station.name[lang]);
-              return <g key={`${stop.station.id}-${index}`}><circle cx={stop.x} cy={stop.y} r="6" fill="var(--background)" stroke={lineColor} strokeWidth="3" /><text x={stop.x} y={stop.y + 20} textAnchor="middle" fill="var(--foreground)" fontSize="9" fontWeight="700"><tspan x={stop.x}>{first}</tspan>{second === null ? null : <tspan x={stop.x} dy="11">{second}</tspan>}</text></g>;
+              return <g key={stop.nodeId}><circle cx={stop.x} cy={stop.y} r="6" fill="var(--background)" stroke={lineColor} strokeWidth="3" /><text x={stop.x} y={stop.y + 20} textAnchor="middle" fill="var(--foreground)" fontSize="9" fontWeight="700"><tspan x={stop.x}>{first}</tspan>{second === null ? null : <tspan x={stop.x} dy="11">{second}</tspan>}</text></g>;
             })}
           </g>
         ))}

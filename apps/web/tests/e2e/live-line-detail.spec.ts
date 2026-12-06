@@ -10,6 +10,7 @@ test("live line detail switches between schematic and daily matrix and exposes a
 
   const schematic = page.getByTestId("schematic-map");
   await expect(schematic).toBeVisible();
+  await expect(schematic.getByTestId("schematic-direction")).toHaveCount(2);
   expect(await schematic.getByRole("button").count()).toBeGreaterThan(0);
 
   const train = schematic.getByRole("button").first();
