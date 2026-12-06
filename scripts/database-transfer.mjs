@@ -8,6 +8,7 @@ import { migrateToLatest } from '@atodotren/db';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
 import { OutageSpool, runIngest, loadStaticMatchIndex, matchTrip } from '@atodotren/gtfs-realtime';
 import { runMaintenance } from '@atodotren/worker/maintenance';
+import { closeJourneys } from '@atodotren/canonical-journeys';
 import { auditAdditionalServices, serviceScenarios } from '../tests/helpers/database-transfer-services.mjs';
 import { createPostgresMeter, difference } from '../tests/helpers/postgres-meter.mjs';
 import {
@@ -280,11 +281,14 @@ try {
   }
 
   await measure('maintenance', async (pool, sample) => {
-    let clock = Date.parse(date + 'T11:00:00Z');
+    // Preserve the original pre-closure maintenance reference independently of
+    // runner time and Madrid DST. Closed-day processing has its own scenario.
+    let clock = Date.parse(date + 'T09:00:00Z');
     const report = await runMaintenance({
       pool, cycles: 3, intervalMs: 300_000,
       finalizeAfter: '04:30', finalizeBefore: '06:30',
       now: () => new Date(clock),
+      closeJourneys: (options) => closeJourneys({ ...options, now: new Date(clock) }),
       sleep: async () => { sample(); clock += 300_000; },
     });
     sample();

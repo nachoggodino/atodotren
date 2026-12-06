@@ -17,18 +17,25 @@ export function localAuditUrl(name) {
   return url.toString();
 }
 
-export function workerPool() {
-  return new Pool({ connectionString: localAuditUrl('TEST_WORKER_DATABASE_URL'), ssl: false, max: 5, statement_timeout: 60_000 });
+function auditDatabaseUrl(name, database) {
+  assert.ok(['atodotren_audit', 'atodotren_audit_retention'].includes(database));
+  const url = new URL(localAuditUrl(name));
+  url.pathname = '/' + database;
+  return url.toString();
 }
 
-export async function prepareDatabase() {
-  const admin = new Client({ connectionString: localAuditUrl('TEST_ADMIN_DATABASE_URL'), ssl: false, statement_timeout: 120_000 });
+export function workerPool(database = 'atodotren_audit') {
+  return new Pool({ connectionString: auditDatabaseUrl('TEST_WORKER_DATABASE_URL', database), ssl: false, max: 5, statement_timeout: 60_000 });
+}
+
+export async function prepareDatabase(database = 'atodotren_audit') {
+  const admin = new Client({ connectionString: auditDatabaseUrl('TEST_ADMIN_DATABASE_URL', database), ssl: false, statement_timeout: 120_000 });
   await admin.connect();
   try {
     await admin.query('REVOKE ALL ON SCHEMA public FROM PUBLIC');
-    await admin.query('GRANT CREATE ON DATABASE atodotren_audit TO atodotren_migration_admin');
+    await admin.query('GRANT CREATE ON DATABASE ' + database + ' TO atodotren_migration_admin');
     await migrateToLatest({
-      connection: { url: localAuditUrl('TEST_MIGRATOR_DATABASE_URL'), sslMode: 'disable', poolMax: 2,
+      connection: { url: auditDatabaseUrl('TEST_MIGRATOR_DATABASE_URL', database), sslMode: 'disable', poolMax: 2,
         connectionTimeoutMs: 5_000, idleTimeoutMs: 5_000, statementTimeoutMs: 60_000, applicationName: 'local-resource-audit-migrate' },
       migrationsDirectory: resolve('migrations'),
     });
