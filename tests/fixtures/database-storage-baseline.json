@@ -1,0 +1,901 @@
+{
+  "workloadVersion": 1,
+  "sourceCommit": "d4d7446026709e1a96c46a9b47a3b40f6259050b",
+  "measurement": "Allocated physical application relation bytes; exact row counts; diagnostic only for hosted-runner and calendar variation. Original references are immutable.",
+  "runs": [
+    {
+      "runId": 47638673903,
+      "jobId": 146047768679,
+      "artifact": "https://github.com/nachoggodino/atodotren/actions/runs/47638673903/artifacts/15983435946",
+      "stages": [
+        {
+          "label": "migrated-empty",
+          "databaseBytes": 25294527,
+          "applicationBytes": 7528448,
+          "deltaBytes": null,
+          "schemas": {
+            "analytics": 303104,
+            "core": 5578752,
+            "gtfs_static": 311296,
+            "ingest": 933888,
+            "operations": 401408
+          }
+        },
+        {
+          "label": "static-version-1",
+          "databaseBytes": 28628671,
+          "applicationBytes": 10846208,
+          "deltaBytes": 3317760,
+          "schemas": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 933888,
+            "operations": 401408
+          }
+        },
+        {
+          "label": "day--2-ingested",
+          "databaseBytes": 29693631,
+          "applicationBytes": 11911168,
+          "deltaBytes": 1064960,
+          "schemas": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 1998848,
+            "operations": 401408
+          }
+        },
+        {
+          "label": "day--2-finalized",
+          "databaseBytes": 56170175,
+          "applicationBytes": 38371328,
+          "deltaBytes": 26460160,
+          "schemas": {
+            "analytics": 19259392,
+            "core": 13246464,
+            "gtfs_static": 3375104,
+            "ingest": 1998848,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "day--1-ingested",
+          "databaseBytes": 57128639,
+          "applicationBytes": 39329792,
+          "deltaBytes": 958464,
+          "schemas": {
+            "analytics": 19259392,
+            "core": 13246464,
+            "gtfs_static": 3375104,
+            "ingest": 2957312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "day--1-finalized",
+          "databaseBytes": 83195583,
+          "applicationBytes": 65380352,
+          "deltaBytes": 26050560,
+          "schemas": {
+            "analytics": 37896192,
+            "core": 20660224,
+            "gtfs_static": 3375104,
+            "ingest": 2957312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "day-0-ingested",
+          "databaseBytes": 84219583,
+          "applicationBytes": 66404352,
+          "deltaBytes": 1024000,
+          "schemas": {
+            "analytics": 37896192,
+            "core": 20660224,
+            "gtfs_static": 3375104,
+            "ingest": 3981312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "day-0-finalized",
+          "databaseBytes": 109926079,
+          "applicationBytes": 92102656,
+          "deltaBytes": 25698304,
+          "schemas": {
+            "analytics": 56147968,
+            "core": 28106752,
+            "gtfs_static": 3375104,
+            "ingest": 3981312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "static-version-2",
+          "databaseBytes": 112727743,
+          "applicationBytes": 94887936,
+          "deltaBytes": 2785280,
+          "schemas": {
+            "analytics": 56147968,
+            "core": 28106752,
+            "gtfs_static": 6160384,
+            "ingest": 3981312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "retention-probe-before",
+          "databaseBytes": 55244479,
+          "applicationBytes": 37380096,
+          "deltaBytes": null,
+          "schemas": {
+            "analytics": 19243008,
+            "core": 13164544,
+            "gtfs_static": 3375104,
+            "ingest": 1105920,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "retention-probe-after",
+          "databaseBytes": 55113407,
+          "applicationBytes": 37240832,
+          "deltaBytes": -139264,
+          "schemas": {
+            "analytics": 19243008,
+            "core": 13164544,
+            "gtfs_static": 3375104,
+            "ingest": 933888,
+            "operations": 524288
+          }
+        }
+      ],
+      "topFamilies": [
+        {
+          "label": "day-0-finalized",
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 39862272,
+          "indexes": 15245312,
+          "toast": 8192,
+          "total": 55148544,
+          "relations": 1,
+          "rows": 58917
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "core.journey_stop",
+          "heap": 10641408,
+          "indexes": 11001856,
+          "toast": 311296,
+          "total": 22028288,
+          "relations": 38,
+          "rows": 44889
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "core.journey",
+          "heap": 1081344,
+          "indexes": 4071424,
+          "toast": 311296,
+          "total": 5537792,
+          "relations": 38,
+          "rows": 3453
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "ingest.stop_evidence",
+          "heap": 1081344,
+          "indexes": 1417216,
+          "toast": 40960,
+          "total": 2613248,
+          "relations": 5,
+          "rows": 2628
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "gtfs_static.stop_time",
+          "heap": 1515520,
+          "indexes": 868352,
+          "toast": 8192,
+          "total": 2416640,
+          "relations": 1,
+          "rows": 14963
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "analytics.daily_segment_hour",
+          "heap": 319488,
+          "indexes": 106496,
+          "toast": 8192,
+          "total": 458752,
+          "relations": 1,
+          "rows": 540
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "ingest.poll_run",
+          "heap": 49152,
+          "indexes": 262144,
+          "toast": 40960,
+          "total": 425984,
+          "relations": 5,
+          "rows": 180
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "ingest.filtered_payload",
+          "heap": 98304,
+          "indexes": 196608,
+          "toast": 40960,
+          "total": 409600,
+          "relations": 5,
+          "rows": 144
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "gtfs_static.trip",
+          "heap": 131072,
+          "indexes": 122880,
+          "toast": 8192,
+          "total": 286720,
+          "relations": 1,
+          "rows": 1151
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "gtfs_static.trip_pattern_map",
+          "heap": 131072,
+          "indexes": 106496,
+          "toast": 8192,
+          "total": 270336,
+          "relations": 1,
+          "rows": 1151
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "ingest.evidence_state",
+          "heap": 106496,
+          "indexes": 40960,
+          "toast": 8192,
+          "total": 180224,
+          "relations": 1,
+          "rows": 144
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "analytics.daily_stop_call_hour",
+          "heap": 81920,
+          "indexes": 49152,
+          "toast": 8192,
+          "total": 163840,
+          "relations": 1,
+          "rows": 135
+        },
+        {
+          "label": "static-version-2",
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 39862272,
+          "indexes": 15245312,
+          "toast": 8192,
+          "total": 55148544,
+          "relations": 1,
+          "rows": 58917
+        },
+        {
+          "label": "static-version-2",
+          "family": "core.journey_stop",
+          "heap": 10641408,
+          "indexes": 11001856,
+          "toast": 311296,
+          "total": 22028288,
+          "relations": 38,
+          "rows": 44889
+        },
+        {
+          "label": "static-version-2",
+          "family": "core.journey",
+          "heap": 1081344,
+          "indexes": 4071424,
+          "toast": 311296,
+          "total": 5537792,
+          "relations": 38,
+          "rows": 3453
+        },
+        {
+          "label": "static-version-2",
+          "family": "gtfs_static.stop_time",
+          "heap": 3031040,
+          "indexes": 1695744,
+          "toast": 8192,
+          "total": 4759552,
+          "relations": 1,
+          "rows": 29926
+        },
+        {
+          "label": "static-version-2",
+          "family": "ingest.stop_evidence",
+          "heap": 1081344,
+          "indexes": 1417216,
+          "toast": 40960,
+          "total": 2613248,
+          "relations": 5,
+          "rows": 2628
+        },
+        {
+          "label": "static-version-2",
+          "family": "gtfs_static.trip",
+          "heap": 253952,
+          "indexes": 229376,
+          "toast": 8192,
+          "total": 516096,
+          "relations": 1,
+          "rows": 2302
+        },
+        {
+          "label": "static-version-2",
+          "family": "gtfs_static.trip_pattern_map",
+          "heap": 253952,
+          "indexes": 196608,
+          "toast": 8192,
+          "total": 483328,
+          "relations": 1,
+          "rows": 2302
+        },
+        {
+          "label": "static-version-2",
+          "family": "analytics.daily_segment_hour",
+          "heap": 319488,
+          "indexes": 106496,
+          "toast": 8192,
+          "total": 458752,
+          "relations": 1,
+          "rows": 540
+        },
+        {
+          "label": "static-version-2",
+          "family": "ingest.poll_run",
+          "heap": 49152,
+          "indexes": 262144,
+          "toast": 40960,
+          "total": 425984,
+          "relations": 5,
+          "rows": 180
+        },
+        {
+          "label": "static-version-2",
+          "family": "ingest.filtered_payload",
+          "heap": 98304,
+          "indexes": 196608,
+          "toast": 40960,
+          "total": 409600,
+          "relations": 5,
+          "rows": 144
+        },
+        {
+          "label": "static-version-2",
+          "family": "ingest.evidence_state",
+          "heap": 106496,
+          "indexes": 40960,
+          "toast": 8192,
+          "total": 180224,
+          "relations": 1,
+          "rows": 144
+        },
+        {
+          "label": "static-version-2",
+          "family": "analytics.daily_stop_call_hour",
+          "heap": 81920,
+          "indexes": 49152,
+          "toast": 8192,
+          "total": 163840,
+          "relations": 1,
+          "rows": 135
+        }
+      ],
+      "plan": {
+        "status": "timeout",
+        "timeoutMs": 20000,
+        "durationMs": 20001,
+        "code": "57014"
+      },
+      "drops": [
+        {
+          "family": "filtered_payload",
+          "date": "2026-12-05",
+          "blockers": [
+            "authorization_missing"
+          ],
+          "rows": "2",
+          "status": "dropped",
+          "report": {
+            "family": "filtered_payload",
+            "status": "dropped",
+            "targetDate": "2026-12-05",
+            "droppedRows": 2,
+            "partitionNames": [
+              "ingest.filtered_payload_20261205"
+            ]
+          },
+          "durationMs": 897
+        },
+        {
+          "family": "stop_evidence",
+          "date": "2026-12-05",
+          "blockers": [
+            "authorization_missing"
+          ],
+          "rows": "4",
+          "status": "dropped",
+          "report": {
+            "family": "stop_evidence",
+            "status": "dropped",
+            "targetDate": "2026-12-05",
+            "droppedRows": 4,
+            "partitionNames": [
+              "ingest.stop_evidence_20261205"
+            ]
+          },
+          "durationMs": 868
+        }
+      ],
+      "cleanup": {
+        "candidates": "1",
+        "deleted": "1"
+      },
+      "probe": {
+        "trains": 1,
+        "cycles": 1,
+        "reclaimedBytes": 139264
+      }
+    },
+    {
+      "runId": 47638677407,
+      "jobId": 146047779415,
+      "artifact": "https://github.com/nachoggodino/atodotren/actions/runs/47638677407/artifacts/15982911898",
+      "stages": [
+        {
+          "label": "migrated-empty",
+          "databaseBytes": 25294527,
+          "applicationBytes": 7528448,
+          "deltaBytes": null,
+          "schemas": {
+            "analytics": 303104,
+            "core": 5578752,
+            "gtfs_static": 311296,
+            "ingest": 933888,
+            "operations": 401408
+          }
+        },
+        {
+          "label": "static-version-1",
+          "databaseBytes": 28628671,
+          "applicationBytes": 10846208,
+          "deltaBytes": 3317760,
+          "schemas": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 933888,
+            "operations": 401408
+          }
+        },
+        {
+          "label": "day--2-ingested",
+          "databaseBytes": 29693631,
+          "applicationBytes": 11911168,
+          "deltaBytes": 1064960,
+          "schemas": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 1998848,
+            "operations": 401408
+          }
+        },
+        {
+          "label": "day--2-finalized",
+          "databaseBytes": 56170175,
+          "applicationBytes": 38371328,
+          "deltaBytes": 26460160,
+          "schemas": {
+            "analytics": 19259392,
+            "core": 13246464,
+            "gtfs_static": 3375104,
+            "ingest": 1998848,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "day--1-ingested",
+          "databaseBytes": 57128639,
+          "applicationBytes": 39329792,
+          "deltaBytes": 958464,
+          "schemas": {
+            "analytics": 19259392,
+            "core": 13246464,
+            "gtfs_static": 3375104,
+            "ingest": 2957312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "day--1-finalized",
+          "databaseBytes": 83195583,
+          "applicationBytes": 65380352,
+          "deltaBytes": 26050560,
+          "schemas": {
+            "analytics": 37896192,
+            "core": 20660224,
+            "gtfs_static": 3375104,
+            "ingest": 2957312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "day-0-ingested",
+          "databaseBytes": 84219583,
+          "applicationBytes": 66404352,
+          "deltaBytes": 1024000,
+          "schemas": {
+            "analytics": 37896192,
+            "core": 20660224,
+            "gtfs_static": 3375104,
+            "ingest": 3981312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "day-0-finalized",
+          "databaseBytes": 109926079,
+          "applicationBytes": 92102656,
+          "deltaBytes": 25698304,
+          "schemas": {
+            "analytics": 56147968,
+            "core": 28106752,
+            "gtfs_static": 3375104,
+            "ingest": 3981312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "static-version-2",
+          "databaseBytes": 112727743,
+          "applicationBytes": 94887936,
+          "deltaBytes": 2785280,
+          "schemas": {
+            "analytics": 56147968,
+            "core": 28106752,
+            "gtfs_static": 6160384,
+            "ingest": 3981312,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "retention-probe-before",
+          "databaseBytes": 55244479,
+          "applicationBytes": 37380096,
+          "deltaBytes": null,
+          "schemas": {
+            "analytics": 19243008,
+            "core": 13164544,
+            "gtfs_static": 3375104,
+            "ingest": 1105920,
+            "operations": 491520
+          }
+        },
+        {
+          "label": "retention-probe-after",
+          "databaseBytes": 55113407,
+          "applicationBytes": 37240832,
+          "deltaBytes": -139264,
+          "schemas": {
+            "analytics": 19243008,
+            "core": 13164544,
+            "gtfs_static": 3375104,
+            "ingest": 933888,
+            "operations": 524288
+          }
+        }
+      ],
+      "topFamilies": [
+        {
+          "label": "day-0-finalized",
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 39862272,
+          "indexes": 15245312,
+          "toast": 8192,
+          "total": 55148544,
+          "relations": 1,
+          "rows": 58917
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "core.journey_stop",
+          "heap": 10641408,
+          "indexes": 11001856,
+          "toast": 311296,
+          "total": 22028288,
+          "relations": 38,
+          "rows": 44889
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "core.journey",
+          "heap": 1081344,
+          "indexes": 4071424,
+          "toast": 311296,
+          "total": 5537792,
+          "relations": 38,
+          "rows": 3453
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "ingest.stop_evidence",
+          "heap": 1081344,
+          "indexes": 1417216,
+          "toast": 40960,
+          "total": 2613248,
+          "relations": 5,
+          "rows": 2628
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "gtfs_static.stop_time",
+          "heap": 1515520,
+          "indexes": 868352,
+          "toast": 8192,
+          "total": 2416640,
+          "relations": 1,
+          "rows": 14963
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "analytics.daily_segment_hour",
+          "heap": 319488,
+          "indexes": 106496,
+          "toast": 8192,
+          "total": 458752,
+          "relations": 1,
+          "rows": 540
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "ingest.poll_run",
+          "heap": 49152,
+          "indexes": 262144,
+          "toast": 40960,
+          "total": 425984,
+          "relations": 5,
+          "rows": 180
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "ingest.filtered_payload",
+          "heap": 98304,
+          "indexes": 196608,
+          "toast": 40960,
+          "total": 409600,
+          "relations": 5,
+          "rows": 144
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "gtfs_static.trip",
+          "heap": 131072,
+          "indexes": 122880,
+          "toast": 8192,
+          "total": 286720,
+          "relations": 1,
+          "rows": 1151
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "gtfs_static.trip_pattern_map",
+          "heap": 131072,
+          "indexes": 106496,
+          "toast": 8192,
+          "total": 270336,
+          "relations": 1,
+          "rows": 1151
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "ingest.evidence_state",
+          "heap": 106496,
+          "indexes": 40960,
+          "toast": 8192,
+          "total": 180224,
+          "relations": 1,
+          "rows": 144
+        },
+        {
+          "label": "day-0-finalized",
+          "family": "analytics.daily_stop_call_hour",
+          "heap": 81920,
+          "indexes": 49152,
+          "toast": 8192,
+          "total": 163840,
+          "relations": 1,
+          "rows": 135
+        },
+        {
+          "label": "static-version-2",
+          "family": "analytics.daily_schedule_contribution",
+          "heap": 39862272,
+          "indexes": 15245312,
+          "toast": 8192,
+          "total": 55148544,
+          "relations": 1,
+          "rows": 58917
+        },
+        {
+          "label": "static-version-2",
+          "family": "core.journey_stop",
+          "heap": 10641408,
+          "indexes": 11001856,
+          "toast": 311296,
+          "total": 22028288,
+          "relations": 38,
+          "rows": 44889
+        },
+        {
+          "label": "static-version-2",
+          "family": "core.journey",
+          "heap": 1081344,
+          "indexes": 4071424,
+          "toast": 311296,
+          "total": 5537792,
+          "relations": 38,
+          "rows": 3453
+        },
+        {
+          "label": "static-version-2",
+          "family": "gtfs_static.stop_time",
+          "heap": 3031040,
+          "indexes": 1695744,
+          "toast": 8192,
+          "total": 4759552,
+          "relations": 1,
+          "rows": 29926
+        },
+        {
+          "label": "static-version-2",
+          "family": "ingest.stop_evidence",
+          "heap": 1081344,
+          "indexes": 1417216,
+          "toast": 40960,
+          "total": 2613248,
+          "relations": 5,
+          "rows": 2628
+        },
+        {
+          "label": "static-version-2",
+          "family": "gtfs_static.trip",
+          "heap": 253952,
+          "indexes": 229376,
+          "toast": 8192,
+          "total": 516096,
+          "relations": 1,
+          "rows": 2302
+        },
+        {
+          "label": "static-version-2",
+          "family": "gtfs_static.trip_pattern_map",
+          "heap": 253952,
+          "indexes": 196608,
+          "toast": 8192,
+          "total": 483328,
+          "relations": 1,
+          "rows": 2302
+        },
+        {
+          "label": "static-version-2",
+          "family": "analytics.daily_segment_hour",
+          "heap": 319488,
+          "indexes": 106496,
+          "toast": 8192,
+          "total": 458752,
+          "relations": 1,
+          "rows": 540
+        },
+        {
+          "label": "static-version-2",
+          "family": "ingest.poll_run",
+          "heap": 49152,
+          "indexes": 262144,
+          "toast": 40960,
+          "total": 425984,
+          "relations": 5,
+          "rows": 180
+        },
+        {
+          "label": "static-version-2",
+          "family": "ingest.filtered_payload",
+          "heap": 98304,
+          "indexes": 196608,
+          "toast": 40960,
+          "total": 409600,
+          "relations": 5,
+          "rows": 144
+        },
+        {
+          "label": "static-version-2",
+          "family": "ingest.evidence_state",
+          "heap": 106496,
+          "indexes": 40960,
+          "toast": 8192,
+          "total": 180224,
+          "relations": 1,
+          "rows": 144
+        },
+        {
+          "label": "static-version-2",
+          "family": "analytics.daily_stop_call_hour",
+          "heap": 81920,
+          "indexes": 49152,
+          "toast": 8192,
+          "total": 163840,
+          "relations": 1,
+          "rows": 135
+        }
+      ],
+      "plan": {
+        "status": "timeout",
+        "timeoutMs": 20000,
+        "durationMs": 20001,
+        "code": "57014"
+      },
+      "drops": [
+        {
+          "family": "filtered_payload",
+          "date": "2026-12-05",
+          "blockers": [
+            "authorization_missing"
+          ],
+          "rows": "2",
+          "status": "dropped",
+          "report": {
+            "family": "filtered_payload",
+            "status": "dropped",
+            "targetDate": "2026-12-05",
+            "droppedRows": 2,
+            "partitionNames": [
+              "ingest.filtered_payload_20261205"
+            ]
+          },
+          "durationMs": 847
+        },
+        {
+          "family": "stop_evidence",
+          "date": "2026-12-05",
+          "blockers": [
+            "authorization_missing"
+          ],
+          "rows": "4",
+          "status": "dropped",
+          "report": {
+            "family": "stop_evidence",
+            "status": "dropped",
+            "targetDate": "2026-12-05",
+            "droppedRows": 4,
+            "partitionNames": [
+              "ingest.stop_evidence_20261205"
+            ]
+          },
+          "durationMs": 863
+        }
+      ],
+      "cleanup": {
+        "candidates": "1",
+        "deleted": "1"
+      },
+      "probe": {
+        "trains": 1,
+        "cycles": 1,
+        "reclaimedBytes": 139264
+      }
+    }
+  ]
+}

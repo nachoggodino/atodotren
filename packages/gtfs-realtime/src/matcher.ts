@@ -5,6 +5,8 @@ import type {
   StaticMatchIndex,
   StaticStop,
   StaticTripCandidate,
+  StaticServiceCalendar,
+  StaticVersionIdentity,
   TripDescriptor,
 } from './types.js';
 import {
@@ -36,6 +38,14 @@ export function parseGtfsTime(value: string | undefined): number | undefined {
   const seconds = Number(match[3]);
   if (hours > 99 || minutes > 59 || seconds > 59) return undefined;
   return hours * 3600 + minutes * 60 + seconds;
+}
+
+export function tripLookupKey(tripId: string): string {
+  return JSON.stringify(['trip', tripId]);
+}
+
+export function fallbackLookupKey(routeId: string, seconds: number): string {
+  return JSON.stringify(['fallback', routeId, seconds]);
 }
 
 function normalizedDate(value: string | undefined): string | undefined {
@@ -155,6 +165,18 @@ export function matchTrip(
   stops: readonly StopHint[] = [],
   context: MatchTemporalContext = {},
 ): ResolvedMatch {
+  // A partial lookup may hide an exact match, an ambiguous fallback, or a
+  // better temporal match in the previous version. Never infer uniqueness
+  // from candidates that happen to be present in the cache.
+  const incomplete = index.incompleteLookupKeys;
+  if (incomplete !== undefined) {
+    const seconds = parseGtfsTime(descriptor.startTime);
+    if ((descriptor.tripId !== undefined && incomplete.has(tripLookupKey(descriptor.tripId))) ||
+        (descriptor.routeId !== undefined && seconds !== undefined &&
+          incomplete.has(fallbackLookupKey(descriptor.routeId, seconds)))) {
+      return { disposition: 'unmatched' };
+    }
+  }
   const active = withinVersion(index.candidates, 'active', descriptor, stops, context);
   if (active?.result.disposition === 'ambiguous') return active.result;
   const previous = withinVersion(index.candidates, 'previous', descriptor, stops, context);
@@ -199,10 +221,12 @@ interface CandidateRow {
   readonly branch_id: string;
   readonly service_pattern_id: string;
   readonly shape_id: string | null;
-  readonly stop_sequence: number;
-  readonly stop_id: string;
-  readonly station_id: string;
-  readonly arrival_seconds: number | null;
+  readonly stops: readonly (readonly [number, string, string, number | null])[];
+}
+
+interface CalendarRow {
+  readonly feed_version_id: string;
+  readonly service_id: string;
   readonly start_date: string | null;
   readonly end_date: string | null;
   readonly monday: boolean;
@@ -215,22 +239,34 @@ interface CandidateRow {
   readonly exceptions: Record<string, number> | null;
 }
 
-function serviceRuns(row: CandidateRow, date: string): boolean {
-  const exception = row.exceptions?.[date];
+function serviceRuns(calendar: StaticServiceCalendar, date: string): boolean {
+  const exception = calendar.exceptions[date];
   if (exception !== undefined) return exception === 1;
-  if (row.start_date === null || row.end_date === null || date < row.start_date || date > row.end_date) return false;
-  const day = new Date(`${date}T12:00:00Z`).getUTCDay();
-  return [row.sunday, row.monday, row.tuesday, row.wednesday, row.thursday, row.friday, row.saturday][day] ?? false;
+  if (calendar.startDate === null || calendar.endDate === null || date < calendar.startDate || date > calendar.endDate) return false;
+  return calendar.weekdays[new Date(`${date}T12:00:00Z`).getUTCDay()] ?? false;
 }
 
-export async function loadStaticMatchIndex(
-  pool: Pool,
+export function projectStaticMatchIndex(
+  index: StaticMatchIndex,
   descriptors: readonly TripDescriptor[],
-  alertRouteIds: readonly string[] = [],
-  alertStopIds: readonly string[] = [],
-  inferenceDates: readonly string[] = [],
-): Promise<StaticMatchIndex> {
-  const versionResult = await pool.query<{
+  inferenceDates: readonly string[],
+): StaticMatchIndex {
+  const dates = [...new Set([...inferenceDates, ...descriptors.flatMap((descriptor) => {
+    const date = normalizedDate(descriptor.startDate);
+    return date === undefined ? [] : [date];
+  })])];
+  return {
+    ...index,
+    candidates: index.candidates.map((candidate) => {
+      const calendar = candidate.serviceCalendar;
+      if (calendar === undefined) return candidate;
+      return { ...candidate, serviceDates: dates.length === 0 ? undefined : new Set(dates.filter((date) => serviceRuns(calendar, date))) };
+    }),
+  };
+}
+
+export async function readStaticMatchVersion(pool: Pool): Promise<StaticVersionIdentity> {
+  const result = await pool.query<{
     active_feed_version_id: string;
     previous_feed_version_id: string | null;
   }>(`
@@ -239,86 +275,123 @@ export async function loadStaticMatchIndex(
     FROM gtfs_static.current_feed_version
     WHERE network_slug = 'madrid'
   `);
-  const version = versionResult.rows[0];
+  const version = result.rows[0];
   if (version === undefined) throw new Error('No active Madrid static version is available');
-  const versionIdentity = {
+  return {
     activeFeedVersionId: version.active_feed_version_id,
     ...(version.previous_feed_version_id === null ? {} : {
       previousFeedVersionId: version.previous_feed_version_id,
     }),
   };
+}
+
+export async function loadStaticMatchIndex(
+  pool: Pool,
+  descriptors: readonly TripDescriptor[],
+  alertRouteIds: readonly string[] = [],
+  alertStopIds: readonly string[] = [],
+  inferenceDates: readonly string[] = [],
+  pinnedVersion?: StaticVersionIdentity,
+): Promise<StaticMatchIndex> {
+  const versionIdentity = pinnedVersion ?? await readStaticMatchVersion(pool);
+  const versions = [versionIdentity.activeFeedVersionId, versionIdentity.previousFeedVersionId ?? null];
   const tripIds = [...new Set(descriptors.flatMap((descriptor) => descriptor.tripId === undefined ? [] : [descriptor.tripId]))];
-  const routeIds = [...new Set(descriptors.flatMap((descriptor) => descriptor.routeId === undefined ? [] : [descriptor.routeId]))];
-  const requestedDates = [...new Set([...inferenceDates, ...descriptors.flatMap((descriptor) => {
-    const date = normalizedDate(descriptor.startDate);
-    return date === undefined ? [] : [date];
-  })])];
-  const allRouteIds = [...new Set([...routeIds, ...alertRouteIds])];
-  if (tripIds.length === 0 && allRouteIds.length === 0 && alertStopIds.length === 0) {
+  // Exact IDs and fallback identities are independent: the previous version may
+  // match a route/time even when the active version has an exact trip ID.
+  const fallbackKeys = new Map<string, { routeId: string; seconds: number }>();
+  for (const descriptor of descriptors) {
+    const seconds = parseGtfsTime(descriptor.startTime);
+    if (descriptor.routeId !== undefined && seconds !== undefined) {
+      fallbackKeys.set(JSON.stringify([descriptor.routeId, seconds]), { routeId: descriptor.routeId, seconds });
+    }
+  }
+  const fallback = [...fallbackKeys.values()];
+  if (tripIds.length === 0 && fallback.length === 0 && alertRouteIds.length === 0 && alertStopIds.length === 0) {
     return { candidates: [], versionIdentity };
   }
-  const result = await pool.query<CandidateRow>(`
+  const result = tripIds.length === 0 && fallback.length === 0 ? { rows: [] as CandidateRow[] } : await pool.query<CandidateRow>(`
     WITH versions AS (
-      SELECT current.id, 'active'::text AS version_position
-      FROM gtfs_static.current_feed_version AS current
-      WHERE current.network_slug = 'madrid'
+      SELECT $4::bigint AS id, 'active'::text AS version_position
       UNION ALL
-      SELECT previous.id, 'previous'::text
-      FROM gtfs_static.current_feed_version AS current
-      JOIN gtfs_static.feed_version AS previous ON previous.id = current.previous_feed_version_id
-      WHERE current.network_slug = 'madrid'
+      SELECT $5::bigint, 'previous'::text WHERE $5::bigint IS NOT NULL
+    ), selected AS MATERIALIZED (
+      SELECT trip.feed_version_id, versions.version_position,
+        trip.trip_id, trip.route_id, trip.service_id,
+        COALESCE(first_stop.departure_seconds, first_stop.arrival_seconds) AS first_time_seconds,
+        route_map.line_id::text, pattern_map.branch_id::text,
+        pattern_map.service_pattern_id::text, trip.shape_id
+      FROM versions
+      JOIN gtfs_static.trip AS trip ON trip.feed_version_id = versions.id
+      JOIN gtfs_static.trip_pattern_map AS pattern_map
+        ON pattern_map.feed_version_id = trip.feed_version_id AND pattern_map.trip_id = trip.trip_id
+      JOIN gtfs_static.route_line_map AS route_map
+        ON route_map.feed_version_id = trip.feed_version_id AND route_map.route_id = trip.route_id
+      JOIN gtfs_static.calendar_service AS service
+        ON service.feed_version_id = trip.feed_version_id AND service.service_id = trip.service_id
+      JOIN LATERAL (
+        SELECT candidate.arrival_seconds, candidate.departure_seconds
+        FROM gtfs_static.stop_time AS candidate
+        WHERE candidate.feed_version_id = trip.feed_version_id AND candidate.trip_id = trip.trip_id
+        ORDER BY candidate.stop_sequence
+        LIMIT 1
+      ) AS first_stop ON true
+      WHERE trip.trip_id = ANY($1::text[]) OR EXISTS (
+        SELECT 1 FROM unnest($2::text[], $3::integer[]) AS requested(route_id, first_seconds)
+        WHERE requested.route_id = trip.route_id
+          AND requested.first_seconds = COALESCE(first_stop.departure_seconds, first_stop.arrival_seconds)
+      )
     )
-    SELECT
-      trip.feed_version_id::text, versions.version_position,
-      trip.trip_id, trip.route_id, trip.service_id,
-      COALESCE(first_stop.departure_seconds, first_stop.arrival_seconds) AS first_time_seconds,
-      route_map.line_id::text, pattern_map.branch_id::text,
-      pattern_map.service_pattern_id::text, trip.shape_id,
-      stop_time.stop_sequence, stop_time.stop_id, stop_map.station_id::text,
-      stop_time.arrival_seconds,
+    SELECT selected.feed_version_id::text, selected.version_position,
+      selected.trip_id, selected.route_id, selected.service_id, selected.first_time_seconds,
+      selected.line_id, selected.branch_id, selected.service_pattern_id, selected.shape_id,
+      mapped.stops
+    FROM selected
+    JOIN LATERAL (
+      SELECT jsonb_agg(jsonb_build_array(
+        stop_time.stop_sequence, stop_time.stop_id, stop_map.station_id::text, stop_time.arrival_seconds
+      ) ORDER BY stop_time.stop_sequence) AS stops
+      FROM gtfs_static.stop_time AS stop_time
+      JOIN gtfs_static.stop_station_map AS stop_map
+        ON stop_map.feed_version_id = stop_time.feed_version_id AND stop_map.stop_id = stop_time.stop_id
+      WHERE stop_time.feed_version_id = selected.feed_version_id AND stop_time.trip_id = selected.trip_id
+    ) AS mapped ON mapped.stops IS NOT NULL
+    ORDER BY selected.version_position, selected.trip_id
+  `, [tripIds, fallback.map((key) => key.routeId), fallback.map((key) => key.seconds), ...versions]);
+
+  // A calendar is shared by many trips and is sent only once per version/service.
+  const calendarKey = (version: string, service: string) => JSON.stringify([version, service]);
+  const services = [...new Map(result.rows.map((row) =>
+    [calendarKey(row.feed_version_id, row.service_id), row] as const)).values()];
+  const calendarResult = services.length === 0 ? { rows: [] as CalendarRow[] } : await pool.query<CalendarRow>(`
+    SELECT service.feed_version_id::text, service.service_id,
       service.start_date::text, service.end_date::text,
       service.monday, service.tuesday, service.wednesday, service.thursday,
       service.friday, service.saturday, service.sunday,
       COALESCE(exceptions.values, '{}'::jsonb) AS exceptions
-    FROM versions
-    JOIN gtfs_static.trip AS trip ON trip.feed_version_id = versions.id
-    JOIN gtfs_static.trip_pattern_map AS pattern_map
-      ON pattern_map.feed_version_id = trip.feed_version_id AND pattern_map.trip_id = trip.trip_id
-    JOIN gtfs_static.route_line_map AS route_map
-      ON route_map.feed_version_id = trip.feed_version_id AND route_map.route_id = trip.route_id
+    FROM unnest($1::bigint[], $2::text[]) AS requested(feed_version_id, service_id)
     JOIN gtfs_static.calendar_service AS service
-      ON service.feed_version_id = trip.feed_version_id AND service.service_id = trip.service_id
-    JOIN LATERAL (
-      SELECT candidate.arrival_seconds, candidate.departure_seconds
-      FROM gtfs_static.stop_time AS candidate
-      WHERE candidate.feed_version_id = trip.feed_version_id AND candidate.trip_id = trip.trip_id
-      ORDER BY candidate.stop_sequence
-      LIMIT 1
-    ) AS first_stop ON true
-    JOIN gtfs_static.stop_time AS stop_time
-      ON stop_time.feed_version_id = trip.feed_version_id AND stop_time.trip_id = trip.trip_id
-    JOIN gtfs_static.stop_station_map AS stop_map
-      ON stop_map.feed_version_id = stop_time.feed_version_id AND stop_map.stop_id = stop_time.stop_id
+      ON service.feed_version_id = requested.feed_version_id AND service.service_id = requested.service_id
     LEFT JOIN LATERAL (
       SELECT jsonb_object_agg(exception.service_date::text, exception.exception_type) AS values
       FROM gtfs_static.calendar_exception AS exception
-      WHERE exception.feed_version_id = trip.feed_version_id AND exception.service_id = trip.service_id
+      WHERE exception.feed_version_id = service.feed_version_id AND exception.service_id = service.service_id
     ) AS exceptions ON true
-    WHERE trip.trip_id = ANY($1::text[]) OR trip.route_id = ANY($2::text[])
-    ORDER BY versions.version_position, trip.trip_id, stop_time.stop_sequence
-  `, [tripIds, allRouteIds]);
+  `, [services.map((row) => row.feed_version_id), services.map((row) => row.service_id)]);
+  const calendars = new Map<string, StaticServiceCalendar>(calendarResult.rows.map((row) => [
+    calendarKey(row.feed_version_id, row.service_id), {
+      startDate: row.start_date, endDate: row.end_date,
+      weekdays: [row.sunday, row.monday, row.tuesday, row.wednesday, row.thursday, row.friday, row.saturday],
+      exceptions: row.exceptions ?? {},
+    },
+  ]));
 
-  const targetResult = await pool.query<{
+  const targetResult = alertRouteIds.length === 0 && alertStopIds.length === 0 ? { rows: [] } : await pool.query<{
     kind: 'route' | 'stop'; source_id: string; feed_version_id: string; stable_id: string;
   }>(`
     WITH versions AS (
-      SELECT current.id, 0 AS preference
-      FROM gtfs_static.current_feed_version AS current WHERE current.network_slug = 'madrid'
+      SELECT $3::bigint AS id, 0 AS preference
       UNION ALL
-      SELECT previous.id, 1
-      FROM gtfs_static.current_feed_version AS current
-      JOIN gtfs_static.feed_version AS previous ON previous.id = current.previous_feed_version_id
-      WHERE current.network_slug = 'madrid'
+      SELECT $4::bigint, 1 WHERE $4::bigint IS NOT NULL
     ), targets AS (
       SELECT 'route'::text AS kind, mapping.route_id AS source_id,
         mapping.feed_version_id::text, mapping.line_id::text AS stable_id, versions.preference
@@ -332,27 +405,24 @@ export async function loadStaticMatchIndex(
     )
     SELECT DISTINCT ON (kind, source_id) kind, source_id, feed_version_id, stable_id
     FROM targets ORDER BY kind, source_id, preference
-  `, [alertRouteIds, alertStopIds]);
+  `, [alertRouteIds, alertStopIds, ...versions]);
 
-  const grouped = new Map<string, { row: CandidateRow; stops: StaticStop[] }>();
-  for (const row of result.rows) {
-    const key = `${row.feed_version_id}\0${row.trip_id}`;
-    const entry = grouped.get(key) ?? { row, stops: [] };
-    entry.stops.push({
-      stopSequence: row.stop_sequence, stopId: row.stop_id, stationId: row.station_id,
-      ...(row.arrival_seconds === null ? {} : { arrivalSeconds: row.arrival_seconds }),
-    });
-    grouped.set(key, entry);
-  }
   const alertRoutes = new Map<string, { feedVersionId: string; lineId: string }>();
   const alertStops = new Map<string, { feedVersionId: string; stationId: string }>();
   for (const row of targetResult.rows) {
     if (row.kind === 'route') alertRoutes.set(row.source_id, { feedVersionId: row.feed_version_id, lineId: row.stable_id });
     else alertStops.set(row.source_id, { feedVersionId: row.feed_version_id, stationId: row.stable_id });
   }
-  return {
+  return projectStaticMatchIndex({
     versionIdentity,
-    candidates: [...grouped.values()].map(({ row, stops }) => ({
+    candidates: result.rows.map((row) => {
+      const serviceCalendar = calendars.get(calendarKey(row.feed_version_id, row.service_id));
+      if (serviceCalendar === undefined) throw new Error('Static calendar missing for selected trip');
+      const stops: StaticStop[] = row.stops.map(([stopSequence, stopId, stationId, arrivalSeconds]) => ({
+        stopSequence, stopId, stationId,
+        ...(arrivalSeconds === null ? {} : { arrivalSeconds }),
+      }));
+      return {
       feedVersionId: row.feed_version_id,
       versionPosition: row.version_position,
       tripId: row.trip_id,
@@ -364,9 +434,10 @@ export async function loadStaticMatchIndex(
       servicePatternId: row.service_pattern_id,
       ...(row.shape_id === null ? {} : { shapeId: row.shape_id }),
       stops,
-      ...(requestedDates.length === 0 ? {} : { serviceDates: new Set(requestedDates.filter((date) => serviceRuns(row, date))) }),
-    })),
+      serviceCalendar,
+      };
+    }),
     alertRoutes,
     alertStops,
-  };
+  }, descriptors, inferenceDates);
 }

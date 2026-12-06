@@ -1,0 +1,81 @@
+{
+  "workloadVersion": 1,
+  "sourceCommit": "1021d1b50cd1c282dec421106202e1df4bd9517c",
+  "sourceRuns": [
+    47624458150,
+    47624461800
+  ],
+  "postgresImage": "postgres:18.4-bookworm",
+  "note": "Both reference executions produced identical measurements. Ceilings allow 5% wire-byte variation (minimum 1024 bytes on totals, minimum 64 bytes on warm-cycle average); exact structural row and SQL-call ceilings. Retain the original reference while lowering ceilings after verified improvements. Ceilings tightened after the four static matcher optimizations; original reference values and source runs are unchanged.",
+  "scenarios": {
+    "night-empty": {
+      "reference": {
+        "receivedBytes": 115519,
+        "sentBytes": 91856,
+        "dataRows": 120,
+        "sqlCalls": 333,
+        "coldReceivedBytes": 10233,
+        "warmReceivedBytes": 4578
+      },
+      "ceilings": {
+        "receivedBytes": 113694,
+        "sentBytes": 84659,
+        "dataRows": 63,
+        "sqlCalls": 276,
+        "warmReceivedBytes": 4488
+      }
+    },
+    "night-alerts": {
+      "reference": {
+        "receivedBytes": 36094487,
+        "sentBytes": 165915,
+        "dataRows": 179689,
+        "sqlCalls": 383,
+        "coldReceivedBytes": 3008572,
+        "warmReceivedBytes": 1438518
+      },
+      "ceilings": {
+        "receivedBytes": 115384,
+        "sentBytes": 112315,
+        "dataRows": 65,
+        "sqlCalls": 303,
+        "warmReceivedBytes": 4544
+      }
+    },
+    "running": {
+      "reference": {
+        "receivedBytes": 144147703,
+        "sentBytes": 2044905,
+        "dataRows": 718680,
+        "sqlCalls": 1965,
+        "coldReceivedBytes": 6016473,
+        "warmReceivedBytes": 6005706
+      },
+      "ceilings": {
+        "receivedBytes": 250728,
+        "sentBytes": 1923363,
+        "dataRows": 412,
+        "sqlCalls": 1814,
+        "warmReceivedBytes": 9684
+      }
+    },
+    "maintenance": {
+      "reference": {
+        "receivedBytes": 61996,
+        "sentBytes": 279366,
+        "dataRows": 425,
+        "sqlCalls": 307,
+        "coldReceivedBytes": 61158,
+        "warmReceivedBytes": 419
+      },
+      "ceilings": {
+        "receivedBytes": 65096,
+        "sentBytes": 293335,
+        "dataRows": 425,
+        "sqlCalls": 307,
+        "warmReceivedBytes": 483
+      }
+    }
+  },
+  "ceilingSourceCommit": "e62aa040c1e3b17ad6f2933415220c677e21a159"
+}

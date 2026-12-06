@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Always create a disposable database; never use inherited production URLs.
+container="atodotren-transfer-$$"
+password='local-transfer-password'
+cleanup() {
+  status=$?
+  if (( status != 0 )); then docker logs --tail 100 "$container" >&2 || true; fi
+  docker rm -f "$container" >/dev/null 2>&1 || true
+}
+trap cleanup EXIT
+
+docker run --detach --name "$container" \
+  --env POSTGRES_DB=atodotren_transfer \
+  --env POSTGRES_USER=postgres \
+  --env POSTGRES_PASSWORD="$password" \
+  --env ATODOTREN_WORKER_PASSWORD="$password" \
+  --env ATODOTREN_TELEGRAM_PASSWORD="$password" \
+  --env ATODOTREN_WEB_PASSWORD="$password" \
+  --publish 127.0.0.1::5432 \
+  --health-cmd 'pg_isready -h 127.0.0.1 -U postgres -d atodotren_transfer' \
+  --health-interval 1s --health-timeout 5s --health-retries 60 \
+  --volume "$PWD/docker/postgres/init/001-runtime-roles.sh:/docker-entrypoint-initdb.d/001-runtime-roles.sh:ro" \
+  postgres:18.4-bookworm -c shared_preload_libraries=pg_stat_statements >/dev/null
+
+for attempt in {1..90}; do
+  health="$(docker inspect --format '{{.State.Health.Status}}' "$container")"
+  if [[ "$health" == healthy ]]; then break; fi
+  if [[ "$health" == unhealthy || "$attempt" == 90 ]]; then
+    docker logs "$container" >&2
+    exit 1
+  fi
+  sleep 1
+done
+port="$(docker port "$container" 5432/tcp | sed -E 's/.*:([0-9]+)$/\1/')"
+export TEST_ADMIN_DATABASE_URL="postgresql://postgres:$password@127.0.0.1:$port/atodotren_transfer"
+export TEST_MIGRATOR_DATABASE_URL="postgresql://atodotren_migrator:$password@127.0.0.1:$port/atodotren_transfer"
+export TEST_WORKER_DATABASE_URL="postgresql://atodotren_worker:$password@127.0.0.1:$port/atodotren_transfer"
+export TEST_TELEGRAM_DATABASE_URL="postgresql://atodotren_telegram:$password@127.0.0.1:$port/atodotren_transfer"
+export TEST_WEB_DATABASE_URL="postgresql://atodotren_web:$password@127.0.0.1:$port/atodotren_transfer"
+export TZ=UTC
+npm run build --silent
+npm run test:compile --silent
+NEXT_TELEMETRY_DISABLED=1 WEB_DATA_MODE=fixture WEB_ALLOW_FIXTURE_PRODUCTION=true npm run web:build
+node scripts/database-transfer.mjs

@@ -1,0 +1,39 @@
+name: Database transfer audit
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: database-transfer-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  database-transfer:
+    name: Database transfer budget
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.15.0
+          cache: npm
+      - run: npm ci
+      - name: Check test architecture
+        run: ./scripts/check-test-architecture.sh
+      - name: Measure real PostgreSQL wire transfer
+        run: bash scripts/database-transfer.sh
+      - name: Upload database transfer reference
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: database-transfer-report
+          path: transfer-report/
+          if-no-files-found: warn
+          retention-days: 30

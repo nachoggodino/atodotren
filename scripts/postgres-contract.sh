@@ -15,18 +15,7 @@ telegram_password='local-contract-telegram-password'
 web_password='local-contract-web-password'
 legacy_root=''
 legacy_worktree=''
-web_migrations=(
-  migrations/0013_public_web_api.sql
-  migrations/0014_web_reader_permissions.sql
-  migrations/0015_web_live_contract.sql
-  migrations/0016_web_search_normalization.sql
-  migrations/0017_landing_live_metrics.sql
-  migrations/0018_web_live_freshness.sql
-  migrations/0019_web_history_insights.sql
-  migrations/0020_web_station_arrivals.sql
-  migrations/0021_web_station_metrics.sql
-  migrations/0022_web_station_added_delay.sql
-)
+legacy_last_sequence='0012'
 
 if ! command -v docker >/dev/null 2>&1; then
   echo 'Docker is required for the PostgreSQL contract test; the test was not run.' >&2
@@ -102,8 +91,13 @@ fi
 legacy_root="$(mktemp -d)"
 legacy_worktree="${legacy_root}/repo"
 git worktree add --detach "${legacy_worktree}" HEAD >/dev/null
-for migration in "${web_migrations[@]}"; do
-  rm "${legacy_worktree}/${migration}"
+# Preserve exactly the historical inventory, including when future migrations
+# are added. Only the disposable worktree is modified.
+for migration in "${legacy_worktree}"/migrations/[0-9][0-9][0-9][0-9]_*.sql; do
+  filename="${migration##*/}"
+  if [[ "${filename:0:4}" > "${legacy_last_sequence}" ]]; then
+    rm -- "${migration}"
+  fi
 done
 cp -al node_modules "${legacy_worktree}/node_modules"
 (

@@ -1,0 +1,525 @@
+{
+  "workloadVersion": 1,
+  "sourceCommit": "d4d7446026709e1a96c46a9b47a3b40f6259050b",
+  "measurement": "Node process CPU and RSS on hosted GitHub Actions runners, excluding PostgreSQL CPU; timing and RSS references are diagnostic, not absolute budgets.",
+  "runs": [
+    {
+      "runId": 47638673879,
+      "jobId": 146047769057,
+      "artifact": "https://github.com/nachoggodino/atodotren/actions/runs/47638673879/artifacts/15982618330",
+      "scenarios": [
+        {
+          "name": "static-import",
+          "cpuMs": 277.771,
+          "wallMs": 780.631294,
+          "cpuMsPerCycle": null,
+          "processMaxRssBytes": 127234048,
+          "peakCandidates": 0,
+          "before": {
+            "rss": 94920704,
+            "heapUsed": 13015696,
+            "heapTotal": 32583680,
+            "external": 4423641,
+            "arrayBuffers": 39395
+          },
+          "peak": {
+            "rss": 127234048,
+            "heapUsed": 34692960,
+            "heapTotal": 57253888,
+            "external": 7089587,
+            "arrayBuffers": 4372589
+          },
+          "afterGc": {
+            "rss": 124022784,
+            "heapUsed": 14482712,
+            "heapTotal": 52768768,
+            "external": 7089587,
+            "arrayBuffers": 39411
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 0,
+            "staticIndexDurationMs": 0,
+            "matchingNormalizationDurationMs": 0,
+            "persistenceDurationMs": 0
+          },
+          "polls": 0
+        },
+        {
+          "name": "night-empty",
+          "cpuMs": 146.137,
+          "wallMs": 194.564814,
+          "cpuMsPerCycle": 6.089041666666667,
+          "processMaxRssBytes": 100073472,
+          "peakCandidates": 0,
+          "before": {
+            "rss": 87134208,
+            "heapUsed": 13029120,
+            "heapTotal": 32583680,
+            "external": 2691697,
+            "arrayBuffers": 47787
+          },
+          "peak": {
+            "rss": 99680256,
+            "heapUsed": 22427128,
+            "heapTotal": 34156544,
+            "external": 4194560,
+            "arrayBuffers": 398106
+          },
+          "afterGc": {
+            "rss": 99942400,
+            "heapUsed": 16159152,
+            "heapTotal": 35205120,
+            "external": 3925437,
+            "arrayBuffers": 56502
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 24,
+            "staticIndexDurationMs": 17,
+            "matchingNormalizationDurationMs": 0,
+            "persistenceDurationMs": 86
+          },
+          "polls": 60
+        },
+        {
+          "name": "night-alerts",
+          "cpuMs": 159.399,
+          "wallMs": 501.945209,
+          "cpuMsPerCycle": 6.641625,
+          "processMaxRssBytes": 100020224,
+          "peakCandidates": 0,
+          "before": {
+            "rss": 85639168,
+            "heapUsed": 13078024,
+            "heapTotal": 32321536,
+            "external": 2691697,
+            "arrayBuffers": 47787
+          },
+          "peak": {
+            "rss": 99495936,
+            "heapUsed": 22578992,
+            "heapTotal": 34418688,
+            "external": 4369332,
+            "arrayBuffers": 572878
+          },
+          "afterGc": {
+            "rss": 100020224,
+            "heapUsed": 16370088,
+            "heapTotal": 35467264,
+            "external": 4163043,
+            "arrayBuffers": 56502
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 25,
+            "staticIndexDurationMs": 20,
+            "matchingNormalizationDurationMs": 0,
+            "persistenceDurationMs": 100
+          },
+          "polls": 60
+        },
+        {
+          "name": "running-12-stable",
+          "cpuMs": 486.092,
+          "wallMs": 1063.347966,
+          "cpuMsPerCycle": 20.253833333333333,
+          "processMaxRssBytes": 118882304,
+          "peakCandidates": 12,
+          "before": {
+            "rss": 88772608,
+            "heapUsed": 13184904,
+            "heapTotal": 33107968,
+            "external": 2970225,
+            "arrayBuffers": 326315
+          },
+          "peak": {
+            "rss": 118751232,
+            "heapUsed": 32315824,
+            "heapTotal": 55128064,
+            "external": 7357446,
+            "arrayBuffers": 3561792
+          },
+          "afterGc": {
+            "rss": 118882304,
+            "heapUsed": 17028336,
+            "heapTotal": 54341632,
+            "external": 5496411,
+            "arrayBuffers": 1353203
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 25,
+            "staticIndexDurationMs": 30,
+            "matchingNormalizationDurationMs": 20,
+            "persistenceDurationMs": 908
+          },
+          "polls": 60
+        },
+        {
+          "name": "running-12-rotating",
+          "cpuMs": 558.696,
+          "wallMs": 1549.119418,
+          "cpuMsPerCycle": 23.279,
+          "processMaxRssBytes": 125235200,
+          "peakCandidates": 196,
+          "before": {
+            "rss": 88788992,
+            "heapUsed": 13186656,
+            "heapTotal": 32845824,
+            "external": 2970225,
+            "arrayBuffers": 326315
+          },
+          "peak": {
+            "rss": 125104128,
+            "heapUsed": 33072416,
+            "heapTotal": 55914496,
+            "external": 6740395,
+            "arrayBuffers": 2944741
+          },
+          "afterGc": {
+            "rss": 125235200,
+            "heapUsed": 17067368,
+            "heapTotal": 55128064,
+            "external": 5675851,
+            "arrayBuffers": 335030
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 23,
+            "staticIndexDurationMs": 256,
+            "matchingNormalizationDurationMs": 28,
+            "persistenceDurationMs": 1155
+          },
+          "polls": 60
+        },
+        {
+          "name": "running-60-rotating",
+          "cpuMs": 1474.634,
+          "wallMs": 4322.133715000001,
+          "cpuMsPerCycle": 61.443083333333334,
+          "processMaxRssBytes": 166141952,
+          "peakCandidates": 244,
+          "before": {
+            "rss": 90820608,
+            "heapUsed": 13235776,
+            "heapTotal": 33370112,
+            "external": 3735969,
+            "arrayBuffers": 502235
+          },
+          "peak": {
+            "rss": 166141952,
+            "heapUsed": 44984232,
+            "heapTotal": 95760384,
+            "external": 9996218,
+            "arrayBuffers": 6200745
+          },
+          "afterGc": {
+            "rss": 166141952,
+            "heapUsed": 17238456,
+            "heapTotal": 88158208,
+            "external": 9931574,
+            "arrayBuffers": 510950
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 24,
+            "staticIndexDurationMs": 257,
+            "matchingNormalizationDurationMs": 101,
+            "persistenceDurationMs": 3868
+          },
+          "polls": 60
+        },
+        {
+          "name": "running-120-rotating",
+          "cpuMs": 2367.221,
+          "wallMs": 7912.106178,
+          "cpuMsPerCycle": 98.63420833333333,
+          "processMaxRssBytes": 170692608,
+          "peakCandidates": 304,
+          "before": {
+            "rss": 95854592,
+            "heapUsed": 13240648,
+            "heapTotal": 34680832,
+            "external": 4796001,
+            "arrayBuffers": 775835
+          },
+          "peak": {
+            "rss": 169635840,
+            "heapUsed": 46037200,
+            "heapTotal": 94973952,
+            "external": 11304924,
+            "arrayBuffers": 7509451
+          },
+          "afterGc": {
+            "rss": 169504768,
+            "heapUsed": 17309952,
+            "heapTotal": 88944640,
+            "external": 5943601,
+            "arrayBuffers": 784550
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 23,
+            "staticIndexDurationMs": 279,
+            "matchingNormalizationDurationMs": 184,
+            "persistenceDurationMs": 7335
+          },
+          "polls": 60
+        }
+      ]
+    },
+    {
+      "runId": 47638677336,
+      "jobId": 146047779197,
+      "artifact": "https://github.com/nachoggodino/atodotren/actions/runs/47638677336/artifacts/15983415918",
+      "scenarios": [
+        {
+          "name": "static-import",
+          "cpuMs": 277.77,
+          "wallMs": 766.4673270000001,
+          "cpuMsPerCycle": null,
+          "processMaxRssBytes": 128618496,
+          "peakCandidates": 0,
+          "before": {
+            "rss": 96522240,
+            "heapUsed": 13015632,
+            "heapTotal": 33107968,
+            "external": 4425241,
+            "arrayBuffers": 39395
+          },
+          "peak": {
+            "rss": 128618496,
+            "heapUsed": 34696720,
+            "heapTotal": 57253888,
+            "external": 7089587,
+            "arrayBuffers": 4372589
+          },
+          "afterGc": {
+            "rss": 125468672,
+            "heapUsed": 14487176,
+            "heapTotal": 53555200,
+            "external": 7089587,
+            "arrayBuffers": 39411
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 0,
+            "staticIndexDurationMs": 0,
+            "matchingNormalizationDurationMs": 0,
+            "persistenceDurationMs": 0
+          },
+          "polls": 0
+        },
+        {
+          "name": "night-empty",
+          "cpuMs": 141.585,
+          "wallMs": 222.57477999999998,
+          "cpuMsPerCycle": 5.899375,
+          "processMaxRssBytes": 99815424,
+          "peakCandidates": 0,
+          "before": {
+            "rss": 86876160,
+            "heapUsed": 13004536,
+            "heapTotal": 32321536,
+            "external": 2691697,
+            "arrayBuffers": 47787
+          },
+          "peak": {
+            "rss": 99422208,
+            "heapUsed": 22353760,
+            "heapTotal": 34156544,
+            "external": 4192714,
+            "arrayBuffers": 396260
+          },
+          "afterGc": {
+            "rss": 99815424,
+            "heapUsed": 16159336,
+            "heapTotal": 35205120,
+            "external": 3925468,
+            "arrayBuffers": 91748
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 27,
+            "staticIndexDurationMs": 15,
+            "matchingNormalizationDurationMs": 0,
+            "persistenceDurationMs": 80
+          },
+          "polls": 60
+        },
+        {
+          "name": "night-alerts",
+          "cpuMs": 148.175,
+          "wallMs": 227.06350399999997,
+          "cpuMsPerCycle": 6.173958333333334,
+          "processMaxRssBytes": 100503552,
+          "peakCandidates": 0,
+          "before": {
+            "rss": 85991424,
+            "heapUsed": 13078048,
+            "heapTotal": 32321536,
+            "external": 2691697,
+            "arrayBuffers": 47787
+          },
+          "peak": {
+            "rss": 99717120,
+            "heapUsed": 22590816,
+            "heapTotal": 34680832,
+            "external": 4369332,
+            "arrayBuffers": 572878
+          },
+          "afterGc": {
+            "rss": 100364288,
+            "heapUsed": 16370920,
+            "heapTotal": 35205120,
+            "external": 4163043,
+            "arrayBuffers": 56502
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 24,
+            "staticIndexDurationMs": 18,
+            "matchingNormalizationDurationMs": 0,
+            "persistenceDurationMs": 96
+          },
+          "polls": 60
+        },
+        {
+          "name": "running-12-stable",
+          "cpuMs": 479.48,
+          "wallMs": 1097.104985,
+          "cpuMsPerCycle": 19.978333333333335,
+          "processMaxRssBytes": 117891072,
+          "peakCandidates": 12,
+          "before": {
+            "rss": 89108480,
+            "heapUsed": 13189104,
+            "heapTotal": 33107968,
+            "external": 2970225,
+            "arrayBuffers": 326315
+          },
+          "peak": {
+            "rss": 117891072,
+            "heapUsed": 32322008,
+            "heapTotal": 54865920,
+            "external": 7357446,
+            "arrayBuffers": 3561792
+          },
+          "afterGc": {
+            "rss": 117014528,
+            "heapUsed": 17031240,
+            "heapTotal": 54341632,
+            "external": 5496411,
+            "arrayBuffers": 1353203
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 23,
+            "staticIndexDurationMs": 29,
+            "matchingNormalizationDurationMs": 22,
+            "persistenceDurationMs": 904
+          },
+          "polls": 60
+        },
+        {
+          "name": "running-12-rotating",
+          "cpuMs": 531.401,
+          "wallMs": 1463.428154,
+          "cpuMsPerCycle": 22.14170833333333,
+          "processMaxRssBytes": 124321792,
+          "peakCandidates": 196,
+          "before": {
+            "rss": 88096768,
+            "heapUsed": 13185224,
+            "heapTotal": 32583680,
+            "external": 2970225,
+            "arrayBuffers": 326315
+          },
+          "peak": {
+            "rss": 124190720,
+            "heapUsed": 33126488,
+            "heapTotal": 55652352,
+            "external": 6740395,
+            "arrayBuffers": 2944741
+          },
+          "afterGc": {
+            "rss": 124321792,
+            "heapUsed": 17064552,
+            "heapTotal": 55652352,
+            "external": 5675851,
+            "arrayBuffers": 335030
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 26,
+            "staticIndexDurationMs": 245,
+            "matchingNormalizationDurationMs": 27,
+            "persistenceDurationMs": 967
+          },
+          "polls": 60
+        },
+        {
+          "name": "running-60-rotating",
+          "cpuMs": 1482.378,
+          "wallMs": 4410.497005,
+          "cpuMsPerCycle": 61.76575,
+          "processMaxRssBytes": 166359040,
+          "peakCandidates": 244,
+          "before": {
+            "rss": 90746880,
+            "heapUsed": 13234056,
+            "heapTotal": 32583680,
+            "external": 3735969,
+            "arrayBuffers": 502235
+          },
+          "peak": {
+            "rss": 166096896,
+            "heapUsed": 45137536,
+            "heapTotal": 95760384,
+            "external": 10427550,
+            "arrayBuffers": 6632077
+          },
+          "afterGc": {
+            "rss": 165322752,
+            "heapUsed": 17250784,
+            "heapTotal": 87896064,
+            "external": 9358711,
+            "arrayBuffers": 510950
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 24,
+            "staticIndexDurationMs": 256,
+            "matchingNormalizationDurationMs": 103,
+            "persistenceDurationMs": 3933
+          },
+          "polls": 60
+        },
+        {
+          "name": "running-120-rotating",
+          "cpuMs": 2471.122,
+          "wallMs": 8249.684937,
+          "cpuMsPerCycle": 102.96341666666666,
+          "processMaxRssBytes": 171012096,
+          "peakCandidates": 304,
+          "before": {
+            "rss": 95895552,
+            "heapUsed": 13240584,
+            "heapTotal": 34680832,
+            "external": 4796001,
+            "arrayBuffers": 775835
+          },
+          "peak": {
+            "rss": 171012096,
+            "heapUsed": 45998576,
+            "heapTotal": 94449664,
+            "external": 11304924,
+            "arrayBuffers": 7509451
+          },
+          "afterGc": {
+            "rss": 171012096,
+            "heapUsed": 17310168,
+            "heapTotal": 89206784,
+            "external": 5934915,
+            "arrayBuffers": 784550
+          },
+          "phaseWallMs": {
+            "acquisitionDurationMs": 23,
+            "staticIndexDurationMs": 283,
+            "matchingNormalizationDurationMs": 191,
+            "persistenceDurationMs": 7529
+          },
+          "polls": 60
+        }
+      ]
+    }
+  ]
+}

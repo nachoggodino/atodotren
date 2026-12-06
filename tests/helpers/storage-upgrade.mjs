@@ -1,0 +1,107 @@
+import assert from 'node:assert/strict';
+import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { Pool } from 'pg';
+import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
+import { DEFAULT_AGGREGATE_ALGORITHM_VERSION as algorithm } from '@atodotren/worker/analytics';
+import { auditDatabaseUrl, prepareDatabase, migrateAuditDatabase, buildTransferFixture, importFixture,
+  installFixtureClock, prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
+
+export async function auditStorageUpgrade(admin, directory) {
+  const database = 'atodotren_audit_upgrade';
+  const legacyMigrations = join(directory,'pre-storage-migrations');
+  await mkdir(legacyMigrations);
+  const names = (await readdir(resolve('migrations'))).filter(name=>/^\d{4}_.*\.sql$/.test(name) && name.slice(0,4)<='0024');
+  assert.equal(names.length,24);
+  for(const name of names) await copyFile(resolve('migrations',name),join(legacyMigrations,name));
+  await admin.query('CREATE DATABASE '+database);
+  const old = await prepareDatabase(database,legacyMigrations);
+  const seed = new Pool({connectionString:auditDatabaseUrl('TEST_WORKER_DATABASE_URL',database),ssl:false,max:2,statement_timeout:120000});
+  const oldMonth='2026-10-01', openDay='2026-11-01';
+  const oldDay='2026-10-31', legacyAlgorithm='aggregate-legacy';
+  try {
+    await installFixtureClock(old);
+    const zip=await buildTransferFixture(directory,'-upgrade',{start:'20261031',end:'20261101'});
+    await importFixture(seed,directory,'',zip);
+    async function finalize(date) {
+      const pool=new Pool({connectionString:auditDatabaseUrl('TEST_WORKER_DATABASE_URL',database),ssl:false,max:2,
+        statement_timeout:120000,options:'-c atodotren.audit_today='+date});
+      try {
+        await runAuditIngest({pool,directory,label:'upgrade-'+date,workload:prepareFeeds({date,scenario:'running',trains:12,count:1})});
+        const canonical=await canonicalizeJourneys({pool,serviceDate:date,limit:100});
+        assert.deepEqual(canonical.errors,{});
+        const nextMorning=new Date(shiftDate(date,1)+'T04:00:00Z');
+        const closed=await closeJourneys({pool,serviceDate:date,now:nextMorning,limit:100});
+        assert.deepEqual(closed.errors,{});
+        await pool.query('SELECT operations.materialize_expected_service_day($1,$2,$3,7200)',[date,algorithm,nextMorning]);
+        await pool.query('SELECT analytics.recompute_daily($1,$2)',[date,algorithm]);
+        await pool.query('SELECT operations.summarize_operations_date($1)',[date]);
+        const verified=(await pool.query('SELECT operations.finalize_service_day($1,$2,$3,7200) AS report',[date,algorithm,nextMorning])).rows[0].report;
+        assert.equal(verified.status,'verified',JSON.stringify(verified));
+      } finally {await pool.end();}
+    }
+    await finalize(oldDay);
+    const sealed=(await old.query('SELECT operations.seal_month($1,$2,$3,48) AS report',[oldMonth,algorithm,new Date('2026-11-04T12:00:00Z')])).rows[0].report;
+    assert.equal(sealed.status,'sealed',JSON.stringify(sealed));
+    await finalize(openDay);
+
+    // One deliberately unmatched legacy scope represents old monthly facts
+    // without classification, not a bypass of the real verified seal above.
+    const columns=(await old.query(`
+      SELECT attname FROM pg_attribute WHERE attrelid='analytics.monthly_stop_schedule'::regclass
+        AND attnum>0 AND NOT attisdropped ORDER BY attnum`)).rows.map(r=>r.attname);
+    await old.query('INSERT INTO analytics.monthly_stop_schedule ('+columns.join(',')+') SELECT '+
+      columns.map(c=>c==='aggregate_algorithm_version'?'$1':c).join(',')+
+      ' FROM analytics.monthly_stop_schedule WHERE calendar_month=$2::date AND aggregate_algorithm_version=$3 LIMIT 1',
+      [legacyAlgorithm,oldMonth,algorithm]);
+    async function fingerprints() {
+      return (await old.query(`
+        SELECT analytics.schedule_contribution_checksum($1::date,$2) AS open_checksum,
+          (SELECT count(*)::int FROM analytics.daily_schedule_contribution WHERE service_date=$1::date) AS open_rows,
+          (SELECT max(id)::text FROM analytics.daily_schedule_contribution WHERE service_date=$1::date) AS last_id,
+          analytics.monthly_checksum($3::date,$2) AS sealed_checksum,
+          analytics.monthly_checksum($3::date,$4) AS legacy_checksum`,[openDay,algorithm,oldMonth,legacyAlgorithm])).rows[0];
+    }
+    const before=await fingerprints();
+    assert.equal(before.sealed_checksum,sealed.checksum);
+    assert.ok(before.open_rows>0);
+    const migrated=await migrateAuditDatabase(database);
+    assert.ok(migrated.applied.includes('0028_deduplicate_monthly_schedule_facts.sql'));
+    assert.deepEqual(await fingerprints(),before,'Upgrade must preserve open and both historical checksums');
+    const storage=(await old.query(`
+      SELECT (SELECT count(*)::int FROM analytics.monthly_stop_schedule_legacy) AS stop,
+        (SELECT count(*)::int FROM analytics.monthly_segment_schedule_legacy) AS segment,
+        (SELECT count(*)::int FROM analytics.monthly_journey_schedule_legacy) AS journey,
+        (SELECT count(*)::int FROM analytics.monthly_schedule_legacy_scope WHERE aggregate_algorithm_version=$1) AS fallback,
+        (SELECT count(*)::int FROM analytics.monthly_schedule_legacy_scope WHERE aggregate_algorithm_version=$2) AS redundant
+    `,[legacyAlgorithm,algorithm])).rows[0];
+    assert.deepEqual(storage,{stop:1,segment:0,journey:0,fallback:1,redundant:0});
+    const readers = [];
+    for (const role of ['atodotren_ingest_writer','atodotren_backup_reader']) {
+      await old.query('BEGIN');
+      try {
+        await old.query('SET LOCAL ROLE '+role);
+        const facts=(await old.query(`
+          SELECT (SELECT count(*)::int FROM analytics.daily_schedule_contribution
+                    WHERE service_date=$1::date AND array_length(delay_histogram,1)=72) AS daily,
+            (SELECT count(*)::int FROM analytics.monthly_stop_schedule
+                    WHERE calendar_month=$2::date AND aggregate_algorithm_version=$3
+                      AND array_length(delay_histogram,1)=72) AS stop,
+            (SELECT count(*)::int FROM analytics.monthly_segment_schedule
+                    WHERE calendar_month=$2::date AND aggregate_algorithm_version=$3
+                      AND array_length(delay_histogram,1)=72) AS segment,
+            (SELECT count(*)::int FROM analytics.monthly_journey_schedule
+                    WHERE calendar_month=$2::date AND aggregate_algorithm_version=$3
+                      AND array_length(delay_histogram,1)=72) AS journey
+        `,[openDay,oldMonth,algorithm])).rows[0];
+        assert.equal(facts.daily,before.open_rows);
+        assert.ok(facts.stop>0 && facts.segment>0 && facts.journey>0);
+        readers.push({role,...facts});
+      } finally {await old.query('ROLLBACK');}
+    }
+    const result={openRows:before.open_rows,openChecksum:before.open_checksum,
+      historicalChecksum:before.sealed_checksum,legacyChecksum:before.legacy_checksum,storage,readers};
+    console.log('STORAGE_UPGRADE '+JSON.stringify(result));
+    return result;
+  } finally {await seed.end();await old.end();}
+}

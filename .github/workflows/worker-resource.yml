@@ -1,0 +1,38 @@
+name: Worker resource audit
+
+on:
+  push:
+    branches:
+      - '**'
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: worker-resource-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    name: Worker resource audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.15.0
+          cache: npm
+      - run: npm ci
+      - run: ./scripts/check-test-architecture.sh
+      - name: Measure isolated workload
+        run: bash scripts/local-resource-audit.sh worker-resource
+      - name: Upload reference
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: worker-resource-report
+          path: worker-resource-report/
+          if-no-files-found: warn
+          retention-days: 30

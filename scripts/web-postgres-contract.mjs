@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { performance } from "node:perf_hooks";
 import { URL } from "node:url";
 import { Client } from "pg";
-import { migrateToLatest } from "../packages/db/dist/index.js";
+import { migrateToLatest, readMigrationInventory } from "../packages/db/dist/index.js";
 
 function required(name) {
   const value = process.env[name];
@@ -48,6 +48,8 @@ try {
     await bootstrap.end();
   }
 
+  const migrationsDirectory = new URL("../migrations", import.meta.url).pathname;
+  const expectedMigrations = (await readMigrationInventory(migrationsDirectory)).map(({ name }) => name);
   const migration = await migrateToLatest({
     connection: {
       url: migratorDb,
@@ -58,9 +60,10 @@ try {
       statementTimeoutMs: 30_000,
       applicationName: "atodotren-web-contract-migrate",
     },
-    migrationsDirectory: new URL("../migrations", import.meta.url).pathname,
+    migrationsDirectory,
   });
-  assert.equal(migration.applied.at(-1), "0022_web_station_added_delay.sql");
+  assert.deepEqual(migration.applied, expectedMigrations);
+  assert.deepEqual(migration.alreadyApplied, []);
 
   const databaseAdmin = new Client({ connectionString: adminDb });
   await databaseAdmin.connect();
