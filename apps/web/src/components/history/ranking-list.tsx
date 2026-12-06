@@ -9,16 +9,16 @@ export function RankingList({ ranking, lang, messages }: { readonly ranking: Cap
   return <div className="explore-table-frame">
     <table className="explore-table">
       <thead><tr>
-        <th scope="col" className="text-center">#</th>
-        <th scope="col" className="text-left">{messages.common.details}</th>
-        <th scope="col" className="text-right">{messages.common.mean}</th>
-        <th scope="col" className="text-right">{messages.common.punctuality}</th>
+        <th scope="col">#</th>
+        <th scope="col">{messages.common.details}</th>
+        <th scope="col">{messages.common.mean}</th>
+        <th scope="col">{messages.common.punctuality}</th>
       </tr></thead>
       <tbody>{ranking.value.map((item, index) => <tr key={item.id}>
         <td className="text-center font-bold tabular-nums text-muted">{index + 1}</td>
         <th scope="row" className="text-left font-bold">{item.label}<small className="block font-normal text-muted">{formatHistorySampleCount(item.sample, lang)}</small></th>
-        <td className="explore-delay-value whitespace-nowrap text-right font-bold tabular-nums" data-band={delayBand(item.meanDelaySeconds)}>{formatDelay(item.meanDelaySeconds, lang)}</td>
-        <td className="whitespace-nowrap text-right font-semibold tabular-nums text-primary">{formatPercent(item.punctuality)}</td>
+        <td className="explore-delay-value whitespace-nowrap font-bold tabular-nums" data-band={delayBand(item.meanDelaySeconds)}>{formatDelay(item.meanDelaySeconds, lang)}</td>
+        <td className="whitespace-nowrap font-semibold tabular-nums text-primary">{formatPercent(item.punctuality)}</td>
       </tr>)}</tbody>
     </table>
   </div>;

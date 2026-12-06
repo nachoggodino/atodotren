@@ -165,7 +165,10 @@ html[data-atodotren-offline="true"] .offline-status { display: flex; }
 .explore-table th, .explore-table td { padding: .65rem .5rem; vertical-align: middle; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
 .explore-table tr > :last-child { border-right: 0; }
 .explore-table tbody tr:last-child > * { border-bottom: 0; }
-.explore-table thead th { background: var(--surface-strong); color: var(--muted); font-size: .6875rem; font-weight: 750; }
+.explore-table thead th { background: var(--surface-strong); color: var(--muted); font-size: .6875rem; font-weight: 750; text-align: center; overflow-wrap: anywhere; }
+.explore-table tbody td { width: 1%; text-align: center; white-space: nowrap; }
+.explore-table tbody th[scope="row"] { overflow-wrap: anywhere; }
+@media (max-width: 639px) { .explore-table th, .explore-table td { padding-inline: .35rem; } }
 .explore-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-strong) 45%, var(--surface)); }
 .explore-delay-value[data-band="unknown"] { color: var(--muted); }
 .explore-delay-value[data-band="punctual"] { color: var(--success); }

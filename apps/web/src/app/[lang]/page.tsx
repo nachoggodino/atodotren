@@ -11,7 +11,6 @@ import { EntitySearch } from "@/components/search/entity-search";
 import type { Lang } from "@/lib/domain/contracts";
 import type { HistoryTrendPoint } from "@/lib/domain/history-analysis";
 import type { Messages } from "@/messages/types";
-import { BRAND } from "@/lib/brand/config";
 import { formatDuration } from "@/lib/domain/format";
 import { getMessages, isLang } from "@/lib/i18n";
 import { localizedPageMetadata, sharedLocalizedPath } from "@/lib/seo";
@@ -71,6 +70,6 @@ export default async function LandingPage({ params, searchParams }: { readonly p
       </Suspense>
     </section>
 
-    <footer className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-border pt-5 text-sm text-muted"><span>{BRAND.name} · {messages.landing.footerDescription}</span><Link className="flex items-center gap-1 rounded-md px-1 py-1 font-bold text-foreground transition-[transform,opacity] duration-100 active:scale-[.96] active:opacity-70" href={`/${lang}/methodology`}>{messages.landing.methodology}<ArrowUpRight className="size-4" /></Link></footer>
+    <footer className="mt-8 flex justify-center border-t border-border pt-5 text-center text-sm"><Link className="flex items-center gap-1 rounded-md px-1 py-1 font-bold text-foreground transition-[transform,opacity] duration-100 active:scale-[.96] active:opacity-70" href={`/${lang}/methodology`}>{messages.landing.methodology}<ArrowUpRight className="size-4" /></Link></footer>
   </div>;
 }
