@@ -169,6 +169,7 @@ export async function runIngest(options: IngestRunOptions): Promise<IngestRunRep
       const startedAt = now();
       const feedStarted = performance.now();
       let staticIndexDurationMs = 0;
+      let staticIndexFallback = false;
       let matchingNormalizationDurationMs = 0;
       let poll: PollRecord;
       let batch: NormalizedBatch | undefined;
@@ -190,6 +191,7 @@ export async function runIngest(options: IngestRunOptions): Promise<IngestRunRep
           const dates = inferenceServiceDates(capturedAt);
           if (options.loadStaticIndex === undefined) {
             staticCache = await cache.load(identities.descriptors, identities.routes, identities.stops, dates, capturedAt.getTime());
+            staticIndexFallback = cache.usedFallback;
           } else {
             const loaded = await options.loadStaticIndex(options.pool, identities.descriptors, identities.routes, identities.stops, dates);
             staticCache = mergeStaticMatchIndex(staticCache, loaded);
@@ -258,6 +260,7 @@ export async function runIngest(options: IngestRunOptions): Promise<IngestRunRep
         responseBytes: poll.responseBytes, responseDurationMs: poll.responseDurationMs,
         acquisitionDurationMs: poll.responseDurationMs,
         staticIndexDurationMs,
+        staticIndexFallback,
         matchingNormalizationDurationMs,
         persistenceDurationMs,
         totalFeedDurationMs: Math.round(performance.now() - feedStarted),

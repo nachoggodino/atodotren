@@ -37,6 +37,7 @@ void test('static cache shares positive and negative lookups, reprojects calenda
   let loads = 0;
   let active = '10';
   let fail = false;
+  let loadFail = false;
   const descriptor = { tripId: '10T1', routeId: '10R1', startTime: '25:15:00', scheduleRelationship: 'SCHEDULED' };
   const unknown = { tripId: 'unknown', scheduleRelationship: 'SCHEDULED' };
   const calendar = {
@@ -50,6 +51,7 @@ void test('static cache shares positive and negative lookups, reprojects calenda
     return { activeFeedVersionId: active };
   }, async (_pool, descriptors, routes, stops, _dates, version) => {
     loads += 1;
+    if (loadFail) throw new Error('lookup offline');
     assert.equal(version?.activeFeedVersionId, active);
     return {
       versionIdentity: version,
@@ -67,15 +69,29 @@ void test('static cache shares positive and negative lookups, reprojects calenda
   assert.equal(next.alertRoutes?.get('10R1')?.lineId, '1');
   assert.equal(reads, 1);
   assert.equal(loads, 1);
+  const fresh = { tripId: 'new', scheduleRelationship: 'SCHEDULED' };
+  loadFail = true;
+  const partial = await cache.load([descriptor, fresh], [], [], ['2026-08-22'], 60_000);
+  assert.equal(cache.usedFallback, true);
+  assert.equal(matchTrip(partial, { ...descriptor, startDate: '20260822' }).disposition, 'active-exact-trip');
+  loadFail = false;
+  await cache.load([fresh], [], [], ['2026-08-22'], 90_000);
+  assert.equal(cache.usedFallback, false);
+  assert.equal(loads, 3);
   fail = true;
-  await cache.load([descriptor], [], [], ['2026-08-22'], 300_000);
-  await assert.rejects(cache.load([{ tripId: 'new', scheduleRelationship: 'SCHEDULED' }], [], [], [], 300_000), /offline/);
+  const offline = await cache.load([descriptor, { ...fresh, tripId: 'other' }], [], [], ['2026-08-22'], 300_000);
+  assert.equal(cache.usedFallback, true);
+  assert.equal(matchTrip(offline, { ...descriptor, startDate: '20260822' }).disposition, 'active-exact-trip');
   fail = false;
   active = '11';
+  loadFail = true;
+  await assert.rejects(cache.load([descriptor], [], [], ['2026-08-22'], 300_000), /lookup offline/);
+  loadFail = false;
   const updated = await cache.load([descriptor, unknown], ['10R1'], ['A'], ['2026-08-22'], 300_000);
   assert.equal(updated.versionIdentity?.activeFeedVersionId, '11');
   assert.equal(updated.candidates[0]?.feedVersionId, '11');
-  assert.equal(loads, 2);
+  assert.equal(loads, 5);
+  assert.equal(cache.usedFallback, false);
 });
 
 void test('cold static-index failure is deferred safely and a later cycle retries normally', async () => {

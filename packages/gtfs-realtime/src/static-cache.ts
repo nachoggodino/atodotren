@@ -68,6 +68,10 @@ export class StaticMatchCache {
   readonly #covered = new Set<string>();
   #index: StaticMatchIndex | undefined;
   #checkedAt: number | undefined;
+  #hasUsableIndex = false;
+  #usedFallback = false;
+
+  public get usedFallback(): boolean { return this.#usedFallback; }
 
   public constructor(pool: Pool, readVersion = readStaticMatchVersion, loadIndex = loadStaticMatchIndex) {
     this.#pool = pool;
@@ -82,6 +86,7 @@ export class StaticMatchCache {
     inferenceDates: readonly string[],
     nowMs: number,
   ): Promise<StaticMatchIndex> {
+    this.#usedFallback = false;
     const requested = lookups(descriptors, routes, stops);
     if (this.#checkedAt === undefined || nowMs < this.#checkedAt || nowMs - this.#checkedAt >= VERSION_CHECK_MS) {
       try {
@@ -89,43 +94,49 @@ export class StaticMatchCache {
         if (!sameVersion(this.#index?.versionIdentity, version)) {
           this.#index = { candidates: [], versionIdentity: version };
           this.#covered.clear();
+          this.#hasUsableIndex = false;
         }
         this.#checkedAt = nowMs;
       } catch (error) {
-        // Preserve matching during an outage only if all requested identities
-        // were successfully resolved (including known misses) for this version.
-        if (this.#index === undefined || requested.some(({ key }) => !this.#covered.has(key))) throw error;
+        // Keep matching known trips during an outage. Unqueried identities
+        // remain uncovered and will be retried after PostgreSQL recovers.
+        if (this.#index === undefined || !this.#hasUsableIndex) throw error;
+        this.#usedFallback = true;
         return projectStaticMatchIndex(this.#index, descriptors, inferenceDates);
       }
     }
     const version = this.#index?.versionIdentity;
     if (version === undefined) throw new Error('Static version is unavailable');
     let missing = requested.filter(({ key }) => !this.#covered.has(key));
-    if (this.#covered.size + missing.length > MAX_CACHE_ENTRIES) {
-      this.#covered.clear();
-      this.#index = { candidates: [], versionIdentity: version };
-      missing = requested;
-    }
+    const reset = this.#covered.size + missing.length > MAX_CACHE_ENTRIES;
+    if (reset) missing = requested;
     if (missing.length > 0) {
-      const loaded = await this.#loadIndex(
-        this.#pool,
-        missing.flatMap(({ descriptor }) => descriptor === undefined ? [] : [descriptor]),
-        missing.flatMap(({ route }) => route === undefined ? [] : [route]),
-        missing.flatMap(({ stop }) => stop === undefined ? [] : [stop]),
-        [],
-        version,
-      );
-      const combined = mergeStaticMatchIndex(this.#index, loaded);
+      let loaded: StaticMatchIndex;
+      try {
+        loaded = await this.#loadIndex(
+          this.#pool,
+          missing.flatMap(({ descriptor }) => descriptor === undefined ? [] : [descriptor]),
+          missing.flatMap(({ route }) => route === undefined ? [] : [route]),
+          missing.flatMap(({ stop }) => stop === undefined ? [] : [stop]),
+          [],
+          version,
+        );
+      } catch (error) {
+        if (this.#index === undefined || !this.#hasUsableIndex) throw error;
+        this.#usedFallback = true;
+        return projectStaticMatchIndex(this.#index, descriptors, inferenceDates);
+      }
+      const combined = mergeStaticMatchIndex(reset ? undefined : this.#index, loaded);
       if (combined.candidates.length > MAX_CACHE_ENTRIES || missing.length > MAX_CACHE_ENTRIES) {
-        // A single oversized request can still be served, but is not retained.
-        this.#covered.clear();
-        this.#index = { candidates: [], versionIdentity: version };
+        // Serve oversized requests without evicting the last usable cache.
         return projectStaticMatchIndex(combined, descriptors, inferenceDates);
       }
+      if (reset) this.#covered.clear();
       this.#index = combined;
       for (const { key } of missing) this.#covered.add(key);
     }
     if (this.#index === undefined) throw new Error('Static cache is unavailable');
+    this.#hasUsableIndex = true;
     return projectStaticMatchIndex(this.#index, descriptors, inferenceDates);
   }
 }
