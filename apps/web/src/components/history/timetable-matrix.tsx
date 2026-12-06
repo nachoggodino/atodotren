@@ -36,7 +36,7 @@ export function TimetableMatrix({ matrix, lang, messages }: { readonly matrix: M
       <div aria-colcount={matrix.journeys.length + 1} aria-label={messages.history.matrix} aria-rowcount={matrix.stations.length + 1} className="max-h-[70vh] overflow-auto rounded-xl border border-border" data-testid="timetable-matrix" ref={scrollRef} role="grid">
         <div className="relative min-w-max text-xs" style={{ width: matrixWidth }}>
           <div className="sticky top-0 z-20 h-12 border-b border-border bg-surface-strong" role="row" aria-rowindex={1}>
-            <div aria-colindex={1} className="sticky left-0 z-30 grid h-12 place-items-center border-r border-border bg-surface-strong px-3 text-left font-bold" role="columnheader" style={{ width: STATION_COLUMN_WIDTH }}>
+            <div aria-colindex={1} className="sticky left-0 z-30 grid h-12 place-items-center border-r border-border bg-surface-strong px-3 text-center font-bold" role="columnheader" style={{ width: STATION_COLUMN_WIDTH }}>
               <span className="w-full">{messages.history.stationColumn}</span>
             </div>
             {virtualJourneys.map((virtualJourney) => {
@@ -57,7 +57,7 @@ export function TimetableMatrix({ matrix, lang, messages }: { readonly matrix: M
           </div>
           {matrix.stations.map((station, stationIndex) => (
             <div aria-rowindex={stationIndex + 2} className="relative border-b border-border last:border-b-0" key={station.id} role="row" style={{ height: ROW_HEIGHT }}>
-              <div aria-colindex={1} className="sticky left-0 z-10 flex h-full items-center border-r border-border bg-surface-strong px-3 font-bold whitespace-normal" role="rowheader" style={{ width: STATION_COLUMN_WIDTH }}>
+              <div aria-colindex={1} className="sticky left-0 z-10 flex h-full items-center justify-center border-r border-border bg-surface-strong px-3 text-center font-bold whitespace-normal" role="rowheader" style={{ width: STATION_COLUMN_WIDTH }}>
                 {station.name[lang]}
               </div>
               {virtualJourneys.map((virtualJourney) => {
