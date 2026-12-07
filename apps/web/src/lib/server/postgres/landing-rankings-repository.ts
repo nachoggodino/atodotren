@@ -1,10 +1,10 @@
 import type { LandingRankingCandidates, RankingItem } from "@/lib/domain/contracts";
+import { LANDING_RANKING_LIMIT } from "@/lib/domain/landing-rankings";
 import { MADRID_NETWORK } from "@/lib/domain/network";
 import { stationDisplayName } from "@/lib/domain/station-names";
 import type { PostgresClient, RawPostgresRow } from "./client";
 
 const MIN_SAMPLE = 20;
-import { LANDING_RANKING_LIMIT } from "@/lib/domain/landing-rankings";
 
 function count(value: unknown): number {
   const parsed = Number(value);
