@@ -49,8 +49,9 @@ BEGIN
       EXECUTE format('LOCK TABLE ONLY ingest.%I IN ACCESS EXCLUSIVE MODE NOWAIT', target.child_name);
       IF target.family = 'stop_evidence' THEN
         -- A capture partition can span several service dates. Wait for every date.
-        -- An update captured after an already closed journey is intentionally outside
-        -- the pilot's canonical snapshot; a pre-closure watermark gap is not.
+        -- A verified day freezes the canonical snapshot, not every raw observation.
+        -- An observation that missed closure (including a capture/commit race)
+        -- does not reopen the verified day or keep the partition forever.
         EXECUTE format($sql$
           SELECT EXISTS (
             SELECT 1 FROM ingest.%I e
@@ -61,7 +62,6 @@ BEGIN
               AND f.aggregate_algorithm_version=$1 AND f.status='verified'
             WHERE e.service_date IS NULL OR j.finalized_at IS NULL
               OR j.last_evidence_at IS NULL
-              OR (e.captured_at > j.last_evidence_at AND e.captured_at < j.finalized_at)
               OR f.finalized_at IS NULL OR f.finalized_at > $2 - interval '24 hours'
               OR EXISTS (SELECT 1 FROM analytics.dirty_scope d WHERE d.service_date=e.service_date)
           )$sql$, target.child_name) INTO blocked USING algorithm_version, as_of;

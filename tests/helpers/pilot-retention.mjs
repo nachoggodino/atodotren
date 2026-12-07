@@ -64,10 +64,10 @@ export async function probePilotRetention(pool, serviceDate, nextMorning, algori
         const child = await appendObservation(db,serviceDate,kind);
         const asOf = kind==='preclosure' ? afterGrace : new Date(nextMorning.getTime()+49*3600000);
         const report = await prune(db,asOf,algorithm);
-        if (kind==='late') {
-          assert.ok(report.dropped.includes(child),'Post-closure evidence does not reopen frozen results');
+        if (kind==='unverified') {
+          assert.ok(report.skipped.includes(child),'Unverified service dates must be retained');
         } else {
-          assert.ok(report.skipped.includes(child),'Unverified or pre-closure-gap evidence must be retained');
+          assert.ok(report.dropped.includes(child),'A verified frozen snapshot does not retain unselected observations');
         }
         assert.deepEqual(await fingerprints(db),original);
         edgeCases.push({kind,partition:child,dropped:report.dropped.includes(child)});

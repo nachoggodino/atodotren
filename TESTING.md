@@ -221,8 +221,9 @@ The upgrade probe also reads all schedule compatibility views using the actual i
 ### Free-plan pilot raw retention
 
 The disposable storage probe exercises the real worker role before and after the
-24-hour verified-day grace, including pre-closure gaps, unverified service dates
-and intentionally ignored post-closure observations. It compares canonical and
+24-hour verified-day grace, including unverified service dates and unselected
+observations on either side of journey closure. Only a verified frozen snapshot
+can release those observations. It compares canonical and
 daily aggregate fingerprints across the pruning transaction. After the immutable
 three-day reference stages, a separate measurement prunes all eligible raw
 families and verifies preservation of operational summaries. The historical upgrade fixture

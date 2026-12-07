@@ -226,8 +226,9 @@ rewrite, and keep the canonical and aggregate tables unchanged.
 
 - Raw stop evidence: remove a capture partition only when it is at least 24
   hours old and every referenced service day has been verified for at least 24
-  hours, without unresolved evidence, open journeys, dirty aggregates or
-  pre-closure watermark gaps. A mixed capture partition may remain longer.
+  hours, without unresolved evidence, open journeys or dirty aggregates.
+  A verified snapshot is authoritative even if an observation missed closure.
+  A mixed capture partition may remain longer.
 - Raw filtered payloads: 24 hours after the end of the capture partition.
 - Polls / quarantined entities: 3 / 7 days after the end of the partition, with
   the corresponding finalized Madrid summaries present.
@@ -237,8 +238,8 @@ rewrite, and keep the canonical and aggregate tables unchanged.
 - Canonical detail, existing monthly seal and historical aggregate policies:
   unchanged.
 
-There is no raw archive in this pilot. Late observations arriving after a
-journey has closed are not retroactively included in the frozen result.
+There is no raw archive in this pilot. Observations not processed before a journey closes (including late commits)
+are not retroactively included in the verified result.
 Once source evidence is pruned, replaying or repairing that historical
 journey from the original observations is no longer possible. Coverage and
 missing-evidence distinctions remain part of the public read model. Blocked
