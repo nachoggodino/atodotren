@@ -11,9 +11,20 @@ describe("landing duration presentation", () => {
 });
 
 describe("table data explanations", () => {
-  it("distinguishes added delay from recovered time and missing data", () => {
-    expect(tableExplanation("es", "Pitis", "added", 240, true)).toContain("se han añadido de media 4 m 00 s");
-    expect(tableExplanation("es", "Pitis", "added", -60, true)).toContain("se han recuperado");
-    expect(tableExplanation("es", "Pitis", "added", null, true)).toContain("no hay evidencia suficiente");
+  it("uses natural language for added delay, recovery and missing data", () => {
+    const station = { kind: "station", today: true } as const;
+    expect(tableExplanation("es", "Pitis", "added", 240, station)).toBe("La estación de Pitis ha añadido hoy de media 4 minutos al retraso de cada tren, respecto a la parada anterior.");
+    expect(tableExplanation("es", "Pitis", "added", -60, station)).toContain("ha recuperado hoy de media 1 minuto");
+    expect(tableExplanation("es", "Pitis", "added", null, station)).toContain("No hay suficientes datos de los trenes");
+  });
+  it("describes the full hour without repeating the selected date range", () => {
+    expect(tableExplanation("es", "07:00", "mean", 250, { kind: "hour" })).toBe("Los trenes que circulaban entre las 7:00 y las 7:59 han sufrido un retraso medio de 4 minutos y 10 segundos por parada.");
+  });
+  it("explains punctuality using the actual punctual percentage and correct unit", () => {
+    const stop = tableExplanation("es", "C1", "punctuality", .72, { kind: "line" });
+    expect(stop).toContain("72% de las veces con un retraso de 2 minutos o menos");
+    expect(stop).toContain("a las paradas");
+    expect(tableExplanation("es", "C1", "punctuality", .72, { kind: "line", unit: "journeys" })).toContain("al final de sus trayectos");
+    expect(tableExplanation("en", "C1", "coverage", .6, { kind: "line" })).toContain("60% of scheduled stops");
   });
 });
