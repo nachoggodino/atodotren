@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { auditStorageUpgrade } from '../tests/helpers/storage-upgrade.mjs';
+import { measurePilotRetention, probePilotRetention } from '../tests/helpers/pilot-retention.mjs';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 import { finalizeAnalytics, DEFAULT_AGGREGATE_ALGORITHM_VERSION } from '@atodotren/worker/analytics';
 import { prepareDatabase, workerPool, importFixture, prepareFeeds, runAuditIngest, shiftDate, writeAuditReport,
@@ -18,6 +19,7 @@ const retention = [];
 const retentionProbeSnapshots = [];
 let retentionPlan = null;
 let retentionProbe = null;
+let pilotRetention = null;
 let upgrade = null;
 const days = [];
 const admin = await prepareDatabase();
@@ -136,6 +138,7 @@ try {
   assert.ok(partitions >= 1, 'Contribution rows must be stored in monthly partitions');
   await importFixture(pool, directory, '-v2');
   await snapshot('static-version-2');
+  pilotRetention = await measurePilotRetention(pool,admin,asOf,algorithm);
 
   // Measure successful physical reclamation in a separate disposable DB with
   // the same timetable but only one train / one poll cycle. No gate bypass.
@@ -188,26 +191,7 @@ try {
       await probeAdmin.query("UPDATE operations.service_day_finalization SET source_checksum=repeat('0',64) WHERE service_date=$1",[serviceDate]);
       assert.equal(await compareWatermarks(probeAdmin),true);
     } finally { await probeAdmin.query('ROLLBACK'); }
-    // Exercise the pilot's actual destructive path under the real worker role,
-    // but roll it back so the strict manual retention probe remains independent.
-    const pilot = await probePool.connect();
-    try {
-      await pilot.query('BEGIN');
-      const partition = 'stop_evidence_' + serviceDate.replaceAll('-', '');
-      const fingerprint = async () => (await pilot.query(
-        'SELECT analytics.canonical_source_checksum($1) AS source, analytics.daily_checksum($1,$2) AS aggregate',
-        [serviceDate, algorithm])).rows[0];
-      const original = await fingerprint();
-      const beforeGrace = new Date(nextMorning.getTime() + 23 * 3600000);
-      const afterGrace = new Date(nextMorning.getTime() + 25 * 3600000);
-      const early = (await pilot.query('SELECT operations.prune_pilot_ingest($1,$2) AS report',[beforeGrace,algorithm])).rows[0].report;
-      assert.ok(!early.dropped.includes(partition),'Pilot must retain evidence within 24h of verification');
-      const expired = (await pilot.query('SELECT operations.prune_pilot_ingest($1,$2) AS report',[afterGrace,algorithm])).rows[0].report;
-      assert.ok(expired.dropped.includes(partition),JSON.stringify(expired));
-      assert.equal((await pilot.query('SELECT to_regclass($1) AS relation',['ingest.'+partition])).rows[0].relation,null);
-      assert.deepEqual(await fingerprint(),original,'Pilot must preserve canonical facts and historical aggregates');
-      console.log('STORAGE_PILOT '+JSON.stringify({early,expired}));
-    } finally { await pilot.query('ROLLBACK'); pilot.release(); }
+    await probePilotRetention(probePool,serviceDate,nextMorning,algorithm);
     const before = await snapshot('retention-probe-before',probeAdmin,retentionProbeSnapshots);
     const targets = (await probePool.query(`
       SELECT family, target_date::text AS date, blockers, source_rows::text AS rows
@@ -239,7 +223,7 @@ try {
     const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete, referenceCommit: baseline.sourceCommit,
       fixture: { days: 3, cyclesPerDay: cycles, trains: 12, trips: tripCount, stopsPerTrip },
       caveats: ['24 cycles per synthetic day, not full-day polling', 'physical allocated bytes include page overhead, no VACUUM FULL', 'no sealed-month canonical deletion', 'no production database used'],
-      snapshots, days, retentionPlan, retentionProbe, retentionProbeSnapshots, retention, upgrade };
+      snapshots, days, retentionPlan, retentionProbe, retentionProbeSnapshots, retention, pilotRetention, upgrade };
     await writeAuditReport('database-storage', report, [
       '## Database storage reference', '', 'Physical allocated bytes (heap, indexes, TOAST), exact row counts by table family in JSON.',
       '', '| Stage | Database bytes | Application bytes | Change | Vs reference |', '|---|---:|---:|---:|---:|',
