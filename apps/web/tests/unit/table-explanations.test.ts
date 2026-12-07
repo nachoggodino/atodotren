@@ -22,11 +22,11 @@ describe("table data explanations", () => {
   it("describes the full hour without repeating the selected date range", () => {
     expect(tableExplanation("es", "07:00", "mean", 250, { kind: "hour" })).toBe("Los trenes que circulaban entre las 7:00 y las 7:59 han sufrido un retraso medio de 4 minutos y 10 segundos por parada.");
   });
-  it("explains punctuality using the actual punctual percentage and correct unit", () => {
+  it("explains punctuality using the percentage of stop calls", () => {
     const stop = tableExplanation("es", "C1", "punctuality", .72, { kind: "line" });
     expect(stop).toContain("72% de las veces con un retraso de 2 minutos o menos");
     expect(stop).toContain("a las paradas");
-    expect(tableExplanation("es", "C1", "punctuality", .72, { kind: "line", unit: "journeys" })).toContain("al final de sus trayectos");
+    expect(tableExplanation("es", "Pitis", "punctuality", .72, { kind: "station" })).toContain("a la estación");
     expect(tableExplanation("en", "C1", "coverage", .6, { kind: "line" })).toContain("60% of scheduled stops");
   });
 });
