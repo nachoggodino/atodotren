@@ -3,7 +3,7 @@ import { MADRID_NETWORK } from "@/lib/domain/network";
 import { stationDisplayName } from "@/lib/domain/station-names";
 import type { PostgresClient, RawPostgresRow } from "./client";
 
-const MIN_SAMPLE = 100;
+const MIN_SAMPLE = 20;
 const LIMIT = 5;
 
 function count(value: unknown): number {

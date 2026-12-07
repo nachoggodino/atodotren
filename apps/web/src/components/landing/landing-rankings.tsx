@@ -10,7 +10,6 @@ function capability(items: readonly RankingItem[] | undefined): Capability<reado
 export async function LandingRankingsSection({ rankings, lang, messages }: { readonly rankings: Promise<LandingRankings | null>; readonly lang: Lang; readonly messages: Messages }) {
   const data = await rankings;
   return <section className="mt-10" data-testid="landing-rankings">
-    <p className="mb-3 text-xs font-semibold text-muted">{messages.landing.rankingsPeriod}</p>
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="min-w-0">
         <h2 className="mb-3 text-2xl font-black tracking-tight">{messages.landing.worstStations}</h2>

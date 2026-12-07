@@ -37,12 +37,11 @@ export async function getLandingOverview(scenario?: string) {
 
 export async function getLandingRankings(scenario?: string): Promise<LandingRankings> {
   const now = new Date();
-  const from = madridDateOffset(-30, now);
-  const to = madridDateOffset(-1, now);
+  const today = madridDateOffset(0, now);
   const adapter = await getDataAdapter(scenario);
-  // Only past service dates: reuse the historical TTL and single-flight cache.
-  return getCached(cacheKey(["landing", "rankings", scenarioKey(scenario), from, to]), cacheSecondsForDate(to, now), () =>
-    adapter.landingRankings?.(from, to) ?? Promise.resolve({ stations: [], lines: [] }));
+  // Reuse the current-day historical TTL and single-flight cache.
+  return getCached(cacheKey(["landing", "rankings", scenarioKey(scenario), today]), cacheSecondsForDate(today, now), () =>
+    adapter.landingRankings?.(today, today) ?? Promise.resolve({ stations: [], lines: [] }));
 }
 
 export async function getLandingHistoryTrend(scenario?: string): Promise<readonly HistoryTrendPoint[]> {
