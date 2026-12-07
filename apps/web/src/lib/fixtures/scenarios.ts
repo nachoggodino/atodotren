@@ -114,7 +114,7 @@ function fixtureLandingOverview(scenario: FixtureScenario): LandingOverviewRespo
       totalDelaySeconds: at > now ? null : Math.round(dayDelaySeconds * Math.pow(index / lastObservedIndex, 1.18)),
     };
   });
-  return { meta: liveMeta(scenario, stats, activeTrains), activeTrains, activeDelaySeconds, dayDelaySeconds, trend };
+  return { meta: liveMeta(scenario, stats, activeTrains), activeTrains, activeDelaySeconds, dayDelaySeconds, dayPunctuality: stats.punctuality, trend };
 }
 
 export function createFixtureAdapter(rawScenario: string): PublicDataAdapter {
@@ -138,6 +138,14 @@ export function createFixtureAdapter(rawScenario: string): PublicDataAdapter {
       }
       if (scenario === "ambiguous-search" && normalizedNeedle.includes("aeropuerto")) return results.filter((result) => result.id.startsWith("aeropuerto"));
       return results.slice(0, SEARCH_RESULT_LIMIT);
+    },
+    async landingRankings() {
+      failSource(scenario);
+      if (scenario === "outage" || scenario === "zero-observed" || scenario === "zero-scheduled") return { stations: [], lines: [] };
+      return {
+        stations: fixtureStations.slice(0, 5).map((station, index) => ({ id: station.id, label: station.name.es, sample: 250, meanDelaySeconds: 180 - index * 25, punctuality: 0.45 + index * 0.07 })),
+        lines: fixtureLines.slice(0, 5).map((line, index) => ({ id: line.slug, label: line.code, sample: 1000, meanDelaySeconds: 360 - index * 35, punctuality: 0.40 + index * 0.06 })),
+      };
     },
     async landingOverview() {
       failSource(scenario);

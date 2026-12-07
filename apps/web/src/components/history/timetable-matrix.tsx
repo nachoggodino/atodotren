@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import type { Lang, MatrixCell, MatrixResponse } from "@/lib/domain/contracts";
 import { formatDelay, formatMadridTime } from "@/lib/domain/format";
+import { matrixExplanation } from "@/lib/domain/table-explanations";
 import { matrixCellPresentation } from "@/lib/domain/matrix-presentation";
 import { evidenceLabel } from "@/lib/i18n/domain-labels";
 import type { Messages } from "@/messages/types";
@@ -108,7 +109,7 @@ export function TimetableMatrix({ matrix, lang, messages }: { readonly matrix: M
           <div>
             <p className="eyebrow">{messages.common.details}</p>
             <p className="mt-1 font-bold">{formatMadridTime(selected.scheduledAt, lang)} · {evidenceLabel(selected.state, messages)}</p>
-            <p className="mt-1 text-sm text-muted">{formatDelay(selected.delaySeconds, lang)}</p>
+            <p className="mt-1 text-sm text-muted">{matrixExplanation(selected, matrix.stations.find((station) => station.id === selected.stationId)?.name[lang] ?? selected.stationId, lang)}</p>
           </div>
           <button className="grid size-11 place-items-center rounded-md hover:bg-muted-soft" onClick={() => setSelected(null)} aria-label={messages.nav.close} type="button">
             <X className="size-4" />

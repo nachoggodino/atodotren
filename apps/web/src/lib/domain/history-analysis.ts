@@ -21,6 +21,12 @@ export interface HistoryTrendPoint {
   readonly cancellationRate: number | null;
 }
 
+/** A zero-based cancellation scale, with 10-point headroom steps and no clipped percentages. */
+export function cancellationAxisMax(points: readonly HistoryTrendPoint[]): number {
+  const maximum = points.reduce((max, point) => Math.max(max, (point.cancellationRate ?? 0) * 100), 0);
+  return Math.min(100, Math.max(10, Math.ceil(maximum / 10) * 10));
+}
+
 /** Missing days are gaps, never zero-delay or perfect-punctuality observations. */
 export function completeHistoryTrend(points: readonly HistoryTrendPoint[], from: string, to: string): readonly HistoryTrendPoint[] {
   const byDate = new Map(points.map((point) => [point.date, point]));

@@ -142,6 +142,7 @@ export interface LandingOverviewResponse {
   readonly activeTrains: number;
   readonly activeDelaySeconds: number;
   readonly dayDelaySeconds: number;
+  readonly dayPunctuality: number | null;
   readonly trend: readonly LandingDelayPoint[];
 }
 
@@ -157,6 +158,8 @@ export interface HistoryFilters {
 }
 export interface HistoryPoint { readonly date: string; readonly scheduled: number; readonly observed: number; readonly punctuality: number | null; readonly meanDelaySeconds: number | null; readonly coverage: number | null }
 export interface RankingItem { readonly id: string; readonly label: string; readonly sample: number; readonly meanDelaySeconds: number | null; readonly punctuality: number | null }
+/** Landing rankings use stop-call punctuality; the station delay is a paired-stop delta. */
+export interface LandingRankings { readonly stations: readonly RankingItem[]; readonly lines: readonly RankingItem[] }
 export interface HourWeekdayItem { readonly weekday: number; readonly hour: number; readonly scheduled: number; readonly sample: number; readonly meanDelaySeconds: number | null; readonly coverage: number | null }
 export interface SegmentDelayItem { readonly id: string; readonly label: string; readonly direction: DirectionId; readonly sample: number; readonly addedDelaySeconds: number | null }
 export interface VolumeReliabilityItem { readonly id: string; readonly label: string; readonly scheduled: number; readonly sample: number; readonly meanDelaySeconds: number | null; readonly punctuality: number | null; readonly coverage: number | null }

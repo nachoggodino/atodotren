@@ -5,7 +5,7 @@ import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YA
 import { historyAnalysisCopy } from "@/components/history/history-analysis-copy";
 import type { Lang } from "@/lib/domain/contracts";
 import { formatHistoryDate } from "@/lib/domain/format";
-import type { HistoryTrendPoint } from "@/lib/domain/history-analysis";
+import { cancellationAxisMax, type HistoryTrendPoint } from "@/lib/domain/history-analysis";
 import type { Messages } from "@/messages/types";
 import { CHART_LAYOUT, CHART_TOOLTIP_STYLE } from "./config";
 
@@ -20,7 +20,7 @@ function metricValue(point: HistoryTrendPoint, metric: TrendMetric): number | nu
   return point.cancellationRate === null ? null : Math.round(point.cancellationRate * 1000) / 10;
 }
 
-export function HistoryTrend({ points, lang, messages, testId = "explore-trend" }: { readonly points: readonly HistoryTrendPoint[]; readonly lang: Lang; readonly messages: Messages; readonly testId?: string }) {
+export function HistoryTrend({ points, lang, messages, testId = "explore-trend", adaptiveCancellationAxis = false }: { readonly points: readonly HistoryTrendPoint[]; readonly lang: Lang; readonly messages: Messages; readonly testId?: string; readonly adaptiveCancellationAxis?: boolean }) {
   const [metric, setMetric] = useState<TrendMetric>("mean");
   const copy = historyAnalysisCopy(lang);
   const crossesYear = new Set(points.map((point) => point.date.slice(0, 4))).size > 1;
@@ -56,7 +56,7 @@ export function HistoryTrend({ points, lang, messages, testId = "explore-trend" 
           <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fill: "var(--muted)", fontSize: 11 }} />
           <YAxis
             axisLine={false}
-            {...(metric === "punctuality" || metric === "cancellation-rate" ? { domain: [0, 100] as [number, number] } : {})}
+            {...(metric === "punctuality" || metric === "cancellation-rate" ? { domain: [0, metric === "cancellation-rate" && adaptiveCancellationAxis ? cancellationAxisMax(points) : 100] as [number, number] } : {})}
             tickLine={false}
             tick={{ fill: "var(--muted)", fontSize: 11 }}
             width={42}

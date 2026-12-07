@@ -202,6 +202,8 @@ export function HistoryFiltersForm({ filters, messages }: { readonly filters: Hi
     { label: messages.history.weekend, days: [0, 6] },
   ];
   const weekdays = [1, 2, 3, 4, 5, 6, 0] as const;
+  const activeWeekdays = weekdays.filter((day) => filters.weekdays.includes(day));
+  const weekdaySummary = activeWeekdays.length === 0 || activeWeekdays.length === 7 ? "" : activeWeekdays.map((day) => messages.history.weekdayInitials[day]).join(",");
 
   return (
     <>
@@ -255,9 +257,10 @@ export function HistoryFiltersForm({ filters, messages }: { readonly filters: Hi
             type="button"
           >
             <Filter className="size-3.5 shrink-0 text-[var(--landing-highlight)]" />
-            <span className="shrink-0 tabular-nums">{hourLabel(committedHours.from)}</span>
-            <ArrowRight className="size-3 shrink-0 text-muted" aria-hidden="true" />
-            <span className="min-w-0 truncate tabular-nums">{hourLabel(committedHours.to)}</span>
+            <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 py-1">
+              <span className="flex shrink-0 items-center gap-1 tabular-nums">{hourLabel(committedHours.from)}<ArrowRight className="size-3 shrink-0 text-muted" aria-hidden="true" />{hourLabel(committedHours.to)}</span>
+              {weekdaySummary === "" ? null : <span className="min-w-0 break-words" title={activeWeekdays.map((day) => weekdayLabel(day, messages)).join(", ")}> - {weekdaySummary}</span>}
+            </span>
           </Ariakit.PopoverDisclosure>
           <Ariakit.Popover className={FILTER_POPOVER_CLASS} data-testid="explore-filter-popover" gutter={8} portal>
             <Ariakit.PopoverHeading className="sr-only">{messages.history.filters}</Ariakit.PopoverHeading>

@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { completeHistoryTrend, type HistoryTrendPoint } from "@/lib/domain/history-analysis";
+import { cancellationAxisMax, completeHistoryTrend, type HistoryTrendPoint } from "@/lib/domain/history-analysis";
+
+describe("landing cancellation axis", () => {
+  it("uses a compact zero-based domain without hiding high cancellation rates", () => {
+    const point: HistoryTrendPoint = { date: "2026-12-06", scheduled: 5, observed: 4, punctuality: .75, meanDelaySeconds: 30, medianDelaySeconds: 15, delayedStops: 1, coverage: .8, cancellationRate: null };
+    expect(cancellationAxisMax([])).toBe(10);
+    expect(cancellationAxisMax([{ ...point, cancellationRate: .08 }])).toBe(10);
+    expect(cancellationAxisMax([{ ...point, cancellationRate: .42 }])).toBe(50);
+    expect(cancellationAxisMax([{ ...point, cancellationRate: .93 }])).toBe(100);
+  });
+});
 
 describe("history trend calendar", () => {
   it("preserves observations and represents unavailable dates as gaps", () => {
