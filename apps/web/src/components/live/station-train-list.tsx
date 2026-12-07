@@ -71,6 +71,7 @@ function StationTrainRow({ train, generatedAt, lang, messages }: { readonly trai
             <span className="min-w-0 truncate text-xs font-semibold text-muted">{messages.live.towards} {destination}</span>
           </div>
         </div>
+        <p className="mt-2 text-xs text-muted">{lang === "es" ? `El tren ${train.id} hacia ${destination}${arrivalAt === null ? " no tiene una hora de llegada disponible." : ` tiene prevista su llegada a esta estación en ${eta}.`}` : `Train ${train.id} towards ${destination}${arrivalAt === null ? " has no available arrival time." : ` is expected at this station in ${eta}.`}`}</p>
         <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-3">
           <DetailField label={messages.live.nextArrival} value={formatMadridTime(train.scheduledArrivalAt, lang, true)} />
           <DetailField label={messages.live.probableArrival} value={formatMadridTime(train.probableArrivalAt, lang, true)} />

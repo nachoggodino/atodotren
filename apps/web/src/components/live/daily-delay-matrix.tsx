@@ -7,6 +7,7 @@ import { useMemo, useRef, useState } from "react";
 import type { Lang, MatrixCell, MatrixDirection, MatrixResponse, StationRef } from "@/lib/domain/contracts";
 import { DELAY_SEVERITY_THRESHOLDS_SECONDS } from "@/lib/domain/delay-policy";
 import { formatDelay, formatMadridTime } from "@/lib/domain/format";
+import { matrixExplanation } from "@/lib/domain/table-explanations";
 import { matrixCellPresentation } from "@/lib/domain/matrix-presentation";
 import type { Messages } from "@/messages/types";
 import { SegmentedRadio } from "./segmented-radio";
@@ -188,7 +189,7 @@ export function DailyDelayMatrix({ matrix, lang, messages }: { readonly matrix: 
       <Ariakit.Popover className="z-[80] min-w-48 rounded-xl border border-border bg-surface-strong p-3 shadow-[var(--shadow-float)] outline-none" gutter={7} portal data-testid="live-matrix-detail">
         {selected === null ? null : (
           <div className="text-sm">
-            <p className="font-black">{selected.station.name[lang]}</p>
+            <p className="font-black">{selected.station.name[lang]}</p><p className="mt-1 max-w-[16rem] text-xs text-muted">{matrixExplanation(selected.cell, selected.station.name[lang], lang)}</p>
             <dl className="mt-2 grid gap-1.5">
               <div className="flex items-baseline justify-between gap-4"><dt className="text-muted">{messages.common.state}</dt><dd className="font-bold capitalize">{matrixStateLabel(selected.cell, messages)}</dd></div>
               <div className="flex items-baseline justify-between gap-4"><dt className="text-muted">{messages.live.expectedTime}</dt><dd className="font-mono font-bold">{formatMadridTime(selected.cell.scheduledAt, lang)}</dd></div>

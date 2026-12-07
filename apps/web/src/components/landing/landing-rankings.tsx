@@ -13,11 +13,11 @@ export async function LandingRankingsSection({ rankings, lang, messages }: { rea
     <div className="grid gap-6 lg:grid-cols-2">
       <div className="min-w-0">
         <h2 className="mb-3 text-2xl font-black tracking-tight">{messages.landing.worstStations}</h2>
-        <RankingList ranking={capability(data?.stations)} lang={lang} messages={messages} entityLabel={messages.common.station} meanLabel={messages.landing.addedDelay} compact />
+        <RankingList ranking={capability(data?.stations)} lang={lang} messages={messages} entityLabel={messages.common.station} meanLabel={messages.landing.addedDelay} compact addedDelay />
       </div>
       <div className="min-w-0">
         <h2 className="mb-3 text-2xl font-black tracking-tight">{messages.landing.worstLines}</h2>
-        <RankingList ranking={capability(data?.lines)} lang={lang} messages={messages} entityLabel={messages.common.line} meanLabel={messages.landing.meanStopDelay} compact />
+        <RankingList ranking={capability(data?.lines)} lang={lang} messages={messages} entityLabel={messages.common.line} meanLabel={messages.landing.meanStopDelay} compact meanUnit={lang === "es" ? "parada" : "stop"} />
       </div>
     </div>
   </section>;

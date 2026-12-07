@@ -12,7 +12,8 @@ import { EntitySearch } from "@/components/search/entity-search";
 import type { Lang } from "@/lib/domain/contracts";
 import type { HistoryTrendPoint } from "@/lib/domain/history-analysis";
 import type { Messages } from "@/messages/types";
-import { formatDuration } from "@/lib/domain/format";
+import { InfoHelp } from "@/components/feedback/data-help";
+import { formatDayDuration } from "@/lib/domain/format";
 import { getMessages, isLang } from "@/lib/i18n";
 import { localizedPageMetadata, sharedLocalizedPath } from "@/lib/seo";
 import { getLandingOverview, getLandingHistoryTrend, getLandingRankings } from "@/lib/server/services";
@@ -64,7 +65,7 @@ export default async function LandingPage({ params, searchParams }: { readonly p
     </section>
 
     <section className="mt-10" data-testid="landing-delay-trend">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><div><p className="eyebrow">{messages.landing.delayTrend}</p><h2 className="mt-1 text-2xl font-black tracking-tight text-[var(--landing-delay)]">{formatDuration(data.dayDelaySeconds, lang)}</h2></div><span className="text-xs font-bold text-muted">{messages.landing.delayTrendWindow}</span></div>
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><div><p className="eyebrow flex items-center gap-1.5">{messages.landing.delayTrend}<InfoHelp label={messages.landing.todayDelay} description={messages.landing.todayDelayHelp} /></p><h2 className="mt-1 text-2xl font-black tracking-tight text-[var(--landing-delay)]">{formatDayDuration(data.dayDelaySeconds, lang)}</h2></div><span className="text-xs font-bold text-muted">{messages.landing.delayTrendWindow}</span></div>
       <LandingDelayTrend points={data.trend} lang={lang} messages={messages} />
     </section>
 
