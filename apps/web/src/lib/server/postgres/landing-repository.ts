@@ -1,4 +1,5 @@
 import type { LandingOverviewResponse } from "@/lib/domain/contracts";
+import { rankLandingLines } from "@/lib/domain/landing-rankings";
 import { DataContractError } from "@/lib/domain/errors";
 import { MADRID_NETWORK } from "@/lib/domain/network";
 import type { PostgresClient, RawPostgresRow } from "./client";
@@ -63,6 +64,7 @@ export function createLandingRepository(client: PostgresClient, live: LiveReposi
         activeDelaySeconds: activeJourneyDelay(activeJourneyRows),
         dayDelaySeconds,
         dayPunctuality: network.stats.punctuality,
+        lineRankings: rankLandingLines(network.lines),
         trend,
       };
     },

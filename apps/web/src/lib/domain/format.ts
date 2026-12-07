@@ -35,9 +35,14 @@ export function formatDuration(seconds: number, lang: Lang): string {
 export function formatDayDuration(seconds: number, lang: Lang): string {
   const totalMinutes = Math.max(0, Math.round(seconds / 60));
   const days = Math.floor(totalMinutes / 1440);
-  if (days === 0) return formatDuration(seconds, lang);
+  const hours = Math.floor(totalMinutes / 60) % 24;
+  const minutes = totalMinutes % 60;
   const number = new Intl.NumberFormat(lang === "es" ? "es-ES" : "en-GB");
-  return `${number.format(days)} d ${number.format(Math.floor(totalMinutes / 60) % 24)} h ${number.format(totalMinutes % 60)} min`;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${number.format(days)} ${lang === "es" ? days === 1 ? "día" : "días" : days === 1 ? "day" : "days"}`);
+  if (days > 0 || hours > 0) parts.push(`${number.format(hours)} ${lang === "es" ? hours === 1 ? "hora" : "horas" : hours === 1 ? "hour" : "hours"}`);
+  if (days > 0 || hours === 0 || minutes > 0) parts.push(`${number.format(minutes)} min`);
+  return parts.join(" ");
 }
 
 export function formatPercent(value: number | null): string {

@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { HistoryFilters, HistoryResponse, LandingRankings, MatrixResult } from "@/lib/domain/contracts";
+import type { HistoryFilters, HistoryResponse, LandingOverviewResponse, LandingRankings, MatrixResult } from "@/lib/domain/contracts";
 import { madridDateOffset } from "@/lib/domain/dates";
 import { MADRID_NETWORK } from "@/lib/domain/network";
 import { completeHistoryTrend } from "@/lib/domain/history-analysis";
@@ -35,13 +35,17 @@ export async function getLandingOverview(scenario?: string) {
   return getCached(cacheKey(["landing", "overview", scenarioKey(scenario)]), LIVE_CACHE_SECONDS, () => adapter.landingOverview());
 }
 
-export async function getLandingRankings(scenario?: string): Promise<LandingRankings> {
+export async function getLandingRankings(overview: Promise<LandingOverviewResponse>, scenario?: string): Promise<LandingRankings> {
   const now = new Date();
   const today = madridDateOffset(0, now);
   const adapter = await getDataAdapter(scenario);
-  // Reuse the current-day historical TTL and single-flight cache.
-  return getCached(cacheKey(["landing", "rankings", scenarioKey(scenario), today]), cacheSecondsForDate(today, now), () =>
-    adapter.landingRankings?.(today, today) ?? Promise.resolve({ stations: [], lines: [] }));
+  // Station deltas retain the historical cache; line rankings reuse the live summary.
+  const [stations, data] = await Promise.all([
+    getCached(cacheKey(["landing", "station-rankings", scenarioKey(scenario), today]), cacheSecondsForDate(today, now), () =>
+      adapter.landingStationRankings?.(today, today) ?? Promise.resolve([])),
+    overview,
+  ]);
+  return { stations, lines: data.lineRankings };
 }
 
 export async function getLandingHistoryTrend(scenario?: string): Promise<readonly HistoryTrendPoint[]> {

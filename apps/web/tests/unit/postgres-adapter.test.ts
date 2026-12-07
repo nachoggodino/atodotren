@@ -63,19 +63,15 @@ function client(query: PostgresClient["query"]): PostgresClient {
 }
 
 describe("PostgreSQL domain mapping", () => {
-  it("maps landing station deltas and line stop-call metrics with their own denominators", async () => {
+  it("maps landing station deltas with separate stop punctuality denominator", async () => {
     const query = vi.fn<PostgresClient["query"]>().mockResolvedValue([
-      { kind: "station", id: "pitis", label: "Madrid-Pitis", sample: "20", delay_sum: "1600", punctual_sample: "25", punctual_count: "10" },
-      { kind: "line", id: "c1", label: "C1", sample: "30", delay_sum: "9000", punctual_sample: "30", punctual_count: "12" },
+      { id: "pitis", label: "Madrid-Pitis", sample: "20", delay_sum: "1600", punctual_sample: "25", punctual_count: "10" },
     ]);
     const adapter = createPostgresAdapter(config, client(query));
-    const rankings = await adapter.landingRankings?.("2026-12-07", "2026-12-07");
+    const rankings = await adapter.landingStationRankings?.("2026-12-07", "2026-12-07");
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0]?.[1]).toEqual(["madrid", "2026-12-07", "2026-12-07", 20, 5]);
-    expect(rankings).toEqual({
-      stations: [{ id: "pitis", label: "Pitis", sample: 20, meanDelaySeconds: 80, punctuality: .4 }],
-      lines: [{ id: "c1", label: "C1", sample: 30, meanDelaySeconds: 300, punctuality: .4 }],
-    });
+    expect(rankings).toEqual([{ id: "pitis", label: "Pitis", sample: 20, meanDelaySeconds: 80, punctuality: .4 }]);
   });
 
   it("normalizes the 72-bin h30-v1 histogram before React sees it", () => {

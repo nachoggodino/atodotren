@@ -41,11 +41,12 @@ export default async function LandingPage({ params, searchParams }: { readonly p
     console.error("Landing history trend unavailable");
     return null;
   });
-  const rankings = getLandingRankings(query.scenario).catch(() => {
+  const overview = getLandingOverview(query.scenario);
+  const rankings = getLandingRankings(overview, query.scenario).catch(() => {
     console.error("Landing rankings unavailable");
     return null;
   });
-  const data = await getLandingOverview(query.scenario);
+  const data = await overview;
   const titleHighlightIndex = messages.landing.title.indexOf(messages.landing.titleHighlight);
   const hasTitleHighlight = titleHighlightIndex >= 0;
 
@@ -65,7 +66,7 @@ export default async function LandingPage({ params, searchParams }: { readonly p
     </section>
 
     <section className="mt-10" data-testid="landing-delay-trend">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><div><p className="eyebrow flex items-center gap-1.5">{messages.landing.delayTrend}<InfoHelp label={messages.landing.todayDelay} description={messages.landing.todayDelayHelp} /></p><h2 className="mt-1 text-2xl font-black tracking-tight text-[var(--landing-delay)]">{formatDayDuration(data.dayDelaySeconds, lang)}</h2></div><span className="text-xs font-bold text-muted">{messages.landing.delayTrendWindow}</span></div>
+      <div className="mb-4"><p className="eyebrow flex items-center gap-1.5">{messages.landing.delayTrend}<InfoHelp label={messages.landing.todayDelay} description={messages.landing.todayDelayHelp} /></p><h2 className="mt-1 text-2xl font-black tracking-tight text-[var(--landing-delay)]">{formatDayDuration(data.dayDelaySeconds, lang)}</h2></div>
       <LandingDelayTrend points={data.trend} lang={lang} messages={messages} />
     </section>
 

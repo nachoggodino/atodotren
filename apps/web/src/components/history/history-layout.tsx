@@ -87,7 +87,7 @@ export function HistoryLayout({
         {...(scenario === undefined ? {} : { scenario })}
       />
 
-      {data.rankings.status === "unavailable" ? null : <section className="mt-12"><h2 className="text-2xl font-black">{messages.history.rankings}</h2><div className="mt-4"><RankingList ranking={data.rankings} lang={lang} messages={messages} helpContext={{ kind: "line", unit: data.filters.hour === null && data.filters.direction === null ? "journeys" : "stops" }} /></div></section>}
+      {data.rankings.status === "unavailable" ? null : <section className="mt-12"><h2 className="text-2xl font-black">{messages.history.rankings}</h2><div className="mt-4"><RankingList ranking={data.rankings} lang={lang} messages={messages} helpContext={{ kind: "line" }} /></div></section>}
       <HistoryInsights data={data} lang={lang} messages={messages} />
       {matrix === undefined ? null : <section className="mt-12 border-t border-border pt-8"><h2 className="text-2xl font-black">{messages.history.matrix}</h2><div className="mx-1 mt-4">{matrix}</div></section>}
     </div>

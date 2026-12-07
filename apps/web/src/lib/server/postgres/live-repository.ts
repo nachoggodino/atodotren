@@ -10,6 +10,7 @@ import { liveTrainFromRow } from "./mappers/train";
 import type { MetadataRepository } from "./metadata-repository";
 import { parseAggregateRow, parseHealthTimestamp, parseLiveVehicleRow, type AggregateRow } from "./row-parser";
 import { emptySummaryStats, summaryFromAggregateRows } from "./stats";
+import { currentStopSummaryQuery } from "./stop-summary-query";
 import type { TopologyRepository } from "./topology-repository";
 
 const COMPARISON_LOOKBACK_DAYS = 56;
@@ -52,7 +53,7 @@ function lineAggregateMap(rows: readonly RawPostgresRow[]): ReadonlyMap<string, 
   for (const row of rows) {
     if (typeof row.line_slug !== "string" || row.line_slug === "") throw new Error("Invalid line history identity");
     if (result.has(row.line_slug)) throw new Error(`Duplicate current line aggregate for ${row.line_slug}`);
-    result.set(row.line_slug, parseAggregateRow(row, "api.history_line_day"));
+    result.set(row.line_slug, parseAggregateRow(row, "stop-call line summary"));
   }
   return result;
 }
@@ -155,18 +156,17 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
   return {
     async network(now = new Date()) {
       const date = currentMadridDate(now);
-      const [lines, vehicleRows, health, networkRows, lineRows, dayMetadata] = await Promise.all([
+      const query = currentStopSummaryQuery(date);
+      const [lines, vehicleRows, health, lineRows, dayMetadata] = await Promise.all([
         catalog.lines(),
         vehicles(),
         sourceAt(),
-        client.query("SELECT * FROM api.history_network_day WHERE network_slug = $1 AND service_date = $2::date", [MADRID_NETWORK.slug, date]),
-        client.query("SELECT * FROM api.history_line_day WHERE network_slug = $1 AND service_date = $2::date", [MADRID_NETWORK.slug, date]),
+        client.query(query.sql, query.values),
         metadata.forDates([date], now),
       ]);
-      if (networkRows.length > 1) throw new Error("Duplicate current network aggregate");
-      const aggregateRows = networkRows.map((row) => parseAggregateRow(row, "api.history_network_day"));
-      const stats = aggregateRows.length === 0 ? emptySummaryStats() : summaryFromAggregateRows(aggregateRows);
       const perLine = lineAggregateMap(lineRows);
+      const aggregateRows = [...perLine.values()];
+      const stats = summaryFromAggregateRows(aggregateRows);
       const activeByLine = new Map<string, number>();
       for (const vehicle of vehicleRows) activeByLine.set(vehicle.lineSlug, (activeByLine.get(vehicle.lineSlug) ?? 0) + 1);
       const performance: LinePerformance[] = lines.map((line) => {
@@ -183,16 +183,17 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
       const line = await catalog.line(slug);
       if (line === null) return null;
       const date = currentMadridDate(now);
+      const query = currentStopSummaryQuery(date, slug);
       const [vehicleRows, health, summaryRows, patterns, dayMetadata, usual] = await Promise.all([
         vehicles(slug),
         sourceAt(),
-        client.query("SELECT * FROM api.history_line_day WHERE network_slug = $1 AND line_slug = $2 AND service_date = $3::date", [MADRID_NETWORK.slug, slug, date]),
+        client.query(query.sql, query.values),
         topology.patterns(slug),
         metadata.forDates([date], now),
         comparison("history_line_hour", "line_slug", slug, date, madridHour(now)),
       ]);
       if (summaryRows.length > 1) throw new Error(`Duplicate current line aggregate for ${slug}`);
-      const aggregates = summaryRows.map((row) => parseAggregateRow(row, "api.history_line_day"));
+      const aggregates = summaryRows.map((row) => parseAggregateRow(row, "stop-call line summary"));
       const stats = aggregates.length === 0 ? emptySummaryStats() : summaryFromAggregateRows(aggregates);
       const trains = vehicleRows.map((row) => liveTrainFromRow(row, line));
       return { meta: liveResponseMeta({ stats, sourceAt: health, activeTrains: trains.length, serviceDate: date, finalization: dayMetadata.finalization, provenance: algorithmProvenance(aggregates.flatMap((row) => row.algorithmVersions)), precision: "mixed", now }), context: line, stats, comparison: usual, patterns, trains };

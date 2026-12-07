@@ -25,10 +25,7 @@ function VolumeReliability({ capability, lang, messages, unit, helpContext }: { 
 export function HistoryInsights({ data, lang, messages }: { readonly data: HistoryResponse; readonly lang: Lang; readonly messages: Messages }) {
   const showStations = data.context.kind !== "station";
   const showSegments = data.context.kind === "line";
-  // Unfiltered network line-day aggregates count journeys; hourly and station aggregates count stop calls.
-  const volumeUnit = data.context.kind === "network" && data.filters.hour === null && data.filters.direction === null
-    ? messages.history.volumeJourneys
-    : messages.history.volumeStops;
+  const volumeUnit = messages.history.volumeStops;
   return <>
     <section className="mt-12 grid gap-10 border-t border-border pt-8 lg:grid-cols-2">
       {showStations ? <div className="min-w-0"><h2 className="text-2xl font-black">{messages.history.stationRanking}</h2><div className="mt-4"><RankingList ranking={data.insights.stations} lang={lang} messages={messages} helpContext={{ kind: "station" }} /></div></div> : null}
@@ -37,7 +34,7 @@ export function HistoryInsights({ data, lang, messages }: { readonly data: Histo
     </section>
     <section className="mt-12 min-w-0 border-t border-border pt-8">
       <h2 className="text-2xl font-black">{messages.history.volumeReliability}</h2>
-      <div className="mt-4"><VolumeReliability capability={data.insights.volumeReliability} lang={lang} messages={messages} unit={volumeUnit} helpContext={{ kind: data.context.kind === "line" ? "station" : "line", unit: volumeUnit === messages.history.volumeJourneys ? "journeys" : "stops" }} /></div>
+      <div className="mt-4"><VolumeReliability capability={data.insights.volumeReliability} lang={lang} messages={messages} unit={volumeUnit} helpContext={{ kind: data.context.kind === "line" ? "station" : "line" }} /></div>
     </section>
   </>;
 }

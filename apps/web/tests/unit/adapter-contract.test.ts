@@ -332,12 +332,11 @@ function postgresHarness(): AdapterHarness {
           if (text.includes("AS entity_id") && text.includes("AS entity_label")) return [{ entity_id: "c1", entity_label: "C1", scheduled_opportunities: 200, valid_delay_observations: 150, punctual_count: 120, signed_delay_sum: 9000 }];
           if (text.includes("api.history_segment_hour")) return [{ segment_id: "seg-1", direction: 0, segment_label: "Chamartín → Atocha", valid_delay_observations: 150, signed_delay_sum: 3000 }];
           if (text.includes("GROUP BY history.line_slug")) return [{ line_slug: "c1", public_code: "C1", valid_delay_observations: 150, punctual_count: 120, signed_delay_sum: 9000 }];
+          if (text.includes("WITH filtered") && text.includes("SELECT service_date, line_slug")) return [{ line_slug: "c1", ...aggregateRow(date, scenario) }];
           if (text.includes("WITH filtered")) return [aggregateRow(date, scenario)];
           if (text.includes("SELECT sum(valid_delay_observations)::bigint AS valid_delay_observations") && (text.includes("api.history_line_hour") || text.includes("api.history_station_hour"))) {
             return [{ valid_delay_observations: 40, punctual_count: 30, signed_delay_sum: 2400 }];
           }
-          if (text.includes("api.history_network_day")) return [aggregateRow(date, scenario)];
-          if (text.includes("api.history_line_day")) return [{ line_slug: "c1", ...aggregateRow(date, scenario) }];
           if (text.includes("api.history_station_hour")) return [{ line_slug: "c1", scheduled_hour: 8, ...aggregateRow(date, scenario) }];
           if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog")) {

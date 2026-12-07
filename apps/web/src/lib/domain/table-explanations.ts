@@ -5,7 +5,7 @@ import { matrixCellPresentation } from "./matrix-presentation";
 
 export type TableMetric = "mean" | "added" | "punctuality" | "coverage" | "scheduled" | "sample" | "rank";
 export type TableEntity = "station" | "line" | "hour" | "segment";
-export type TableHelpContext = { readonly kind: TableEntity; readonly today?: boolean; readonly unit?: "stops" | "journeys" };
+export type TableHelpContext = { readonly kind: TableEntity; readonly today?: boolean };
 
 function duration(seconds: number, lang: Lang): string {
   const value = Math.round(Math.abs(seconds));
@@ -34,8 +34,7 @@ export function tableExplanation(lang: Lang, label: string, metric: TableMetric,
   const es = lang === "es";
   const where = location(lang, label, context.kind);
   const today = context.today ? es ? " hoy" : " today" : "";
-  const journeys = context.unit === "journeys";
-  const plural = es ? journeys ? "trayectos" : "paradas" : journeys ? "journeys" : "stops";
+  const plural = es ? "paradas" : "stops";
   const trains = es ? `Los trenes ${context.kind === "hour" ? "que circulaban " : ""}${where}` : `Trains ${context.kind === "hour" ? "running " : ""}${where}`;
   const subject = context.kind === "line" ? es ? `La línea ${label}` : `Line ${label}` : context.kind === "station" ? es ? `La estación de ${label}` : `${label} station` : context.kind === "segment" ? es ? `El tramo ${label.replace(" → ", " a ")}` : `The section from ${label.replace(" → ", " to ")}` : es ? `La franja ${where}` : `The time slot ${where}`;
   if (value === null) return es ? `No hay suficientes datos de los trenes ${where} para calcular este valor.` : `There is not enough train data ${where} to calculate this value.`;
@@ -49,17 +48,17 @@ export function tableExplanation(lang: Lang, label: string, metric: TableMetric,
     }
     case "mean": {
       const time = duration(value, lang);
-      const per = es ? journeys ? " por trayecto" : " por parada" : journeys ? " per journey" : " per stop";
+      const per = es ? " por parada" : " per stop";
       if (context.kind === "station") return es ? `El ${value < 0 ? "adelanto" : "retraso"} medio de los trenes en ${label} ha sido de ${time}${today}.` : `The average ${value < 0 ? "early arrival" : "delay"} of trains at ${label} has been ${time}${today}.`;
       return es ? `${trains} han ${value < 0 ? "llegado con un adelanto medio" : "sufrido un retraso medio"} de ${time}${per}${today}.` : `${trains} have ${value < 0 ? "arrived an average of" : "experienced an average delay of"} ${time}${value < 0 ? " early" : ""}${per}${today}.`;
     }
     case "punctuality": {
       const threshold = PUNCTUALITY_THRESHOLD_SECONDS / 60;
-      const arrival = journeys ? es ? "al final de sus trayectos" : "at the end of their journeys" : context.kind === "station" ? es ? "a la estación" : "at the station" : es ? "a las paradas" : "at stops";
+      const arrival = context.kind === "station" ? es ? "a la estación" : "at the station" : es ? "a las paradas" : "at stops";
       return es ? `${trains} han llegado ${arrival} el ${formatPercent(value)} de las veces con un retraso de ${threshold} minutos o menos${today} (entre las llegadas con retraso conocido).` : `${trains} have arrived ${arrival} no more than ${threshold} minutes late ${formatPercent(value)} of the time${today} (among arrivals with known delay).`;
     }
     case "coverage":
-      return es ? `Se conoce el retraso de los trenes en el ${formatPercent(value)} de los ${journeys ? "trayectos programados" : "pasos por paradas programados"} ${where}${today}.` : `Train delay is known for ${formatPercent(value)} of scheduled ${plural} ${where}${today}.`;
+      return es ? `Se conoce el retraso de los trenes en el ${formatPercent(value)} de los pasos por paradas programados ${where}${today}.` : `Train delay is known for ${formatPercent(value)} of scheduled ${plural} ${where}${today}.`;
     case "scheduled":
       return es ? `Se han programado ${value} ${plural} de trenes ${where}${today}.` : `${value} train ${plural} have been scheduled ${where}${today}.`;
     case "sample":
