@@ -1,13 +1,15 @@
 /** Explicit presentation aliases only: GTFS labels, IDs, slugs and search matching stay untouched. */
 const STATION_DISPLAY_ALIASES: ReadonlyMap<string, string> = new Map([
   ["Alcobendas-San Sebastián de los Reyes", "Alcobendas-S.S. de los Reyes"],
-  ["Maestra Justa Freire-Polidep. Aluche", "Mtra. Justa Freire-Polidep. Aluche"],
-  ["Santa María de la Alameda-Peguerinos", "Sta. M.ª de la Alameda-Peguerinos"],
+  ["Maestra Justa Freire-Polidep. Aluche", "M. Justa Freire-Polidep. Aluche"],
+  ["Santa María de la Alameda-Peguerinos", "S. M.ª de la Alameda-Peguerinos"],
   ["El Barrial-Centro Comercial Pozuelo", "El Barrial-C.C. Pozuelo"],
   ["Universidad Pontificia de Comillas", "U.P. de Comillas"],
   ["Chamartín-Clara Campoamor", "Chamartín"],
   ["Chamartín Clara Campoamor", "Chamartín"],
-  ["Alcalá de Henares-Universidad", "Alcalá de Henares-Univ."],
+  ["Alcalá de Henares", "Alcalá de H."],
+  ["Alcalá de Henares-Universidad", "Alcalá de H.-Univ."],
+  ["Villalba de Guadarrama", "Villalba"],
   ["San Cristóbal de los Ángeles", "S. Cristóbal de los Ángeles"],
   ["San Cristóbal Industrial", "S. Cristóbal Industrial"],
   ["Atocha Cercanías", "Atocha"],
