@@ -28,6 +28,22 @@ test("landing search exposes live and explore actions and opens the selected liv
   await expect(page.getByTestId("schematic-map")).toBeVisible();
 });
 
+test("landing data explanations open from the metric info and ranking values", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "Popover interaction needs one Chromium acceptance path.");
+  await page.goto("/es");
+  const metric = page.getByTestId("landing-metric-today-delay");
+  await metric.getByRole("button", { name: "Retraso acumulado del día" }).click();
+  await expect(page.getByRole("dialog", { name: "Retraso acumulado del día" })).toContainText("último retraso positivo conocido");
+  await page.keyboard.press("Escape");
+  const ranking = page.getByTestId("landing-rankings").getByRole("table").first();
+  const delay = ranking.getByRole("row").nth(1).getByRole("cell").nth(1).getByRole("button");
+  await delay.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Detalles" })).toContainText("respecto a la parada anterior");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Detalles" })).toHaveCount(0);
+});
+
 test("search clears stale options before resolving the next query", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "Search request state only needs one Chromium acceptance path.");
   await page.goto("/es");

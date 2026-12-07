@@ -8,16 +8,19 @@ export function tableExplanation(lang: Lang, label: string, metric: TableMetric,
   const es = lang === "es";
   if (value === null) return es ? `${label}: no hay evidencia suficiente para calcular este dato.` : `${label}: there is not enough evidence to calculate this value.`;
   const period = es ? (today ? "hoy" : "en el periodo seleccionado") : (today ? "today" : "in the selected period");
-  const duration = formatCompactDelay(Math.abs(value), lang).replace(/^\+/, "");
   switch (metric) {
-    case "added":
+    case "added": {
+      const duration = formatCompactDelay(Math.abs(value), lang).replace(/^\+/, "");
       return es
         ? `${label}: ${value < 0 ? "se han recuperado" : "se han añadido"} de media ${duration} de retraso por tren ${period}, respecto a la parada anterior.`
         : `${label}: ${duration} of delay was ${value < 0 ? "recovered" : "added"} on average per train ${period}, compared with the previous stop.`;
-    case "mean":
+    }
+    case "mean": {
+      const duration = formatCompactDelay(Math.abs(value), lang).replace(/^\+/, "");
       return es
-        ? `${label}: el retraso medio ${period} es de ${duration}${value < 0 ? " de adelanto" : ""}${unit ? ` por ${unit}` : ""}.`
+        ? `${label}: el ${value < 0 ? "adelanto" : "retraso"} medio ${period} es de ${duration}${unit ? ` por ${unit}` : ""}.`
         : `${label}: the average ${value < 0 ? "early arrival" : "delay"} ${period} is ${duration}${unit ? ` per ${unit}` : ""}.`;
+    }
     case "punctuality":
       return es ? `${label}: el ${formatPercent(value)} de las observaciones con evidencia llegaron con 2 minutos de retraso o menos ${period}.` : `${label}: ${formatPercent(value)} of observations with evidence arrived no more than 2 minutes late ${period}.`;
     case "coverage":
