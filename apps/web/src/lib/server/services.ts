@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { HistoryFilters, HistoryResponse, MatrixResult } from "@/lib/domain/contracts";
+import type { HistoryFilters, HistoryResponse, LandingRankings, MatrixResult } from "@/lib/domain/contracts";
 import { madridDateOffset } from "@/lib/domain/dates";
 import { MADRID_NETWORK } from "@/lib/domain/network";
 import { completeHistoryTrend } from "@/lib/domain/history-analysis";
@@ -33,6 +33,16 @@ export async function searchCatalog(query: string, scenario?: string) {
 export async function getLandingOverview(scenario?: string) {
   const adapter = await getDataAdapter(scenario);
   return getCached(cacheKey(["landing", "overview", scenarioKey(scenario)]), LIVE_CACHE_SECONDS, () => adapter.landingOverview());
+}
+
+export async function getLandingRankings(scenario?: string): Promise<LandingRankings> {
+  const now = new Date();
+  const from = madridDateOffset(-30, now);
+  const to = madridDateOffset(-1, now);
+  const adapter = await getDataAdapter(scenario);
+  // Only past service dates: reuse the historical TTL and single-flight cache.
+  return getCached(cacheKey(["landing", "rankings", scenarioKey(scenario), from, to]), cacheSecondsForDate(to, now), () =>
+    adapter.landingRankings?.(from, to) ?? Promise.resolve({ stations: [], lines: [] }));
 }
 
 export async function getLandingHistoryTrend(scenario?: string): Promise<readonly HistoryTrendPoint[]> {
