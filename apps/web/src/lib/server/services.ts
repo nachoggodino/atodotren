@@ -3,7 +3,6 @@ import "server-only";
 import type { HistoryFilters, HistoryResponse, LandingOverviewResponse, LandingRankings, MatrixResult } from "@/lib/domain/contracts";
 import { madridDateOffset } from "@/lib/domain/dates";
 import { MADRID_NETWORK } from "@/lib/domain/network";
-import { rankLandingLines } from "@/lib/domain/landing-rankings";
 import { completeHistoryTrend } from "@/lib/domain/history-analysis";
 import { boundedDateRange } from "@/lib/domain/filters";
 import type { HistoryAnalysisContext, HistoryHeatmapRequest, HistoryHeatmapResponse, HistoryTrendPoint } from "@/lib/domain/history-analysis";
@@ -40,14 +39,13 @@ export async function getLandingRankings(overview: Promise<LandingOverviewRespon
   const now = new Date();
   const today = madridDateOffset(0, now);
   const adapter = await getDataAdapter(scenario);
-  // Stop-level aggregates retain their five-minute cache; line punctuality comes
-  // from the same 30-second live data used by Directo, not a second SQL query.
-  const [candidates, data] = await Promise.all([
-    getCached(cacheKey(["landing", "ranking-candidates", scenarioKey(scenario), today]), cacheSecondsForDate(today, now), () =>
-      adapter.landingRankingCandidates?.(today, today) ?? Promise.resolve({ stations: [], lines: [] })),
+  // Station deltas retain the historical cache; line rankings reuse the live summary.
+  const [stations, data] = await Promise.all([
+    getCached(cacheKey(["landing", "station-rankings", scenarioKey(scenario), today]), cacheSecondsForDate(today, now), () =>
+      adapter.landingStationRankings?.(today, today) ?? Promise.resolve([])),
     overview,
   ]);
-  return { stations: candidates.stations, lines: rankLandingLines(candidates.lines, data.linePunctuality) };
+  return { stations, lines: data.lineRankings };
 }
 
 export async function getLandingHistoryTrend(scenario?: string): Promise<readonly HistoryTrendPoint[]> {

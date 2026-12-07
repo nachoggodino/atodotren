@@ -8,7 +8,7 @@ import { createHistoryAnalysisRepository } from "./history-analysis-repository";
 import { createHistoryRepository } from "./history-repository";
 import { createJourneyRepository } from "./journey-repository";
 import { createLandingRepository } from "./landing-repository";
-import { readLandingRankingCandidates } from "./landing-rankings-repository";
+import { readLandingStationRankings } from "./landing-rankings-repository";
 import { createLiveRepository } from "./live-repository";
 import { createMatrixRepository } from "./matrix-repository";
 import { createMetadataRepository } from "./metadata-repository";
@@ -32,7 +32,7 @@ export function createPostgresAdapter(config: WebServerConfig, clientOverride?: 
     lineCatalog: () => catalog.lines(),
     search: (query) => catalog.search(query),
     landingOverview: () => landing.overview(),
-    landingRankingCandidates: (from, to) => readLandingRankingCandidates(client, from, to),
+    landingStationRankings: (from, to) => readLandingStationRankings(client, from, to),
     liveNetwork: () => live.network(),
     liveLine: (slug) => live.line(slug),
     liveStation: (slug) => live.station(slug),

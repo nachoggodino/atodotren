@@ -8,22 +8,12 @@ import { directionFallbacks } from "./mappers/catalog";
 import type { MetadataRepository } from "./metadata-repository";
 import { parseAggregateRow } from "./row-parser";
 import { historyPointFromRows, summaryFromAggregateRows } from "./stats";
+import { stopSummaryQuery } from "./stop-summary-query";
 import type { TopologyRepository } from "./topology-repository";
 
 const MIN_RANKING_SAMPLE = 100;
 const RANKING_LIMIT = 8;
 const HOUR_LIMIT = 6;
-
-type AggregateView = "history_network_day" | "history_network_hour" | "history_line_day" | "history_line_hour" | "history_station_hour";
-
-interface QueryScope {
-  readonly view: AggregateView;
-  readonly contextClause?: { readonly sql: string; readonly value: string };
-  readonly supportsDirection: boolean;
-  readonly supportsHour: boolean;
-  readonly hasCanceledAndMissing: boolean;
-  readonly hasVersionMax: boolean;
-}
 
 interface FilterSql {
   readonly clauses: string[];
@@ -48,101 +38,6 @@ function filteredRange(filters: HistoryFilters, prefix: string, initialValues: u
     clauses.push(`extract(dow FROM ${prefix}.service_date)::integer = ANY($${values.length}::integer[])`);
   }
   return { clauses, values };
-}
-
-function aggregateQuery(scope: QueryScope, filters: HistoryFilters): { readonly sql: string; readonly values: readonly unknown[] } {
-  const values: unknown[] = [MADRID_NETWORK.slug, filters.from, filters.to];
-  const clauses = ["network_slug = $1", "service_date BETWEEN $2::date AND $3::date"];
-  if (scope.contextClause !== undefined) {
-    values.push(scope.contextClause.value);
-    clauses.push(scope.contextClause.sql.replace("?", `$${values.length}`));
-  }
-  if (filters.weekdays.length > 0) {
-    values.push([...filters.weekdays]);
-    clauses.push(`extract(dow FROM service_date)::integer = ANY($${values.length}::integer[])`);
-  }
-  if (hasHourFilter(filters)) {
-    if (!scope.supportsHour) throw new Error(`${scope.view} cannot apply an hour filter`);
-    const hourTo = historyHourTo(filters);
-    if (filters.hour === null || hourTo === null) throw new Error("Invalid historical hour range");
-    values.push(filters.hour, hourTo);
-    clauses.push(`scheduled_hour BETWEEN $${values.length - 1} AND $${values.length}`);
-  }
-  if (filters.direction !== null) {
-    if (!scope.supportsDirection) throw new Error(`${scope.view} cannot apply a direction filter`);
-    values.push(filters.direction);
-    clauses.push(`direction = $${values.length}`);
-  }
-  const canceled = scope.hasCanceledAndMissing ? "sum(canceled_count)::bigint" : "NULL::bigint";
-  const missing = scope.hasCanceledAndMissing ? "sum(missing_evidence_count)::bigint" : "NULL::bigint";
-  const versionMax = scope.hasVersionMax ? "aggregate_algorithm_version_max" : "aggregate_algorithm_version";
-  return {
-    values,
-    sql: `
-      WITH filtered AS (
-        SELECT service_date, scheduled_opportunities, valid_delay_observations, punctual_count,
-          signed_delay_sum, ${scope.hasCanceledAndMissing ? "canceled_count, missing_evidence_count," : ""}
-          delay_histogram, aggregate_algorithm_version, ${versionMax} AS aggregate_algorithm_version_max
-        FROM api.${scope.view}
-        WHERE ${clauses.join(" AND ")}
-      ), scalar AS (
-        SELECT service_date,
-          sum(scheduled_opportunities)::bigint AS scheduled_opportunities,
-          sum(valid_delay_observations)::bigint AS valid_delay_observations,
-          sum(punctual_count)::bigint AS punctual_count,
-          sum(signed_delay_sum)::bigint AS signed_delay_sum,
-          ${canceled} AS canceled_count,
-          ${missing} AS missing_evidence_count,
-          min(aggregate_algorithm_version) AS aggregate_algorithm_version,
-          max(aggregate_algorithm_version_max) AS aggregate_algorithm_version_max
-        FROM filtered
-        GROUP BY service_date
-      ), histogram AS (
-        SELECT service_date, array_agg(bucket_total ORDER BY ordinality) AS delay_histogram
-        FROM (
-          SELECT filtered.service_date, bucket.ordinality, sum(bucket.value)::bigint AS bucket_total
-          FROM filtered
-          CROSS JOIN LATERAL unnest(filtered.delay_histogram) WITH ORDINALITY AS bucket(value, ordinality)
-          GROUP BY filtered.service_date, bucket.ordinality
-        ) AS bucket_totals
-        GROUP BY service_date
-      )
-      SELECT scalar.*, histogram.delay_histogram
-      FROM scalar
-      JOIN histogram USING (service_date)
-      ORDER BY service_date`,
-  };
-}
-
-function scopeFor(kind: "network" | "line" | "station", id: string | null, filters: HistoryFilters): QueryScope {
-  const needsHour = hasHourFilter(filters) || filters.direction !== null;
-  if (kind === "network") return {
-    view: needsHour ? "history_network_hour" : "history_network_day",
-    supportsDirection: needsHour,
-    supportsHour: needsHour,
-    hasCanceledAndMissing: needsHour,
-    hasVersionMax: needsHour,
-  };
-  if (kind === "line") {
-    if (id === null) throw new Error("Line history requires a line slug");
-    return {
-      view: needsHour ? "history_line_hour" : "history_line_day",
-      contextClause: { sql: "line_slug = ?", value: id },
-      supportsDirection: needsHour,
-      supportsHour: needsHour,
-      hasCanceledAndMissing: !needsHour,
-      hasVersionMax: needsHour,
-    };
-  }
-  if (id === null) throw new Error("Station history requires a station id");
-  return {
-    view: "history_station_hour",
-    contextClause: { sql: "station_id = ?", value: id },
-    supportsDirection: true,
-    supportsHour: true,
-    hasCanceledAndMissing: true,
-    hasVersionMax: true,
-  };
 }
 
 function strictInteger(value: unknown, field: string, allowNegative = false): number {
@@ -182,8 +77,7 @@ function withDimensionFilters(base: FilterSql, filters: HistoryFilters, prefix: 
 }
 
 function rankingQuery(filters: HistoryFilters): { readonly sql: string; readonly values: readonly unknown[] } {
-  const useHour = hasHourFilter(filters) || filters.direction !== null;
-  const view = useHour ? "api.history_line_hour" : "api.history_line_day";
+  const view = "api.history_line_hour";
   const base = filteredRange(filters, "history");
   const scoped = withDimensionFilters(base, filters, "history", true);
   const values = [...scoped.values, MIN_RANKING_SAMPLE, RANKING_LIMIT];
@@ -303,7 +197,7 @@ async function volumeReliability(client: PostgresClient, kind: "network" | "line
   let labelSql: string;
   let join = "";
   if (kind === "network") {
-    view = hasHourFilter(filters) || filters.direction !== null ? "api.history_line_hour" : "api.history_line_day";
+    view = "api.history_line_hour";
     idSql = "history.line_slug";
     labelSql = "catalog.public_code";
     join = "JOIN api.line_catalog AS catalog ON catalog.network_slug = history.network_slug AND catalog.slug = history.line_slug";
@@ -408,13 +302,12 @@ export function createHistoryRepository(client: PostgresClient, catalog: Catalog
     readonly rankings: Capability<readonly RankingItem[]>;
     readonly directions: readonly DirectionDescriptor[];
   }): Promise<HistoryResponse> {
-    const scope = scopeFor(input.kind, input.queryId, input.filters);
-    const query = aggregateQuery(scope, input.filters);
+    const query = stopSummaryQuery(input.kind, input.filters, input.queryId);
     const [rawRows, detailInsights] = await Promise.all([
       client.query(query.sql, query.values),
       insights(input.kind, input.queryId, input.filters),
     ]);
-    const rows = rawRows.map((row) => parseAggregateRow(row, `api.${scope.view}`));
+    const rows = rawRows.map((row) => parseAggregateRow(row, "stop-call history summary"));
     const stats = summaryFromAggregateRows(rows);
     const serviceDates = rows.map((row) => row.serviceDate);
     const dayMetadata = await metadata.forDates(serviceDates);

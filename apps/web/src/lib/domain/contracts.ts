@@ -143,7 +143,7 @@ export interface LandingOverviewResponse {
   readonly activeDelaySeconds: number;
   readonly dayDelaySeconds: number;
   readonly dayPunctuality: number | null;
-  readonly linePunctuality: readonly Pick<RankingItem, "id" | "punctuality">[];
+  readonly lineRankings: readonly RankingItem[];
   readonly trend: readonly LandingDelayPoint[];
 }
 
@@ -159,9 +159,8 @@ export interface HistoryFilters {
 }
 export interface HistoryPoint { readonly date: string; readonly scheduled: number; readonly observed: number; readonly punctuality: number | null; readonly meanDelaySeconds: number | null; readonly coverage: number | null }
 export interface RankingItem { readonly id: string; readonly label: string; readonly sample: number; readonly meanDelaySeconds: number | null; readonly punctuality: number | null }
-/** Station delay uses paired stops; line delay uses stops, while line punctuality uses journeys. */
+/** All punctuality and line delay metrics count stops; station added delay uses paired stops. */
 export interface LandingRankings { readonly stations: readonly RankingItem[]; readonly lines: readonly RankingItem[] }
-export interface LandingRankingCandidates { readonly stations: readonly RankingItem[]; readonly lines: readonly Omit<RankingItem, "punctuality">[] }
 export interface HourWeekdayItem { readonly weekday: number; readonly hour: number; readonly scheduled: number; readonly sample: number; readonly meanDelaySeconds: number | null; readonly coverage: number | null }
 export interface SegmentDelayItem { readonly id: string; readonly label: string; readonly direction: DirectionId; readonly sample: number; readonly addedDelaySeconds: number | null }
 export interface VolumeReliabilityItem { readonly id: string; readonly label: string; readonly scheduled: number; readonly sample: number; readonly meanDelaySeconds: number | null; readonly punctuality: number | null; readonly coverage: number | null }
