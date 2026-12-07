@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Pool } from 'pg';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
@@ -21,6 +21,9 @@ export async function auditStorageUpgrade(admin, directory) {
   const oldDay='2026-10-31', legacyAlgorithm='aggregate-legacy';
   try {
     await installFixtureClock(old);
+    // Only the disposable historical fixture uses the old text representation.
+    // These identity adapters allow the current worker to seed the pre-0033 schema.
+    await old.query(await readFile(resolve('tests/helpers/legacy-evidence-storage.sql'), 'utf8'));
     const zip=await buildTransferFixture(directory,'-upgrade',{start:'20261031',end:'20261101'});
     await importFixture(seed,directory,'',zip);
     async function finalize(date) {
@@ -65,7 +68,19 @@ export async function auditStorageUpgrade(admin, directory) {
     const before=await fingerprints();
     assert.equal(before.sealed_checksum,sealed.checksum);
     assert.ok(before.open_rows>0);
+    const rawFingerprint = async () => (await old.query(
+      "SELECT source_rows,source_checksum FROM operations.partition_signature('stop_evidence',$1)",[openDay])).rows[0];
+    const rawBefore=await rawFingerprint();
+    assert.ok(Number(rawBefore.source_rows)>0);
+    await old.query('DROP FUNCTION ingest.sha256_from_hex(text), ingest.sha256_to_hex(text), ingest.evidence_key_from_text(text)');
+    await old.query('DROP DOMAIN ingest.evidence_feed_kind, ingest.evidence_matching_method, ingest.evidence_classification');
     const migrated=await migrateAuditDatabase(database);
+    assert.ok(migrated.applied.includes('0033_binary_evidence_identity.sql'));
+    assert.deepEqual(await rawFingerprint(),rawBefore,'Binary migration must preserve evidence checksums');
+    const hashWidths=(await old.query('SELECT min(octet_length(idempotency_key)) AS idempotency, min(octet_length(evidence_checksum)) AS checksum, min(octet_length(evidence_key)) AS key FROM ingest.stop_evidence')).rows[0];
+    assert.deepEqual(hashWidths,{idempotency:32,checksum:32,key:32});
+    const categoryWidths=(await old.query('SELECT pg_column_size(feed_kind) AS feed, pg_column_size(start_date_source) AS date, pg_column_size(matching_method) AS matching, pg_column_size(evidence_classification) AS classification FROM ingest.stop_evidence LIMIT 1')).rows[0];
+    assert.deepEqual(categoryWidths,{feed:4,date:4,matching:4,classification:4});
     assert.ok(migrated.applied.includes('0028_deduplicate_monthly_schedule_facts.sql'));
     assert.deepEqual(await fingerprints(),before,'Upgrade must preserve open and both historical checksums');
     const storage=(await old.query(`

@@ -231,6 +231,8 @@ export async function replaySpool(
   pool: Pool,
   maximumItems = Number.POSITIVE_INFINITY,
 ): Promise<{ readonly replayed: number; readonly lastResult?: PersistenceResult }> {
+  // Do not resurrect expired partitions after a prolonged outage.
+  spool.purgeExpired();
   let replayed = 0;
   let lastResult: PersistenceResult | undefined;
   while (replayed < maximumItems) {

@@ -17,7 +17,7 @@ function item(row: RawPostgresRow): RankingItem {
   if (typeof id !== "string" || typeof label !== "string") throw new Error("Invalid landing ranking identity");
   const sample = count(row.sample);
   const delaySum = Number(row.delay_sum);
-  if (row.delay_sum === null || !Number.isSafeInteger(delaySum) || sample < MIN_SAMPLE) throw new Error("Invalid landing ranking delay");
+  if (row.delay_sum === null || row.delay_sum === undefined || !Number.isSafeInteger(delaySum) || sample < MIN_SAMPLE) throw new Error("Invalid landing ranking delay");
   const punctualSample = count(row.punctual_sample);
   const punctualCount = count(row.punctual_count);
   if (punctualCount > punctualSample) throw new Error("Invalid landing punctuality");

@@ -55,7 +55,7 @@ export function tableExplanation(lang: Lang, label: string, metric: TableMetric,
     }
     case "punctuality": {
       const threshold = PUNCTUALITY_THRESHOLD_SECONDS / 60;
-      const arrival = journeys ? es ? "al final de sus trayectos" : "at the end of their journeys" : es ? "a las paradas" : "at stops";
+      const arrival = journeys ? es ? "al final de sus trayectos" : "at the end of their journeys" : context.kind === "station" ? es ? "a la estación" : "at the station" : es ? "a las paradas" : "at stops";
       return es ? `${trains} han llegado ${arrival} el ${formatPercent(value)} de las veces con un retraso de ${threshold} minutos o menos${today} (entre las llegadas con retraso conocido).` : `${trains} have arrived ${arrival} no more than ${threshold} minutes late ${formatPercent(value)} of the time${today} (among arrivals with known delay).`;
     }
     case "coverage":
@@ -63,7 +63,9 @@ export function tableExplanation(lang: Lang, label: string, metric: TableMetric,
     case "scheduled":
       return es ? `Se han programado ${value} ${plural} de trenes ${where}${today}.` : `${value} train ${plural} have been scheduled ${where}${today}.`;
     case "sample":
-      return es ? `Se ha calculado este dato a partir de ${value} ${plural} de trenes ${where}${today}.` : `This figure is based on ${value} train ${plural} ${where}${today}.`;
+      return context.kind === "segment"
+        ? es ? `Se ha calculado este dato a partir de ${value} pasos de trenes ${where}${today}.` : `This figure is based on ${value} train passages ${where}${today}.`
+        : es ? `Se ha calculado este dato a partir de ${value} ${plural} de trenes ${where}${today}.` : `This figure is based on ${value} train ${plural} ${where}${today}.`;
     case "rank":
       return es ? `${subject} ocupa el puesto ${value} de este ranking${today}.` : `${subject} ranks ${value} in this table${today}.`;
   }

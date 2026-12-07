@@ -69,7 +69,7 @@ test("Explore filters are URL-addressable and matrix detail is keyboard operable
   await expect(page).toHaveURL(/hourTo=9/);
   await expect(page).not.toHaveURL(/(?:\?|&)hour=/);
   await expect(page).not.toHaveURL(/direction=/);
-  await expect(page.getByTestId("explore-secondary-filter")).not.toContainText("Lun");
+  await expect(page.getByTestId("explore-secondary-filter")).toContainText(/9h\s*-\s*L/);
   await expect(page.getByTestId("explore-secondary-filter")).toContainText("6h");
   await expect(page.getByTestId("explore-secondary-filter")).toContainText("9h");
 

@@ -85,7 +85,7 @@ function parseMaintenance(arguments_: readonly string[]): { readonly cycles?: nu
 }
 
 function maintenanceSettings(environment: Readonly<Record<string, string | undefined>>): {
-  readonly intervalMs: number; readonly finalizeAfter: string; readonly finalizeBefore: string;
+  readonly intervalMs: number; readonly finalizeAfter: string; readonly finalizeBefore: string; readonly pilotRetention: boolean;
 } {
   const intervalMs = Number(environment.MAINTENANCE_INTERVAL_MS ?? '300000');
   if (!Number.isSafeInteger(intervalMs) || intervalMs < 1_000 || intervalMs > 86_400_000) {
@@ -106,7 +106,11 @@ function maintenanceSettings(environment: Readonly<Record<string, string | undef
       'MAINTENANCE_FINALIZE_AFTER must be earlier than MAINTENANCE_FINALIZE_BEFORE', maintenanceUsage,
     );
   }
-  return { intervalMs, finalizeAfter, finalizeBefore };
+  const pilotRetention = environment.MAINTENANCE_PILOT_RETENTION ?? 'false';
+  if (pilotRetention !== 'true' && pilotRetention !== 'false') {
+    throw new Milestone4UsageError('MAINTENANCE_PILOT_RETENTION must be true or false', maintenanceUsage);
+  }
+  return { intervalMs, finalizeAfter, finalizeBefore, pilotRetention: pilotRetention === 'true' };
 }
 
 async function runMaintenanceCommand(
@@ -127,6 +131,7 @@ async function runMaintenanceCommand(
       intervalMs: settings.intervalMs,
       finalizeAfter: settings.finalizeAfter,
       finalizeBefore: settings.finalizeBefore,
+      pilotRetention: settings.pilotRetention,
       ...(options.cycles === undefined ? {} : { cycles: options.cycles }),
       signal: shutdown.signal,
       ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
@@ -136,6 +141,7 @@ async function runMaintenanceCommand(
       ...(dependencies.finalize === undefined ? {} : { finalize: dependencies.finalize }),
       onEvent: (event, fields) => {
         if (event === 'maintenance.operation_failed') logger.error(event, 'Maintenance operation failed', fields);
+        else if (event === 'maintenance.pilot_retention') logger.info(event, 'Pilot raw-data retention', fields);
         else logger.info(event, 'Maintenance operation completed', fields);
       },
     });
