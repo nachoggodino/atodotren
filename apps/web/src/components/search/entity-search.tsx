@@ -4,12 +4,16 @@ import * as Ariakit from "@ariakit/react";
 import { BarChart3, MapPin, Radio, Search, TrainFront } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import type { Lang, SearchResponse, SearchResult } from "@/lib/domain/contracts";
 import { announceForwardRouteNavigation } from "@/lib/navigation-events";
 import type { Messages } from "@/messages/types";
 
 const SEARCH_DEBOUNCE_MS = 160;
+// Prevent text entry in the server-rendered, not-yet-interactive combobox.
+const subscribeHydration = () => () => {};
+const clientHydrated = () => true;
+const serverHydrated = () => false;
 type SearchMode = "live" | "explore";
 
 function routeFor(result: SearchResult, lang: Lang, mode: SearchMode): string {
@@ -35,6 +39,7 @@ export function EntitySearch({
   readonly defaultMode?: SearchMode;
 }) {
   const inputId = useId();
+  const hydrated = useSyncExternalStore(subscribeHydration, clientHydrated, serverHydrated);
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<readonly SearchResult[]>([]);
@@ -96,6 +101,7 @@ export function EntitySearch({
             <Ariakit.Combobox
               id={inputId}
               autoComplete="off"
+              disabled={!hydrated}
               autoSelect="always"
               className="landing-search-input min-h-11 w-full appearance-none rounded-xl border border-border bg-surface-strong py-2.5 pl-9 pr-9 text-sm shadow-sm outline-none transition placeholder:text-muted/65 focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/15 focus-visible:outline-none"
               placeholder={messages.landing.searchPlaceholder}
@@ -108,6 +114,7 @@ export function EntitySearch({
             <Ariakit.Combobox
               id={inputId}
               autoComplete="off"
+              disabled={!hydrated}
               autoSelect="always"
               className="landing-search-input min-w-0 flex-1 appearance-none border-0 bg-transparent py-3 text-base shadow-none outline-none ring-0 placeholder:text-muted/65 focus:border-0 focus:outline-none focus:ring-0 focus-visible:outline-none focus-visible:ring-0 sm:text-lg"
               placeholder={messages.landing.searchPlaceholder}

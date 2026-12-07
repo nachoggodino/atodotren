@@ -33,7 +33,7 @@ test("landing data explanations open from the metric info and ranking values", a
   await page.goto("/es");
   const metric = page.getByTestId("landing-metric-today-delay");
   await metric.getByRole("button", { name: "Retraso acumulado del día" }).click();
-  await expect(page.getByRole("dialog", { name: "Retraso acumulado del día" })).toContainText("último retraso positivo conocido");
+  await expect(page.getByRole("dialog", { name: "Retraso acumulado del día" })).toContainText("último retraso conocido");
   await page.keyboard.press("Escape");
   const ranking = page.getByTestId("landing-rankings").getByRole("table").first();
   const delay = ranking.getByRole("row").nth(1).getByRole("cell").nth(1).getByRole("button");
