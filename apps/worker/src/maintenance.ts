@@ -2,7 +2,7 @@ import type { Pool } from 'pg';
 
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 
-import { aggregateDirty, finalizeAnalytics } from './analytics.js';
+import { aggregateDirty, finalizeAnalytics, DEFAULT_AGGREGATE_ALGORITHM_VERSION } from './analytics.js';
 
 const MADRID_TIMEZONE = 'Europe/Madrid';
 
@@ -13,6 +13,7 @@ export interface MaintenanceOptions {
   readonly intervalMs: number;
   readonly finalizeAfter: string;
   readonly finalizeBefore: string;
+  readonly pilotRetention?: boolean;
   readonly cycles?: number | undefined;
   readonly signal?: AbortSignal | undefined;
   readonly sleep?: ((milliseconds: number) => Promise<void>) | undefined;
@@ -68,6 +69,7 @@ export async function runMaintenance(options: MaintenanceOptions): Promise<Maint
   let operationFailures = 0;
   let finalizationAttempts = 0;
   let lastFinalizationDate: string | undefined;
+  let lastRetentionHour: string | undefined;
 
   const attempt = async (kind: string, operation: () => Promise<unknown>): Promise<boolean> => {
     const started = performance.now();
@@ -118,6 +120,18 @@ export async function runMaintenance(options: MaintenanceOptions): Promise<Maint
         }
       });
       if (completed) lastFinalizationDate = clock.date;
+    }
+
+    // Once per hour, independent of the narrow morning finalization window.
+    const retentionHour = current.toISOString().slice(0, 13);
+    if (options.pilotRetention === true && lastRetentionHour !== retentionHour) {
+      const completed = await attempt('pilot-retention', async () => {
+        await options.pool.query(
+          'SELECT operations.prune_pilot_ingest($1::timestamptz, $2::text)',
+          [current, DEFAULT_AGGREGATE_ALGORITHM_VERSION],
+        );
+      });
+      if (completed) lastRetentionHour = retentionHour;
     }
 
     const remaining = options.intervalMs - Math.round(performance.now() - cycleStarted);
