@@ -188,6 +188,26 @@ try {
       await probeAdmin.query("UPDATE operations.service_day_finalization SET source_checksum=repeat('0',64) WHERE service_date=$1",[serviceDate]);
       assert.equal(await compareWatermarks(probeAdmin),true);
     } finally { await probeAdmin.query('ROLLBACK'); }
+    // Exercise the pilot's actual destructive path under the real worker role,
+    // but roll it back so the strict manual retention probe remains independent.
+    const pilot = await probePool.connect();
+    try {
+      await pilot.query('BEGIN');
+      const partition = 'stop_evidence_' + serviceDate.replaceAll('-', '');
+      const fingerprint = async () => (await pilot.query(
+        'SELECT analytics.canonical_source_checksum($1) AS source, analytics.daily_checksum($1,$2) AS aggregate',
+        [serviceDate, algorithm])).rows[0];
+      const original = await fingerprint();
+      const beforeGrace = new Date(nextMorning.getTime() + 23 * 3600000);
+      const afterGrace = new Date(nextMorning.getTime() + 25 * 3600000);
+      const early = (await pilot.query('SELECT operations.prune_pilot_ingest($1,$2) AS report',[beforeGrace,algorithm])).rows[0].report;
+      assert.ok(!early.dropped.includes(partition),'Pilot must retain evidence within 24h of verification');
+      const expired = (await pilot.query('SELECT operations.prune_pilot_ingest($1,$2) AS report',[afterGrace,algorithm])).rows[0].report;
+      assert.ok(expired.dropped.includes(partition),JSON.stringify(expired));
+      assert.equal((await pilot.query('SELECT to_regclass($1) AS relation',['ingest.'+partition])).rows[0].relation,null);
+      assert.deepEqual(await fingerprint(),original,'Pilot must preserve canonical facts and historical aggregates');
+      console.log('STORAGE_PILOT '+JSON.stringify({early,expired}));
+    } finally { await pilot.query('ROLLBACK'); pilot.release(); }
     const before = await snapshot('retention-probe-before',probeAdmin,retentionProbeSnapshots);
     const targets = (await probePool.query(`
       SELECT family, target_date::text AS date, blockers, source_rows::text AS rows
