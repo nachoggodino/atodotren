@@ -205,13 +205,13 @@ async function insertEvidence(
     )
     SELECT
       $1::timestamptz, ingest.sha256_from_hex($2), ingest.evidence_key_from_text($3), ingest.sha256_from_hex($2),
-      CASE WHEN $8 = 'observed_presence' THEN 'vehicle_positions' ELSE 'trip_updates' END,
+      (CASE WHEN $8 = 'observed_presence' THEN 'vehicle_positions' ELSE 'trip_updates' END)::ingest.evidence_feed_kind,
       $4, $5, $6::date, NULL, 'provided',
       stop_time.stop_id, $7, station_map.station_id, NULL, $9,
       CASE WHEN $8 = 'trip_cancellation' THEN 'CANCELED' ELSE 'SCHEDULED' END,
       CASE WHEN $8 = 'stop_skipped' THEN 'SKIPPED' ELSE 'SCHEDULED' END,
       extract(epoch FROM $1::timestamptz)::bigint,
-      'active-exact-trip', 'm4-acceptance-v1', $8
+      'active-exact-trip', 'm4-acceptance-v1', $8::ingest.evidence_classification
     FROM (SELECT 1) AS singleton
     LEFT JOIN gtfs_static.stop_time AS stop_time
       ON stop_time.feed_version_id = $4 AND stop_time.trip_id = $5 AND stop_time.stop_sequence = $7

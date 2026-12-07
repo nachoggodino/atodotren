@@ -35,7 +35,6 @@ async function insertEvidence(client: PoolClient, operation: StopEvidenceOperati
       updated_at = EXCLUDED.updated_at
     WHERE ingest.evidence_state.evidence_checksum IS DISTINCT FROM EXCLUDED.evidence_checksum
       AND ingest.evidence_state.updated_at <= EXCLUDED.updated_at
-    RETURNING evidence_key
   `, [operation.evidenceKey, operation.evidenceChecksum, operation.idempotencyKey, operation.capturedAt]);
   if (state.rowCount === 0) return false;
   await client.query(`

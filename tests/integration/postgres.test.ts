@@ -1265,13 +1265,13 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
               trip_relationship, stop_relationship, source_timestamp,
               matching_method, matching_version, evidence_classification
             )
-            SELECT $1, ingest.sha256_from_hex($2), ingest.evidence_key_from_text($3), ingest.sha256_from_hex($2), CASE WHEN $4 = 'observed_presence' THEN 'vehicle_positions' ELSE 'trip_updates' END,
+            SELECT $1, ingest.sha256_from_hex($2), ingest.evidence_key_from_text($3), ingest.sha256_from_hex($2), (CASE WHEN $4 = 'observed_presence' THEN 'vehicle_positions' ELSE 'trip_updates' END)::ingest.evidence_feed_kind,
               $5, $6, $7::date, $12, stop_time.stop_id, $8, station_map.station_id,
               $9, $10, CASE WHEN $4 = 'trip_cancellation' THEN 'CANCELED' ELSE 'SCHEDULED' END,
               CASE WHEN $4 = 'stop_skipped' THEN 'SKIPPED' ELSE 'SCHEDULED' END,
               extract(epoch FROM $1::timestamptz)::bigint,
-              COALESCE($13, CASE WHEN $5 = $11 THEN 'active-exact-trip' ELSE 'previous-exact-trip' END),
-              $14, $4
+              COALESCE($13, CASE WHEN $5 = $11 THEN 'active-exact-trip' ELSE 'previous-exact-trip' END)::ingest.evidence_matching_method,
+              $14, $4::ingest.evidence_classification
             FROM (SELECT 1) AS singleton
             LEFT JOIN gtfs_static.stop_time AS stop_time
               ON stop_time.feed_version_id = $5 AND stop_time.trip_id = $6 AND stop_time.stop_sequence = $8

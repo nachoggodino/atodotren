@@ -1,6 +1,7 @@
 -- Store existing SHA-256 values as 32 bytes instead of 64 hex characters.
 -- evidence_key is the deterministic hash of the same original identity string.
 -- Hex remains the canonical interface for provenance and legacy partition checksums.
+-- Compact closed categorical sets in the same table rewrite; open GTFS values remain text.
 SET LOCAL ROLE atodotren_migration_admin;
 
 CREATE FUNCTION ingest.sha256_from_hex(value text) RETURNS bytea
@@ -17,7 +18,26 @@ REVOKE ALL ON FUNCTION ingest.sha256_from_hex(text), ingest.sha256_to_hex(bytea)
 GRANT EXECUTE ON FUNCTION ingest.sha256_from_hex(text), ingest.sha256_to_hex(bytea),
   ingest.evidence_key_from_text(text) TO atodotren_ingest_writer;
 
+CREATE TYPE ingest.evidence_feed_kind AS ENUM ('trip_updates', 'vehicle_positions');
+CREATE TYPE ingest.evidence_date_source AS ENUM ('provided', 'inferred', 'missing');
+CREATE TYPE ingest.evidence_matching_method AS ENUM (
+  'active-exact-trip', 'previous-exact-trip', 'active-unique-fallback', 'previous-unique-fallback'
+);
+CREATE TYPE ingest.evidence_classification AS ENUM (
+  'reported_prediction', 'trip_cancellation', 'stop_skipped', 'observed_presence'
+);
+
 ALTER TABLE ingest.stop_evidence
+  DROP CONSTRAINT stop_evidence_feed_kind_check,
+  DROP CONSTRAINT stop_evidence_start_date_source_check,
+  DROP CONSTRAINT stop_evidence_matching_method_check,
+  DROP CONSTRAINT stop_evidence_evidence_classification_check,
+  DROP CONSTRAINT stop_evidence_check,
+  DROP CONSTRAINT stop_evidence_check1,
+  ALTER COLUMN feed_kind TYPE ingest.evidence_feed_kind USING feed_kind::ingest.evidence_feed_kind,
+  ALTER COLUMN start_date_source TYPE ingest.evidence_date_source USING start_date_source::ingest.evidence_date_source,
+  ALTER COLUMN matching_method TYPE ingest.evidence_matching_method USING matching_method::ingest.evidence_matching_method,
+  ALTER COLUMN evidence_classification TYPE ingest.evidence_classification USING evidence_classification::ingest.evidence_classification,
   DROP CONSTRAINT stop_evidence_idempotency_key_check,
   DROP CONSTRAINT stop_evidence_evidence_checksum_check,
   DROP CONSTRAINT stop_evidence_evidence_key_check,
@@ -26,7 +46,16 @@ ALTER TABLE ingest.stop_evidence
   ALTER COLUMN evidence_key TYPE bytea USING ingest.evidence_key_from_text(evidence_key),
   ADD CONSTRAINT stop_evidence_idempotency_key_check CHECK (octet_length(idempotency_key)=32),
   ADD CONSTRAINT stop_evidence_evidence_checksum_check CHECK (octet_length(evidence_checksum)=32),
-  ADD CONSTRAINT stop_evidence_evidence_key_check CHECK (octet_length(evidence_key)=32);
+  ADD CONSTRAINT stop_evidence_evidence_key_check CHECK (octet_length(evidence_key)=32),
+  ADD CONSTRAINT stop_evidence_arrival_or_status_check CHECK (
+    renfe_arrival_time IS NOT NULL OR renfe_arrival_delay IS NOT NULL
+    OR evidence_classification IN ('trip_cancellation', 'stop_skipped', 'observed_presence')
+  ),
+  ADD CONSTRAINT stop_evidence_shape_check CHECK (
+    (evidence_classification = 'trip_cancellation' AND stop_id IS NULL AND stop_sequence IS NULL AND station_id IS NULL)
+    OR
+    (evidence_classification <> 'trip_cancellation' AND stop_id IS NOT NULL AND stop_sequence IS NOT NULL AND station_id IS NOT NULL)
+  );
 
 ALTER TABLE ingest.evidence_state
   DROP CONSTRAINT evidence_state_evidence_checksum_check,
@@ -124,4 +153,3 @@ BEGIN
   RETURN NEXT;
 END
 $function$;
-

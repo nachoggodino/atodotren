@@ -82,6 +82,8 @@ export async function auditStorageUpgrade(admin, directory) {
     assert.deepEqual(await rawFingerprint(),rawBefore,'Binary migration must preserve evidence checksums');
     const hashWidths=(await old.query('SELECT min(octet_length(idempotency_key)) AS idempotency, min(octet_length(evidence_checksum)) AS checksum, min(octet_length(evidence_key)) AS key FROM ingest.stop_evidence')).rows[0];
     assert.deepEqual(hashWidths,{idempotency:32,checksum:32,key:32});
+    const categoryWidths=(await old.query('SELECT pg_column_size(feed_kind) AS feed, pg_column_size(start_date_source) AS date, pg_column_size(matching_method) AS matching, pg_column_size(evidence_classification) AS classification FROM ingest.stop_evidence LIMIT 1')).rows[0];
+    assert.deepEqual(categoryWidths,{feed:4,date:4,matching:4,classification:4});
     assert.ok(migrated.applied.includes('0028_deduplicate_monthly_schedule_facts.sql'));
     assert.deepEqual(await fingerprints(),before,'Upgrade must preserve open and both historical checksums');
     const storage=(await old.query(`
