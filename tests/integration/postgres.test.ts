@@ -23,6 +23,7 @@ import {
 } from '@atodotren/gtfs-realtime';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
 import { Client, Pool } from 'pg';
+import { connectLegacyEvidenceAdmin } from '../helpers/legacy-evidence-storage.js';
 
 import { createFixtureZip, createStoredZip } from '../helpers/zip.js';
 
@@ -693,20 +694,10 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
       assert.match(result.stdout, /worker import-static/u);
     });
 
-    // The full legacy contract uses the frozen 0001-0012 text schema.
-    const legacyEvidenceAdmin = new Client({ connectionString: adminDatabaseUrl });
-    await legacyEvidenceAdmin.connect();
-    try {
-      await legacyEvidenceAdmin.query(await readFile(resolve('tests/helpers/legacy-evidence-storage.sql'), 'utf8'));
-    } finally {
-      await legacyEvidenceAdmin.end();
-    }
-
     await t.test('fixture import is Madrid-only, idempotent, transactional, versioned, and serialized', async () => {
       const directory = await mkdtemp('/tmp/atodotren-static-integration-');
       const pool = new Pool({ connectionString: workerDatabaseUrl, max: 4 });
-      const migratedAdmin = new Client({ connectionString: adminDatabaseUrl });
-      await migratedAdmin.connect();
+      const migratedAdmin = await connectLegacyEvidenceAdmin(adminDatabaseUrl);
       const fixtureNames = ['agency.txt', 'routes.txt', 'trips.txt', 'stops.txt', 'stop_times.txt', 'calendar.txt', 'shapes.txt'];
       const fixtureEntries = async (overrides: Readonly<Record<string, string>> = {}) => Promise.all(
         fixtureNames.map(async (name) => ({
