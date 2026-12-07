@@ -66,7 +66,7 @@ export default async function LandingPage({ params, searchParams }: { readonly p
     </section>
 
     <section className="mt-10" data-testid="landing-delay-trend">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-2"><div><p className="eyebrow flex items-center gap-1.5">{messages.landing.delayTrend}<InfoHelp label={messages.landing.todayDelay} description={messages.landing.todayDelayHelp} /></p><h2 className="mt-1 text-2xl font-black tracking-tight text-[var(--landing-delay)]">{formatDayDuration(data.dayDelaySeconds, lang)}</h2></div><span className="text-xs font-bold text-muted">{messages.landing.delayTrendWindow}</span></div>
+      <div className="mb-4"><p className="eyebrow flex items-center gap-1.5">{messages.landing.delayTrend}<InfoHelp label={messages.landing.todayDelay} description={messages.landing.todayDelayHelp} /></p><h2 className="mt-1 text-2xl font-black tracking-tight text-[var(--landing-delay)]">{formatDayDuration(data.dayDelaySeconds, lang)}</h2></div>
       <LandingDelayTrend points={data.trend} lang={lang} messages={messages} />
     </section>
 
