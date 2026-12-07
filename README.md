@@ -214,3 +214,33 @@ The frontend is not product-accepted merely because implementation CI is green. 
 6. confirmation that the public deployment reaches only the managed read endpoint and never exposes the Pi database.
 
 Frontend feature branches remain independently reviewable; passing branch CI is necessary but does not replace the acceptance steps above.
+
+### Free-plan pilot retention
+
+After migrating and validating the new worker in a disposable database, set
+`MAINTENANCE_PILOT_RETENTION=true` on the maintenance service to enable hourly
+pruning. It is off by default. Stop older ingest/maintenance workers before
+applying the binary-evidence migration: the old SQL writer is not compatible
+with the new types. Allow temporary disk headroom for the single evidence-table
+rewrite, and keep the canonical and aggregate tables unchanged.
+
+- Raw stop evidence: remove a capture partition only when it is at least 24
+  hours old and every referenced service day has been verified for at least 24
+  hours, without unresolved evidence, open journeys or dirty aggregates.
+  A verified snapshot is authoritative even if an observation missed closure.
+  A mixed capture partition may remain longer.
+- Raw filtered payloads: 24 hours after the end of the capture partition.
+- Polls / quarantined entities: 3 / 7 days after the end of the partition, with
+  the corresponding finalized Madrid summaries present.
+- Dedup state: 48 hours since last change, after corresponding raw evidence
+  has gone; local replay discards expired backlog. Live positions: closed
+  journey plus 2 hours.
+- Canonical detail, existing monthly seal and historical aggregate policies:
+  unchanged.
+
+There is no raw archive in this pilot. Observations not processed before a journey closes (including late commits)
+are not retroactively included in the verified result.
+Once source evidence is pruned, replaying or repairing that historical
+journey from the original observations is no longer possible. Coverage and
+missing-evidence distinctions remain part of the public read model. Blocked
+partitions are retained and listed in the ordinary maintenance log.

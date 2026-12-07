@@ -300,3 +300,29 @@ void test('maintenance shutdown interrupts the periodic sleep promptly', async (
   assert.equal(report.stoppedBySignal, true);
   assert.ok(performance.now() - started < 1_000);
 });
+
+void test('pilot retention is opt-in and runs at most once per UTC hour', async () => {
+  const calls: string[] = [];
+  const times = ['2026-08-22T10:00:00Z','2026-08-22T10:05:00Z','2026-08-22T11:00:00Z'];
+  let index = 0;
+  const pool = {
+    query: (sql: string) => {
+      calls.push(sql);
+      return Promise.resolve({ rows: [{ report: { status: 'completed' } }] });
+    },
+  } as never;
+  const report = await runMaintenance({
+    pool, cycles: 3, intervalMs: 1, pilotRetention: true,
+    finalizeAfter: '23:00', finalizeBefore: '23:59',
+    now: () => new Date(times[index++]!), sleep: () => Promise.resolve(),
+    canonicalize: () => Promise.resolve({ errors: {} } as never),
+    closeJourneys: () => Promise.resolve({ errors: {} } as never),
+    aggregate: () => Promise.resolve({
+      command: 'aggregate', algorithmVersion: 'aggregate-v1', scopesAttempted: 0,
+      succeeded: 0, noops: 0, failed: 0, results: [], errors: [], durationMs: 0,
+    }),
+  });
+  assert.equal(report.operationFailures, 0);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(sql => sql.includes('operations.prune_pilot_ingest')));
+});
