@@ -17,7 +17,7 @@ export async function LandingRankingsSection({ rankings, lang, messages }: { rea
       </div>
       <div className="min-w-0">
         <h2 className="mb-3 text-2xl font-black tracking-tight">{messages.landing.worstLines}</h2>
-        <RankingList ranking={capability(data?.lines)} lang={lang} messages={messages} entityLabel={messages.common.line} meanLabel={messages.landing.meanStopDelay} compact helpContext={{ kind: "line", today: true }} />
+        <RankingList ranking={capability(data?.lines)} lang={lang} messages={messages} entityLabel={messages.common.line} meanLabel={messages.landing.meanStopDelay} compact helpContext={{ kind: "line", today: true }} punctualityUnit="journeys" />
       </div>
     </div>
   </section>;

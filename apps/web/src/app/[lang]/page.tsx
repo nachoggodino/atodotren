@@ -41,11 +41,12 @@ export default async function LandingPage({ params, searchParams }: { readonly p
     console.error("Landing history trend unavailable");
     return null;
   });
-  const rankings = getLandingRankings(query.scenario).catch(() => {
+  const overview = getLandingOverview(query.scenario);
+  const rankings = getLandingRankings(overview, query.scenario).catch(() => {
     console.error("Landing rankings unavailable");
     return null;
   });
-  const data = await getLandingOverview(query.scenario);
+  const data = await overview;
   const titleHighlightIndex = messages.landing.title.indexOf(messages.landing.titleHighlight);
   const hasTitleHighlight = titleHighlightIndex >= 0;
 

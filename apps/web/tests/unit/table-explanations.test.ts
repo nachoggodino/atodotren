@@ -4,9 +4,11 @@ import { tableExplanation } from "@/lib/domain/table-explanations";
 
 describe("landing duration presentation", () => {
   it("uses days for delays of at least 24 hours", () => {
-    expect(formatDayDuration(90 * 3600 + 25 * 60, "es")).toBe("3 d 18 h 25 min");
-    expect(formatDayDuration(3600, "en")).toBe("1 h");
-    expect(formatDayDuration(86400, "es")).toBe("1 d 0 h 0 min");
+    expect(formatDayDuration(90 * 3600 + 25 * 60, "es")).toBe("3 días 18 horas 25 min");
+    expect(formatDayDuration(3600, "en")).toBe("1 hour");
+    expect(formatDayDuration(86400, "es")).toBe("1 día 0 horas 0 min");
+    expect(formatDayDuration(90000 + 120, "es")).toBe("1 día 1 hora 2 min");
+    expect(formatDayDuration(1800, "es")).toBe("30 min");
   });
 });
 

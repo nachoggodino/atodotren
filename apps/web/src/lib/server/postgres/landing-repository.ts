@@ -63,6 +63,7 @@ export function createLandingRepository(client: PostgresClient, live: LiveReposi
         activeDelaySeconds: activeJourneyDelay(activeJourneyRows),
         dayDelaySeconds,
         dayPunctuality: network.stats.punctuality,
+        linePunctuality: network.lines.map((line) => ({ id: line.slug, punctuality: line.stats.status === "available" ? line.stats.value.punctuality : null })),
         trend,
       };
     },
