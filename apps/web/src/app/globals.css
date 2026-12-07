@@ -181,6 +181,17 @@ html[data-atodotren-offline="true"] .offline-status { display: flex; }
   .explore-ranking-table th, .explore-ranking-table td { padding-inline: .35rem; }
   .explore-ranking-table th[scope="row"] .explore-table-label { max-width: 8rem; }
 }
+/* Landing rankings keep all four columns visible without intrinsic-width overflow. */
+.landing-ranking-frame { width: calc(100% - .5rem); }
+.landing-ranking-table { table-layout: fixed; width: 100%; }
+.landing-ranking-table th:first-child { width: 8%; }
+.landing-ranking-table th:nth-child(3) { width: 26%; }
+.landing-ranking-table th:nth-child(4) { width: 24%; }
+.landing-ranking-table th[scope="row"] { width: auto; overflow-wrap: anywhere; }
+.landing-ranking-table thead th { white-space: normal; overflow-wrap: anywhere; }
+.landing-ranking-table td { white-space: normal; overflow-wrap: anywhere; }
+.landing-ranking-table th, .landing-ranking-table td { padding-inline: .35rem; }
+.landing-ranking-table th[scope="row"] small { white-space: nowrap; font-size: .65rem; }
 .explore-table tbody tr:nth-child(even) { background: color-mix(in srgb, var(--surface-strong) 45%, var(--surface)); }
 .explore-delay-value[data-band="unknown"] { color: var(--muted); }
 .explore-delay-value[data-band="punctual"] { color: var(--success); }
