@@ -114,7 +114,7 @@ function fixtureLandingOverview(scenario: FixtureScenario): LandingOverviewRespo
       totalDelaySeconds: at > now ? null : Math.round(dayDelaySeconds * Math.pow(index / lastObservedIndex, 1.18)),
     };
   });
-  return { meta: liveMeta(scenario, stats, activeTrains), activeTrains, activeDelaySeconds, dayDelaySeconds, trend };
+  return { meta: liveMeta(scenario, stats, activeTrains), activeTrains, activeDelaySeconds, dayDelaySeconds, dayPunctuality: stats.punctuality, trend };
 }
 
 export function createFixtureAdapter(rawScenario: string): PublicDataAdapter {

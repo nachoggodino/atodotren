@@ -31,7 +31,9 @@ test("landing search exposes live and explore actions and opens the selected liv
 test("landing data explanations open from the metric info and ranking values", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "Popover interaction needs one Chromium acceptance path.");
   await page.goto("/es");
-  const metric = page.getByTestId("landing-metric-today-delay");
+  await expect(page.getByTestId("landing-metric-today-punctuality")).toContainText("Puntualidad del día");
+  await expect(page.getByTestId("landing-metric-today-punctuality")).toContainText(/\d+%/);
+  const metric = page.getByTestId("landing-delay-trend");
   await metric.getByRole("button", { name: "Retraso acumulado del día" }).click();
   await expect(page.getByRole("dialog", { name: "Retraso acumulado del día" })).toContainText("último retraso conocido");
   await page.keyboard.press("Escape");

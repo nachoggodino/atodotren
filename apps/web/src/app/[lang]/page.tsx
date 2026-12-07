@@ -57,7 +57,7 @@ export default async function LandingPage({ params, searchParams }: { readonly p
       <p className="mx-auto mt-4 max-w-2xl text-[.825rem] leading-6 text-muted sm:text-sm">{messages.landing.body}</p>
     </section>
 
-    <LandingMetrics activeDelaySeconds={data.activeDelaySeconds} activeTrains={data.activeTrains} dayDelaySeconds={data.dayDelaySeconds} lang={lang} messages={messages} />
+    <LandingMetrics activeDelaySeconds={data.activeDelaySeconds} activeTrains={data.activeTrains} dayPunctuality={data.dayPunctuality} lang={lang} messages={messages} />
 
     <section className="mt-7 grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-end">
       <EntitySearch lang={lang} messages={messages} />

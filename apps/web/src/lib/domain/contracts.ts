@@ -142,6 +142,7 @@ export interface LandingOverviewResponse {
   readonly activeTrains: number;
   readonly activeDelaySeconds: number;
   readonly dayDelaySeconds: number;
+  readonly dayPunctuality: number | null;
   readonly trend: readonly LandingDelayPoint[];
 }
 

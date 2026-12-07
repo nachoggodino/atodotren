@@ -62,6 +62,7 @@ export function createLandingRepository(client: PostgresClient, live: LiveReposi
         activeTrains: network.lines.reduce((sum, line) => sum + line.activeTrains, 0),
         activeDelaySeconds: activeJourneyDelay(activeJourneyRows),
         dayDelaySeconds,
+        dayPunctuality: network.stats.punctuality,
         trend,
       };
     },
