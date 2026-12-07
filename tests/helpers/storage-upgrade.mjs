@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFile, mkdir, readdir } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { Pool } from 'pg';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
@@ -23,11 +23,7 @@ export async function auditStorageUpgrade(admin, directory) {
     await installFixtureClock(old);
     // Only the disposable historical fixture uses the old text representation.
     // These identity adapters allow the current worker to seed the pre-0033 schema.
-    await old.query(`
-      CREATE FUNCTION ingest.sha256_from_hex(text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS 'SELECT $1';
-      CREATE FUNCTION ingest.sha256_to_hex(text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS 'SELECT $1';
-      CREATE FUNCTION ingest.evidence_key_from_text(text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS 'SELECT $1';
-    `);
+    await old.query(await readFile(resolve('tests/helpers/legacy-evidence-storage.sql'), 'utf8'));
     const zip=await buildTransferFixture(directory,'-upgrade',{start:'20261031',end:'20261101'});
     await importFixture(seed,directory,'',zip);
     async function finalize(date) {
@@ -77,6 +73,7 @@ export async function auditStorageUpgrade(admin, directory) {
     const rawBefore=await rawFingerprint();
     assert.ok(Number(rawBefore.source_rows)>0);
     await old.query('DROP FUNCTION ingest.sha256_from_hex(text), ingest.sha256_to_hex(text), ingest.evidence_key_from_text(text)');
+    await old.query('DROP DOMAIN ingest.evidence_feed_kind, ingest.evidence_matching_method, ingest.evidence_classification');
     const migrated=await migrateAuditDatabase(database);
     assert.ok(migrated.applied.includes('0033_binary_evidence_identity.sql'));
     assert.deepEqual(await rawFingerprint(),rawBefore,'Binary migration must preserve evidence checksums');

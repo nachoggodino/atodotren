@@ -693,6 +693,15 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
       assert.match(result.stdout, /worker import-static/u);
     });
 
+    // The full legacy contract uses the frozen 0001-0012 text schema.
+    const legacyEvidenceAdmin = new Client({ connectionString: adminDatabaseUrl });
+    await legacyEvidenceAdmin.connect();
+    try {
+      await legacyEvidenceAdmin.query(await readFile(resolve('tests/helpers/legacy-evidence-storage.sql'), 'utf8'));
+    } finally {
+      await legacyEvidenceAdmin.end();
+    }
+
     await t.test('fixture import is Madrid-only, idempotent, transactional, versioned, and serialized', async () => {
       const directory = await mkdtemp('/tmp/atodotren-static-integration-');
       const pool = new Pool({ connectionString: workerDatabaseUrl, max: 4 });

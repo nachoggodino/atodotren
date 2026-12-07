@@ -268,6 +268,7 @@ void test('Milestone 4 aggregation, repair, sealing, least privilege, and destru
       migrationsDirectory: resolve(process.cwd(), 'migrations'),
     });
     assert.equal(migrated.applied.at(-1), '0012_telegram_reporting_corrections.sql');
+    await databaseAdmin.query(await readFile(resolve('tests/helpers/legacy-evidence-storage.sql'), 'utf8'));
 
     pool = new Pool({ connectionString: workerDatabaseUrl, max: 4 });
     const dates = await pool.query<{
