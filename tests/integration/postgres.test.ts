@@ -1051,7 +1051,7 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
             trip_relationship, stop_relationship, source_timestamp,
             matching_method, matching_version, evidence_classification
           )
-          SELECT $1, $2, 'legacy:unresolved-date', $2, 'trip_updates', $3, $4, NULL, 'missing',
+          SELECT $1, ingest.sha256_from_hex($2), ingest.evidence_key_from_text('legacy:unresolved-date'), ingest.sha256_from_hex($2), 'trip_updates', $3, $4, NULL, 'missing',
             stop_time.stop_id, stop_time.stop_sequence, station_map.station_id, $5, 120,
             'SCHEDULED', 'SCHEDULED', $5, 'previous-exact-trip', 'madrid-v1', 'reported_prediction'
           FROM gtfs_static.stop_time AS stop_time
@@ -1265,7 +1265,7 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
               trip_relationship, stop_relationship, source_timestamp,
               matching_method, matching_version, evidence_classification
             )
-            SELECT $1, $2, $3, $2, CASE WHEN $4 = 'observed_presence' THEN 'vehicle_positions' ELSE 'trip_updates' END,
+            SELECT $1, ingest.sha256_from_hex($2), ingest.evidence_key_from_text($3), ingest.sha256_from_hex($2), CASE WHEN $4 = 'observed_presence' THEN 'vehicle_positions' ELSE 'trip_updates' END,
               $5, $6, $7::date, $12, stop_time.stop_id, $8, station_map.station_id,
               $9, $10, CASE WHEN $4 = 'trip_cancellation' THEN 'CANCELED' ELSE 'SCHEDULED' END,
               CASE WHEN $4 = 'stop_skipped' THEN 'SKIPPED' ELSE 'SCHEDULED' END,

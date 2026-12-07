@@ -204,7 +204,7 @@ async function insertEvidence(
       matching_method, matching_version, evidence_classification
     )
     SELECT
-      $1::timestamptz, $2, $3, $2,
+      $1::timestamptz, ingest.sha256_from_hex($2), ingest.evidence_key_from_text($3), ingest.sha256_from_hex($2),
       CASE WHEN $8 = 'observed_presence' THEN 'vehicle_positions' ELSE 'trip_updates' END,
       $4, $5, $6::date, NULL, 'provided',
       stop_time.stop_id, $7, station_map.station_id, NULL, $9,

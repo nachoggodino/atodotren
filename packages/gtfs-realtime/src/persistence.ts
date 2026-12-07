@@ -28,7 +28,7 @@ async function insertEvidence(client: PoolClient, operation: StopEvidenceOperati
   const state = await client.query(`
     INSERT INTO ingest.evidence_state (
       evidence_key, evidence_checksum, last_idempotency_key, updated_at
-    ) VALUES ($1, $2, $3, $4)
+    ) VALUES (ingest.evidence_key_from_text($1), ingest.sha256_from_hex($2), ingest.sha256_from_hex($3), $4)
     ON CONFLICT (evidence_key) DO UPDATE SET
       evidence_checksum = EXCLUDED.evidence_checksum,
       last_idempotency_key = EXCLUDED.last_idempotency_key,
@@ -46,7 +46,7 @@ async function insertEvidence(client: PoolClient, operation: StopEvidenceOperati
       trip_relationship, stop_relationship, source_timestamp,
       matching_method, matching_version, evidence_classification
     ) VALUES (
-      $1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
+      $1, ingest.sha256_from_hex($2), ingest.evidence_key_from_text($3), ingest.sha256_from_hex($4), $5, $6, $7, $8, $9, $10,
       $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
     ) ON CONFLICT (captured_at, idempotency_key) DO NOTHING
   `, [

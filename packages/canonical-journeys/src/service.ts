@@ -207,7 +207,7 @@ async function processKey(
       return;
     }
     const evidenceResult = await client.query<EvidenceRow>(`
-      SELECT captured_at, idempotency_key, stop_sequence, renfe_arrival_time,
+      SELECT captured_at, ingest.sha256_to_hex(idempotency_key) AS idempotency_key, stop_sequence, renfe_arrival_time,
         renfe_arrival_delay, trip_relationship, stop_relationship, source_timestamp,
         matching_method, matching_version, evidence_classification, start_date_source
       FROM ingest.stop_evidence

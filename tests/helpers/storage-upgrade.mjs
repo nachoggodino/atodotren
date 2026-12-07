@@ -21,6 +21,13 @@ export async function auditStorageUpgrade(admin, directory) {
   const oldDay='2026-10-31', legacyAlgorithm='aggregate-legacy';
   try {
     await installFixtureClock(old);
+    // Only the disposable historical fixture uses the old text representation.
+    // These identity adapters allow the current worker to seed the pre-0033 schema.
+    await old.query(`
+      CREATE FUNCTION ingest.sha256_from_hex(text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS 'SELECT $1';
+      CREATE FUNCTION ingest.sha256_to_hex(text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS 'SELECT $1';
+      CREATE FUNCTION ingest.evidence_key_from_text(text) RETURNS text LANGUAGE sql IMMUTABLE STRICT AS 'SELECT $1';
+    `);
     const zip=await buildTransferFixture(directory,'-upgrade',{start:'20261031',end:'20261101'});
     await importFixture(seed,directory,'',zip);
     async function finalize(date) {
@@ -65,7 +72,16 @@ export async function auditStorageUpgrade(admin, directory) {
     const before=await fingerprints();
     assert.equal(before.sealed_checksum,sealed.checksum);
     assert.ok(before.open_rows>0);
+    const rawFingerprint = async () => (await old.query(
+      "SELECT source_rows,source_checksum FROM operations.partition_signature('stop_evidence',$1)",[openDay])).rows[0];
+    const rawBefore=await rawFingerprint();
+    assert.ok(Number(rawBefore.source_rows)>0);
+    await old.query('DROP FUNCTION ingest.sha256_from_hex(text), ingest.sha256_to_hex(text), ingest.evidence_key_from_text(text)');
     const migrated=await migrateAuditDatabase(database);
+    assert.ok(migrated.applied.includes('0033_binary_evidence_identity.sql'));
+    assert.deepEqual(await rawFingerprint(),rawBefore,'Binary migration must preserve evidence checksums');
+    const hashWidths=(await old.query('SELECT min(octet_length(idempotency_key)) AS idempotency, min(octet_length(evidence_checksum)) AS checksum, min(octet_length(evidence_key)) AS key FROM ingest.stop_evidence')).rows[0];
+    assert.deepEqual(hashWidths,{idempotency:32,checksum:32,key:32});
     assert.ok(migrated.applied.includes('0028_deduplicate_monthly_schedule_facts.sql'));
     assert.deepEqual(await fingerprints(),before,'Upgrade must preserve open and both historical checksums');
     const storage=(await old.query(`
