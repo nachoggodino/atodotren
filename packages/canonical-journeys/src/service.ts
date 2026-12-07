@@ -539,10 +539,16 @@ export async function closeJourneys(options: CloseOptions): Promise<CanonicalRep
   try {
     await client.query('BEGIN');
     const eligible = await client.query<{ service_date: string; id: string }>(`
-      SELECT service_date::text, id FROM core.journey
-      WHERE finalized_at IS NULL AND scheduled_end_at + make_interval(secs => $1) <= $2
-        AND ($3::date IS NULL OR service_date = $3::date)
-      ORDER BY scheduled_end_at, id FOR UPDATE SKIP LOCKED LIMIT $4
+      SELECT j.service_date::text, j.id FROM core.journey j
+      WHERE j.finalized_at IS NULL AND j.scheduled_end_at + make_interval(secs => $1) <= $2
+        AND ($3::date IS NULL OR j.service_date = $3::date)
+        AND NOT EXISTS (
+          SELECT 1 FROM ingest.stop_evidence e
+          WHERE e.service_date=j.service_date AND e.feed_version_id=j.feed_version_id
+            AND e.source_trip_id=j.source_trip_id AND e.start_time IS NOT DISTINCT FROM j.start_time
+            AND (j.last_evidence_at IS NULL OR e.captured_at > j.last_evidence_at)
+        )
+      ORDER BY j.scheduled_end_at, j.id FOR UPDATE OF j SKIP LOCKED LIMIT $4
     `, [graceSeconds, now, options.serviceDate ?? null, limit]);
     for (const journey of eligible.rows) {
       const changed = await client.query<{ evidence_status: EvidenceStatus }>(`

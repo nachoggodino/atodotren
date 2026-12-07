@@ -13,8 +13,8 @@ DECLARE
   blocked boolean;
   dropped text[] := ARRAY[]::text[];
   skipped text[] := ARRAY[]::text[];
-  state_deleted bigint;
-  live_deleted bigint;
+  state_deleted bigint := 0;
+  live_deleted bigint := 0;
 BEGIN
   IF as_of IS NULL OR algorithm_version IS NULL THEN
     RAISE EXCEPTION 'Pilot retention requires a clock and algorithm version';
@@ -38,9 +38,11 @@ BEGIN
           WHEN 'poll_run' THEN interval '3 days'
           WHEN 'quarantined_entity' THEN interval '7 days'
           ELSE interval '24 hours' END
-    ORDER BY capture_date, family
-    LIMIT 12
+    ORDER BY capture_date DESC, family
+    LIMIT 48
   LOOP
+    EXIT WHEN cardinality(dropped) >= 12;
+    blocked := false;
     BEGIN
       -- Do not queue behind ingestion. PostgreSQL holds these locks only for this short transaction.
       EXECUTE format('LOCK TABLE ONLY ingest.%I IN ACCESS EXCLUSIVE MODE NOWAIT', target.family);
@@ -63,32 +65,48 @@ BEGIN
               OR f.finalized_at IS NULL OR f.finalized_at > $2 - interval '24 hours'
               OR EXISTS (SELECT 1 FROM analytics.dirty_scope d WHERE d.service_date=e.service_date)
           )$sql$, target.child_name) INTO blocked USING algorithm_version, as_of;
-        IF blocked THEN
-          skipped := array_append(skipped, target.child_name);
-          CONTINUE;
-        END IF;
-      ELSIF target.family IN ('poll_run', 'quarantined_entity') THEN
-        -- Operational summaries use Madrid days, whereas partitions use UTC.
-        -- Finalization already summarizes both feeds. Require both overlapping
-        -- Madrid days to be verified before removing their source partitions.
-        SELECT EXISTS (
-          SELECT 1 FROM (VALUES (target.capture_date), (target.capture_date + 1)) dates(service_date)
-          WHERE NOT EXISTS (
-            SELECT 1 FROM operations.service_day_finalization f
-            WHERE f.service_date=dates.service_date AND f.aggregate_algorithm_version=algorithm_version
-              AND f.status='verified'
-          )
-        ) INTO blocked;
-        -- A genuinely empty partition needs no summary.
-        IF blocked THEN
-          EXECUTE format('SELECT EXISTS (SELECT 1 FROM ingest.%I)', target.child_name) INTO blocked;
-        END IF;
-        IF blocked THEN
-          skipped := array_append(skipped, target.child_name);
-          CONTINUE;
-        END IF;
-        -- Retain the already-finalized summaries; never recompute them from
-        -- a partial set of partitions after an earlier drop.
+      ELSIF target.family = 'poll_run' THEN
+        -- Madrid summaries overlap UTC partitions. Check actual dates and
+        -- feeds, never overwrite a summary from a partially pruned source.
+        EXECUTE format($sql$
+          SELECT EXISTS (
+            SELECT 1 FROM (
+              SELECT (captured_at AT TIME ZONE 'Europe/Madrid')::date AS service_date,
+                     feed_kind, count(*) AS rows, min(captured_at) AS first_at, max(captured_at) AS last_at
+              FROM ingest.%I GROUP BY 1,2
+            ) r
+            LEFT JOIN operations.daily_feed_coverage s
+              ON s.service_date=r.service_date AND s.feed_kind=r.feed_kind
+            WHERE s.poll_count IS NULL OR s.poll_count < r.rows
+              OR s.first_poll_at IS NULL OR s.first_poll_at > r.first_at
+              OR s.last_poll_at IS NULL OR s.last_poll_at < r.last_at
+              OR NOT EXISTS (
+                SELECT 1 FROM operations.service_day_finalization f
+                WHERE f.service_date=r.service_date AND f.aggregate_algorithm_version=$1
+                  AND f.status='verified'
+              )
+          )$sql$, target.child_name) INTO blocked USING algorithm_version;
+      ELSIF target.family = 'quarantined_entity' THEN
+        EXECUTE format($sql$
+          SELECT EXISTS (
+            SELECT 1 FROM (
+              SELECT (captured_at AT TIME ZONE 'Europe/Madrid')::date AS service_date,
+                     reason_code, count(*) AS rows
+              FROM ingest.%I GROUP BY 1,2
+            ) r
+            LEFT JOIN operations.daily_quarantine_summary s
+              ON s.service_date=r.service_date AND s.reason_code=r.reason_code
+            WHERE s.entity_count IS NULL OR s.entity_count < r.rows
+              OR NOT EXISTS (
+                SELECT 1 FROM operations.service_day_finalization f
+                WHERE f.service_date=r.service_date AND f.aggregate_algorithm_version=$1
+                  AND f.status='verified'
+              )
+          )$sql$, target.child_name) INTO blocked USING algorithm_version;
+      END IF;
+      IF blocked THEN
+        skipped := array_append(skipped, target.child_name);
+        CONTINUE;
       END IF;
       EXECUTE format('DROP TABLE ingest.%I', target.child_name);
       dropped := array_append(dropped, target.child_name);
@@ -99,11 +117,25 @@ BEGIN
 
   -- The local spool retains at most 48 hours. Keep dedup state while any raw
   -- evidence for its key remains, including unresolved/open journeys.
-  DELETE FROM ingest.evidence_state s
-  WHERE s.updated_at < as_of - interval '48 hours'
-    AND NOT EXISTS (SELECT 1 FROM ingest.stop_evidence e WHERE e.evidence_key=s.evidence_key);
-  GET DIAGNOSTICS state_deleted = ROW_COUNT;
-  SELECT deleted INTO live_deleted FROM operations.cleanup_live_vehicle_state(as_of,7200,true);
+  BEGIN
+    WITH expired AS (
+      SELECT s.evidence_key FROM ingest.evidence_state s
+      WHERE s.updated_at < as_of - interval '48 hours'
+        AND NOT EXISTS (SELECT 1 FROM ingest.stop_evidence e WHERE e.evidence_key=s.evidence_key)
+      ORDER BY s.updated_at
+      LIMIT 10000 FOR UPDATE OF s SKIP LOCKED
+    )
+    DELETE FROM ingest.evidence_state s USING expired
+    WHERE s.evidence_key=expired.evidence_key;
+    GET DIAGNOSTICS state_deleted = ROW_COUNT;
+  EXCEPTION WHEN lock_not_available THEN
+    skipped := array_append(skipped, 'evidence_state');
+  END;
+  BEGIN
+    SELECT deleted INTO live_deleted FROM operations.cleanup_live_vehicle_state(as_of,7200,true);
+  EXCEPTION WHEN lock_not_available THEN
+    skipped := array_append(skipped, 'live_vehicle_state');
+  END;
   RETURN jsonb_build_object('status','completed','dropped',dropped,'skipped',skipped,
     'evidenceStatesDeleted',state_deleted,'liveStatesDeleted',live_deleted);
 END

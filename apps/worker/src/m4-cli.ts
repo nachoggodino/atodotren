@@ -141,6 +141,7 @@ async function runMaintenanceCommand(
       ...(dependencies.finalize === undefined ? {} : { finalize: dependencies.finalize }),
       onEvent: (event, fields) => {
         if (event === 'maintenance.operation_failed') logger.error(event, 'Maintenance operation failed', fields);
+        else if (event === 'maintenance.pilot_retention') logger.info(event, 'Pilot raw-data retention', fields);
         else logger.info(event, 'Maintenance operation completed', fields);
       },
     });

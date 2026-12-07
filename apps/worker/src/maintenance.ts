@@ -126,10 +126,11 @@ export async function runMaintenance(options: MaintenanceOptions): Promise<Maint
     const retentionHour = current.toISOString().slice(0, 13);
     if (options.pilotRetention === true && lastRetentionHour !== retentionHour) {
       const completed = await attempt('pilot-retention', async () => {
-        await options.pool.query(
-          'SELECT operations.prune_pilot_ingest($1::timestamptz, $2::text)',
+        const result = await options.pool.query<{ report: Readonly<Record<string, unknown>> }>(
+          'SELECT operations.prune_pilot_ingest($1::timestamptz, $2::text) AS report',
           [current, DEFAULT_AGGREGATE_ALGORITHM_VERSION],
         );
+        options.onEvent?.('maintenance.pilot_retention', result.rows[0]?.report ?? {});
       });
       if (completed) lastRetentionHour = retentionHour;
     }
