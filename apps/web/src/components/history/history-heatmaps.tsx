@@ -150,9 +150,8 @@ export function HistoryHeatmaps({
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [open, setOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [exportFile, setExportFile] = useState<File | null>(null);
+  const retryFile = useRef<File | null>(null);
   const [exportError, setExportError] = useState(false);
-  const [shareRetry, setShareRetry] = useState(false);
   const exportLock = useRef(false);
   const [typeDraft, setTypeDraft] = useState<HistoryHeatmapType>(defaultType);
   const [lineDraft, setLineDraft] = useState<string | null>(fixedLineSlug);
@@ -164,9 +163,8 @@ export function HistoryHeatmaps({
   const load = useCallback(async (next: HeatmapConfig) => {
     const sequence = ++requestSequence.current;
     setStatus("loading");
-    setExportFile(null);
+    retryFile.current = null;
     setExportError(false);
-    setShareRetry(false);
     const params = new URLSearchParams();
     filtersIntoParams(params, filters);
     params.set("context", context.kind);
@@ -239,9 +237,8 @@ export function HistoryHeatmaps({
     const nextLine = context.kind === "line" ? fixedLineSlug : needsLine ? lineDraft : null;
     if (needsLine && nextLine === null) return;
     const next: HeatmapConfig = { type: typeDraft, lineSlug: nextLine, direction: filters.direction ?? directionDraft };
-    setExportFile(null);
+    retryFile.current = null;
     setExportError(false);
-    setShareRetry(false);
     setMetric(metricDraft);
     setMinimumSamples(minimumDraft);
     setOpen(false);
@@ -252,13 +249,17 @@ export function HistoryHeatmaps({
   };
 
   const shareFile = async (file: File) => {
-    if (!canShareHeatmapPng(file)) return;
+    if (!canShareHeatmapPng(file)) {
+      downloadHeatmapPng(file);
+      return;
+    }
     try {
       await navigator.share({ files: [file] });
-      setShareRetry(false);
     } catch (error) {
-      // Cancellation is not an error. A new click can restore transient activation.
-      setShareRetry(!(error instanceof DOMException && error.name === "AbortError"));
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      // A second click on the same icon can restore transient activation without re-encoding.
+      retryFile.current = file;
+      setExportError(true);
     }
   };
 
@@ -267,10 +268,14 @@ export function HistoryHeatmaps({
     if (exportLock.current || status !== "ready" || data === null || !grid) return;
     exportLock.current = true;
     setExporting(true);
-    setExportFile(null);
+    const cached = retryFile.current;
+    retryFile.current = null;
     setExportError(false);
-    setShareRetry(false);
     try {
+      if (cached !== null) {
+        await shareFile(cached);
+        return;
+      }
       const line = MADRID_LINES.find((item) => item.slug === data.lineSlug);
       const scope = [contextLabel, ...(line && context.kind !== "line" ? [line.code] : [])];
       const direction = data.direction ?? filters.direction;
@@ -288,8 +293,7 @@ export function HistoryHeatmaps({
       // Let the loading icon paint before doing the canvas work.
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       const file = await createHeatmapPng(grid, new Set(data.cells.map((cell) => cell.x)).size, title, metadata, `anden-infinito-${data.type}-${metric}-${filters.from}-${filters.to}.png`);
-      setExportFile(file);
-      if (canShareHeatmapPng(file)) await shareFile(file);
+      await shareFile(file);
     } catch {
       setExportError(true);
     } finally {
@@ -310,7 +314,7 @@ export function HistoryHeatmaps({
       </div>
       <div className="flex shrink-0 items-center gap-1.5">
         <button aria-label={exporting ? copy.exporting : copy.shareHeatmap} aria-busy={exporting} title={copy.shareHeatmap} className={`${HEATMAP_ACTION_CLASS} w-8 px-0`} disabled={exporting || status !== "ready" || !data?.cells.length} onClick={() => void exportHeatmap()} type="button">
-          {exporting ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin text-[var(--landing-highlight)]" /> : <Share2 aria-hidden="true" className="size-3.5 text-[var(--landing-highlight)]" />}
+          {exporting ? <LoaderCircle aria-hidden="true" className="size-5 animate-spin text-[var(--landing-highlight)]" /> : <Share2 aria-hidden="true" className="size-5 text-[var(--landing-highlight)]" />}
         </button>
       <Ariakit.PopoverProvider open={open} setOpen={setPopoverOpen}>
         <Ariakit.PopoverDisclosure className={HEATMAP_ACTION_CLASS} disabled={exporting} type="button">
@@ -358,10 +362,6 @@ export function HistoryHeatmaps({
       </div>
     </div>
     {exportError ? <p role="alert" className="mt-2 text-xs text-muted">{copy.exportError}</p> : null}
-    {exportFile !== null && !exporting ? <div className="mt-2 flex flex-wrap justify-end gap-2 text-xs font-bold">
-      {shareRetry ? <button className={HEATMAP_ACTION_CLASS} onClick={() => void shareFile(exportFile)} type="button">{copy.shareHeatmap}</button> : null}
-      <button className={HEATMAP_ACTION_CLASS} onClick={() => downloadHeatmapPng(exportFile)} type="button">{copy.downloadPng}</button>
-    </div> : null}
     <div className="mt-4">
       {status === "idle" || status === "loading" ? <HeatmapSkeleton /> : null}
       {status === "error" ? <div className="rounded-xl border border-border bg-surface-strong p-5 text-sm text-muted"><p>{copy.loadError}</p><button className="mt-3 font-bold text-[var(--landing-highlight)]" onClick={() => void load(config)} type="button">{copy.retry}</button></div> : null}
