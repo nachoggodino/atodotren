@@ -1,7 +1,7 @@
 "use client";
 
 import * as Ariakit from "@ariakit/react";
-import { CircleArrowRight, SlidersHorizontal } from "lucide-react";
+import { CircleArrowRight, LoaderCircle, Share2, SlidersHorizontal } from "lucide-react";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { DirectionDescriptor, DirectionId, HistoryFilters, Lang } from "@/lib/domain/contracts";
 import { formatDelay } from "@/lib/domain/format";
@@ -9,6 +9,7 @@ import type { HistoryAnalysisContext, HistoryHeatmapCell, HistoryHeatmapMetric, 
 import { historyHeatmapTypeRequiresLine, historyHeatmapTypeUsesSegments, historyHeatmapTypesForContext } from "@/lib/domain/history-analysis";
 import { MADRID_LINES } from "@/lib/domain/network";
 import { historyAnalysisCopy } from "./history-analysis-copy";
+import { createHeatmapPng, downloadHeatmapPng, canShareHeatmapPng } from "./heatmap-export";
 
 interface HeatmapConfig {
   readonly type: HistoryHeatmapType;
@@ -20,6 +21,7 @@ const COMMON_METRICS: readonly HistoryHeatmapMetric[] = ["punctuality", "mean-de
 const MINIMUM_SAMPLES = [10, 25, 50, 100] as const;
 const CHIP_CLASS = "h-7 rounded-full border px-2.5 text-[12px] font-semibold leading-none transition-[background-color,border-color,color,transform] active:scale-95";
 const CHIP_SELECTED_CLASS = "border-[var(--landing-highlight)] bg-[var(--landing-highlight)] text-black";
+const HEATMAP_ACTION_CLASS = "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-strong px-2.5 text-[11px] font-bold transition-[background-color,transform] hover:bg-muted-soft active:scale-95 disabled:opacity-50";
 const GROUP_LABEL_CLASS = "mb-1.5 text-[13px] font-bold leading-none text-muted";
 
 function chipClass(selected: boolean): string {
@@ -95,7 +97,7 @@ function HeatmapGrid({ data, metric, minimumSamples, lang }: { readonly data: Hi
   if (data.cells.length === 0) return <p className="border-y border-border py-8 text-sm text-muted">{historyAnalysisCopy(lang).noData}</p>;
 
   return <div className="explore-table-frame" data-testid="explore-heatmap-grid">
-    <div className="grid w-max min-w-full gap-px bg-border" style={{ gridTemplateColumns: `fit-content(10rem) repeat(${xs.length}, minmax(max-content, 1fr))` }}>
+    <div data-export-grid className="grid w-max min-w-full gap-px bg-border" style={{ gridTemplateColumns: `fit-content(10rem) repeat(${xs.length}, minmax(max-content, 1fr))` }}>
       <span className="bg-surface-strong" />
       {xs.map((x) => <strong className="min-w-[3.75rem] max-w-40 bg-surface-strong px-2 py-2 text-center text-[11px]" key={x.key}>{axisLabel(data.xDimension, x.key, x.label, lang)}</strong>)}
       {ys.flatMap((y) => [
@@ -120,6 +122,7 @@ function HeatmapGrid({ data, metric, minimumSamples, lang }: { readonly data: Hi
 
 export function HistoryHeatmaps({
   context,
+  contextLabel,
   filters,
   fixedLineSlug,
   initialDirections,
@@ -127,6 +130,7 @@ export function HistoryHeatmaps({
   scenario,
 }: {
   readonly context: HistoryAnalysisContext;
+  readonly contextLabel: string;
   readonly filters: HistoryFilters;
   readonly fixedLineSlug: string | null;
   readonly initialDirections: readonly DirectionDescriptor[];
@@ -145,6 +149,11 @@ export function HistoryHeatmaps({
   const [data, setData] = useState<HistoryHeatmapResponse | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [open, setOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportFile, setExportFile] = useState<File | null>(null);
+  const [exportError, setExportError] = useState(false);
+  const [shareRetry, setShareRetry] = useState(false);
+  const exportLock = useRef(false);
   const [typeDraft, setTypeDraft] = useState<HistoryHeatmapType>(defaultType);
   const [lineDraft, setLineDraft] = useState<string | null>(fixedLineSlug);
   const [directionDraft, setDirectionDraft] = useState<DirectionId | null>(null);
@@ -155,6 +164,9 @@ export function HistoryHeatmaps({
   const load = useCallback(async (next: HeatmapConfig) => {
     const sequence = ++requestSequence.current;
     setStatus("loading");
+    setExportFile(null);
+    setExportError(false);
+    setShareRetry(false);
     const params = new URLSearchParams();
     filtersIntoParams(params, filters);
     params.set("context", context.kind);
@@ -227,12 +239,62 @@ export function HistoryHeatmaps({
     const nextLine = context.kind === "line" ? fixedLineSlug : needsLine ? lineDraft : null;
     if (needsLine && nextLine === null) return;
     const next: HeatmapConfig = { type: typeDraft, lineSlug: nextLine, direction: filters.direction ?? directionDraft };
+    setExportFile(null);
+    setExportError(false);
+    setShareRetry(false);
     setMetric(metricDraft);
     setMinimumSamples(minimumDraft);
     setOpen(false);
     if (!sameConfig(config, next)) {
       setConfig(next);
       void load(next);
+    }
+  };
+
+  const shareFile = async (file: File) => {
+    if (!canShareHeatmapPng(file)) return;
+    try {
+      await navigator.share({ files: [file] });
+      setShareRetry(false);
+    } catch (error) {
+      // Cancellation is not an error. A new click can restore transient activation.
+      setShareRetry(!(error instanceof DOMException && error.name === "AbortError"));
+    }
+  };
+
+  const exportHeatmap = async () => {
+    const grid = sectionRef.current?.querySelector<HTMLElement>("[data-export-grid]");
+    if (exportLock.current || status !== "ready" || data === null || !grid) return;
+    exportLock.current = true;
+    setExporting(true);
+    setExportFile(null);
+    setExportError(false);
+    setShareRetry(false);
+    try {
+      const line = MADRID_LINES.find((item) => item.slug === data.lineSlug);
+      const scope = [contextLabel, ...(line && context.kind !== "line" ? [line.code] : [])];
+      const direction = data.direction ?? filters.direction;
+      if (direction !== null) scope.push(`${copy.direction} ${direction + 1}`);
+      const period = [`${filters.from} – ${filters.to}`];
+      if (filters.weekdays.length > 0) period.push(filters.weekdays.map((day) => copy.weekdays[day]).join(", "));
+      if (filters.hour !== null) period.push(`${filters.hour}:00–${filters.hourTo ?? filters.hour}:59`);
+      const title = `${copy.heatmapTypes[data.type]} · ${copy.exportMetrics[metric]}`;
+      const metadata = [
+        scope.join(" · "),
+        period.join(" · "),
+        `X: ${copy.dimensions[data.xDimension]} · Y: ${copy.dimensions[data.yDimension]}`,
+        `${copy.minimumSamples}: ${minimumSamples} · — ${copy.exportMissing}`,
+      ];
+      // Let the loading icon paint before doing the canvas work.
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      const file = await createHeatmapPng(grid, new Set(data.cells.map((cell) => cell.x)).size, title, metadata, `anden-infinito-${data.type}-${metric}-${filters.from}-${filters.to}.png`);
+      setExportFile(file);
+      if (canShareHeatmapPng(file)) await shareFile(file);
+    } catch {
+      setExportError(true);
+    } finally {
+      exportLock.current = false;
+      setExporting(false);
     }
   };
 
@@ -246,8 +308,12 @@ export function HistoryHeatmaps({
         <h2 className="text-2xl font-black">{copy.heatmaps}</h2>
         <p className="mt-1 text-xs font-semibold text-muted">{copy.heatmapTypes[config.type]} · {copy.metrics[metric]}</p>
       </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        <button aria-label={exporting ? copy.exporting : copy.shareHeatmap} aria-busy={exporting} title={copy.shareHeatmap} className={`${HEATMAP_ACTION_CLASS} w-8 px-0`} disabled={exporting || status !== "ready" || !data?.cells.length} onClick={() => void exportHeatmap()} type="button">
+          {exporting ? <LoaderCircle aria-hidden="true" className="size-3.5 animate-spin text-[var(--landing-highlight)]" /> : <Share2 aria-hidden="true" className="size-3.5 text-[var(--landing-highlight)]" />}
+        </button>
       <Ariakit.PopoverProvider open={open} setOpen={setPopoverOpen}>
-        <Ariakit.PopoverDisclosure className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border bg-surface-strong px-2.5 text-[11px] font-bold transition-[background-color,transform] hover:bg-muted-soft active:scale-95" type="button">
+        <Ariakit.PopoverDisclosure className={HEATMAP_ACTION_CLASS} disabled={exporting} type="button">
           <SlidersHorizontal className="size-3.5 text-[var(--landing-highlight)]" />
           {copy.customize}
         </Ariakit.PopoverDisclosure>
@@ -289,7 +355,13 @@ export function HistoryHeatmaps({
           </div>
         </Ariakit.Popover>
       </Ariakit.PopoverProvider>
+      </div>
     </div>
+    {exportError ? <p role="alert" className="mt-2 text-xs text-muted">{copy.exportError}</p> : null}
+    {exportFile !== null && !exporting ? <div className="mt-2 flex flex-wrap justify-end gap-2 text-xs font-bold">
+      {shareRetry ? <button className={HEATMAP_ACTION_CLASS} onClick={() => void shareFile(exportFile)} type="button">{copy.shareHeatmap}</button> : null}
+      <button className={HEATMAP_ACTION_CLASS} onClick={() => downloadHeatmapPng(exportFile)} type="button">{copy.downloadPng}</button>
+    </div> : null}
     <div className="mt-4">
       {status === "idle" || status === "loading" ? <HeatmapSkeleton /> : null}
       {status === "error" ? <div className="rounded-xl border border-border bg-surface-strong p-5 text-sm text-muted"><p>{copy.loadError}</p><button className="mt-3 font-bold text-[var(--landing-highlight)]" onClick={() => void load(config)} type="button">{copy.retry}</button></div> : null}

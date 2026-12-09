@@ -80,6 +80,7 @@ export function HistoryLayout({
 
       <HistoryHeatmaps
         context={analysisContext}
+        contextLabel={subtitle}
         filters={data.filters}
         fixedLineSlug={fixedLineSlug}
         initialDirections={data.context.kind === "line" ? data.directions : []}
