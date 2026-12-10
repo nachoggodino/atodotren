@@ -104,4 +104,3 @@ export function asEvidence(row: EvidenceRow): CanonicalEvidence {
     stopRelationship: row.stop_relationship,
   };
 }
-
