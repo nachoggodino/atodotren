@@ -60,10 +60,12 @@ export async function auditStorageUpgrade(admin, directory) {
     async function fingerprints() {
       return (await old.query(`
         SELECT analytics.schedule_contribution_checksum($1::date,$2) AS open_checksum,
+          analytics.daily_checksum($1::date,$2) AS open_daily_checksum,
+          analytics.daily_checksum($5::date,$2) AS sealed_daily_checksum,
           (SELECT count(*)::int FROM analytics.daily_schedule_contribution WHERE service_date=$1::date) AS open_rows,
           (SELECT max(id)::text FROM analytics.daily_schedule_contribution WHERE service_date=$1::date) AS last_id,
           analytics.monthly_checksum($3::date,$2) AS sealed_checksum,
-          analytics.monthly_checksum($3::date,$4) AS legacy_checksum`,[openDay,algorithm,oldMonth,legacyAlgorithm])).rows[0];
+          analytics.monthly_checksum($3::date,$4) AS legacy_checksum`,[openDay,algorithm,oldMonth,legacyAlgorithm,oldDay])).rows[0];
     }
     const before=await fingerprints();
     assert.equal(before.sealed_checksum,sealed.checksum);
@@ -76,6 +78,7 @@ export async function auditStorageUpgrade(admin, directory) {
     await old.query('DROP DOMAIN ingest.evidence_feed_kind, ingest.evidence_matching_method, ingest.evidence_classification');
     const migrated=await migrateAuditDatabase(database);
     assert.ok(migrated.applied.includes('0033_binary_evidence_identity.sql'));
+    assert.ok(migrated.applied.includes('0034_compact_hourly_history.sql'));
     assert.deepEqual(await rawFingerprint(),rawBefore,'Binary migration must preserve evidence checksums');
     const hashWidths=(await old.query('SELECT min(octet_length(idempotency_key)) AS idempotency, min(octet_length(evidence_checksum)) AS checksum, min(octet_length(evidence_key)) AS key FROM ingest.stop_evidence')).rows[0];
     assert.deepEqual(hashWidths,{idempotency:32,checksum:32,key:32});

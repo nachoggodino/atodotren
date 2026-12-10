@@ -59,11 +59,12 @@ function restore(cols, expressions) {
 }
 async function hourlyCandidates(db, name) {
   const source='analytics.'+name, cols=await columns(db,source);
+  const physical=source+'_storage';
   const identity=cols.filter(c=>['network_id','service_date','station_id','segment_id','line_id','branch_id','direction','scheduled_hour','scheduled_start_hour','upstream_scheduled_hour'].includes(c.name)).map(c=>c.name);
   const baseline='h_base', compact='h_sparse', narrow='h_narrow';
   await db.query('CREATE TEMP TABLE '+baseline+' (LIKE '+source+' INCLUDING ALL EXCLUDING INDEXES) ON COMMIT DROP');
   await db.query('INSERT INTO '+baseline+' SELECT * FROM '+source);
-  await copyIndexes(db,source,baseline);
+  await copyIndexes(db,physical,baseline);
   const base=await size(db,baseline);
   for(const [table,shrink] of [[compact,false],[narrow,true]]) {
     const fields=cols.map(c=>{
@@ -74,11 +75,11 @@ async function hourlyCandidates(db, name) {
     });
     fields.push('('+normalHistogram('f.delay_histogram')+') AS sparse_histogram');
     await db.query('CREATE TEMP TABLE '+table+' ON COMMIT DROP AS SELECT '+fields.join(',')+' FROM '+source+' f');
-    await copyIndexes(db,source,table);
+    await copyIndexes(db,physical,table);
     await compare(db,source,'SELECT '+restore(cols,{delay_histogram:'CASE WHEN f.sparse_histogram THEN analytics.expand_schedule_histogram(f.delay_histogram) ELSE f.delay_histogram END'})+' FROM '+table+' f',identity,cols);
   }
   const result={family:name,rows:(await db.query('SELECT count(*)::int AS rows FROM '+source)).rows[0].rows,
-    baseline:base,sparse:await size(db,compact),sparseAndNarrow:await size(db,narrow)};
+    baseline:base,sparse:await size(db,compact),sparseAndNarrow:await size(db,narrow),actual:await size(db,physical)};
   await db.query('DROP TABLE '+[baseline,compact,narrow].join(','));
   return result;
 }
