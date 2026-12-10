@@ -3,6 +3,7 @@ import { Pool } from 'pg';
 import { performance } from 'node:perf_hooks';
 import { spawn } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
+import { auditEvidenceVersion } from './canonical-version-study.mjs';
 import { createBoundedReplayStudy, growReplayHistory } from './canonical-bounded-replay.mjs';
 import { canonicalizeJourneys } from '@atodotren/canonical-journeys';
 import { prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
@@ -351,7 +352,8 @@ export async function auditCanonicalization({admin,workerUrl,directory,date}) {
     const boundedReplay={additionalEvidence,pageSize:128,cacheByteLimit:1048576,samples:bounded.samples};
     console.log('CANONICAL_BOUNDED_TOTAL '+JSON.stringify(boundedReplay));
     const memory=await isolatedMemoryStudy({admin,workerUrl,directory,date:shiftDate(date,2),seed});
-    const report={version:4,memory,boundedReplay,testDate,cycles:24,trains:12,semanticEquality:true,scope:'forced replay; every variant starts from identical canonical rows via disposable outer transactions and savepoints; compares revisions and logical state excluding updated_at; includes skip and cancellation; no live concurrency; checkpoint caches raw rows and replays all of them',samples,totals};
+    const versionStudy=await auditEvidenceVersion({admin,workerUrl,directory,date});
+    const report={version:5,versionStudy,memory,boundedReplay,testDate,cycles:24,trains:12,semanticEquality:true,scope:'forced replay; every variant starts from identical canonical rows via disposable outer transactions and savepoints; compares revisions and logical state excluding updated_at; includes skip and cancellation; no live concurrency; checkpoint caches raw rows and replays all of them',samples,totals};
     console.log('CANONICAL_EXPERIMENT_TOTAL '+JSON.stringify({totals,rounds:samples.length,semanticEquality:true}));
     return report;
   }finally{await Promise.all([...variants.map(v=>v.close()),bounded.close()]);await seed.end();}

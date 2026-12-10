@@ -183,6 +183,20 @@ async function writeReport() {
       return '| '+[k,m.rounds[0].memoryPeak.heapUsed,m.rounds[1].memoryPeak.heapUsed,m.processMaxRssBytes,m.rounds[1].rowsFetched].join(' | ')+' |';
     }),
     '',
+    '### Transactional evidence version study',
+    '',
+    '| Workload | DB → client bytes | SQL execution ms | WAL bytes | Shared blocks |',
+    '|---|---:|---:|---:|---:|',
+    ...['control','candidate'].filter(k=>canonicalizationStudy?.versionStudy?.[k]).map(k=>{
+      const v=canonicalizationStudy.versionStudy[k];
+      return '| '+[k,v.receivedBytes,v.sql.exec_ms.toFixed(1),v.walBytes,v.sql.blocks].join(' | ')+' |';
+    }),
+    '',
+    ...['hash','version'].filter(k=>canonicalizationStudy?.versionStudy?.reads?.[k]).map(k=>{
+      const v=canonicalizationStudy.versionStudy.reads[k];
+      return '- '+k+' validation: '+v.sql.exec_ms.toFixed(1)+' SQL ms, '+v.receivedBytes+' DB → client bytes, '+v.sql.blocks+' shared blocks.';
+    }),
+    '',
     'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
     '',
     ...violations.map(({ scenario, metric, actual, ceiling }) => '- FAIL ' + scenario + ': ' + metric + ' ' + actual + ' > ' + ceiling),
