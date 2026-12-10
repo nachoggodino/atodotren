@@ -10,6 +10,7 @@ import { OutageSpool, runIngest, loadStaticMatchIndex, matchTrip } from '@atodot
 import { runMaintenance } from '@atodotren/worker/maintenance';
 import { closeJourneys } from '@atodotren/canonical-journeys';
 import { auditAdditionalServices, serviceScenarios } from '../tests/helpers/database-transfer-services.mjs';
+import { auditCanonicalization } from '../tests/helpers/canonical-transfer-study.mjs';
 import { createPostgresMeter, difference } from '../tests/helpers/postgres-meter.mjs';
 import {
   buildTransferFixture, cycles, cycleMs, endpoints, feedFor,
@@ -32,6 +33,7 @@ const webUrl = localUrl('TEST_WEB_DATABASE_URL');
 const directory = await mkdtemp(join(tmpdir(), 'atodotren-transfer-'));
 const admin = new Client({ connectionString: adminUrl, ssl: false });
 const scenarios = [];
+let canonicalizationStudy = null;
 const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-transfer-baseline.json', import.meta.url), 'utf8'));
 assert.equal(baseline.workloadVersion, workloadVersion, 'Update the reference explicitly when changing workload version');
 const serviceBaseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-transfer-services-baseline.json', import.meta.url), 'utf8'));
@@ -124,7 +126,7 @@ async function writeReport() {
     violations,
     complete: scenarios.length === expectedScenarios.length,
     diagnosticBlockers: scenarios.flatMap(({ name, result }) => (result.failedRequests ?? []).map((failure) => ({ scenario: name, ...failure }))),
-    scenarios,
+    scenarios, canonicalizationStudy,
   };
   await writeFile(join(output, 'database-transfer.json'), JSON.stringify(report, null, 2) + '\n');
   const markdown = [
@@ -157,6 +159,15 @@ async function writeReport() {
     'Finalization and Telegram have independent enforced budgets. Web transfer is measured without ceilings pending a successful reference; every tested HTTP endpoint must return 200. The earlier failed-request diagnostic reference is retained for provenance.',
     '',
     ...report.diagnosticBlockers.map(({ phase, label, status, body }) => '- WEB BLOCKER: ' + phase + ' / ' + label + ' HTTP ' + status + ' — ' + body.replaceAll('\n', ' ').slice(0, 200)),
+    '',
+    '### Canonicalization replay experiment',
+    '',
+    '| Variant | DB → client bytes | Client → DB bytes | DataRows | Evidence rows read | CPU ms |',
+    '|---|---:|---:|---:|---:|---:|',
+    ...Object.entries(canonicalizationStudy?.totals ?? {}).map(([name,t]) =>
+      '| '+[name,t.receivedBytes,t.sentBytes,t.dataRows,t.evidenceRows,Math.round(t.cpuMs)].join(' | ')+' |'),
+    '',
+    canonicalizationStudy?.scope ?? 'Canonicalization experiment incomplete.',
     '',
     'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
     '',
@@ -300,6 +311,7 @@ try {
   assert.deepEqual(scenarios.map(({ name }) => name).sort(), [...expectedScenarios].sort(), 'Every reference scenario must run');
   assert.deepEqual(violations, [], 'Database transfer regression: see transfer report');
   assert.deepEqual(unexpectedWebFailures, [], 'Unexpected web HTTP failures: see transfer report');
+  canonicalizationStudy = await auditCanonicalization({admin,workerUrl,directory,date});
 } finally {
   try { await writeReport(); }
   finally {
