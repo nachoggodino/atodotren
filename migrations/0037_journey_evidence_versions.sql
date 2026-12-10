@@ -108,7 +108,8 @@ EXECUTE FUNCTION ingest.invalidate_journey_evidence_version();
 CREATE TRIGGER journey_evidence_version_truncate AFTER TRUNCATE ON ingest.stop_evidence
 FOR EACH STATEMENT EXECUTE FUNCTION ingest.invalidate_journey_evidence_version();
 
-REVOKE ALL ON ingest.journey_evidence_version, ingest.journey_evidence_token_seq FROM PUBLIC;
+REVOKE ALL ON ingest.journey_evidence_version FROM PUBLIC;
+REVOKE ALL ON SEQUENCE ingest.journey_evidence_token_seq FROM PUBLIC;
 REVOKE ALL ON FUNCTION ingest.advance_journey_evidence_version(),ingest.invalidate_journey_evidence_version() FROM PUBLIC;
 GRANT SELECT ON ingest.journey_evidence_version TO atodotren_ingest_writer,atodotren_backup_reader;
 

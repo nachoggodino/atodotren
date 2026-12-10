@@ -378,7 +378,7 @@ async function processKey(
   }
 }
 
-// The pre-0036 upgrade fixture and a rolling deployment can still use the
+// The pre-0037 upgrade fixture and a rolling deployment can still use the
 // original discovery path. Never try to use a partial schema.
 async function supportsEvidenceVersions(pool: Pool): Promise<boolean> {
   const result = await pool.query<{ available: boolean }>(

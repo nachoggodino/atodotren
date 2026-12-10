@@ -1,4 +1,4 @@
-import type { LandingOverviewResponse, MatrixResult, SearchResult, StationLiveInsights, StationUpcomingTrain, SummaryStats, TrainDetail } from "@/lib/domain/contracts";
+import type { LandingOverviewResponse, MatrixResult, SearchResult, StationAddedDelayMetrics, StationLiveInsights, StationUpcomingTrain, SummaryStats, TrainDetail } from "@/lib/domain/contracts";
 import { rankLandingLines } from "@/lib/domain/landing-rankings";
 import { distributionFromCounts } from "@/lib/domain/delay-policy";
 import { MADRID_NETWORK } from "@/lib/domain/network";
@@ -73,8 +73,17 @@ function fixtureStationStats(scenario: FixtureScenario): SummaryStats {
   return healthy;
 }
 
-function fixtureStationInsights(scenario: FixtureScenario, stats: SummaryStats): StationLiveInsights {
-  if (scenario === "outage") return { delayTrend: [], totalAddedDelaySeconds: 0 };
+function fixtureStationAddedDelay(scenario: FixtureScenario, stationId: string): StationAddedDelayMetrics {
+  if (scenario === "outage" || scenario === "zero-observed" || scenario === "zero-scheduled") return { totalAddedDelaySeconds: 0, meanAddedDelaySeconds: null, addedDelaySample: 0 };
+  const index = fixtureStations.findIndex((station) => station.id === stationId);
+  const meanAddedDelaySeconds = (scenario === "partial" ? -95 : 180) - index * 25;
+  const addedDelaySample = scenario === "partial" ? 140 : 250;
+  return { meanAddedDelaySeconds, addedDelaySample, totalAddedDelaySeconds: meanAddedDelaySeconds * addedDelaySample };
+}
+
+function fixtureStationInsights(scenario: FixtureScenario, stats: SummaryStats, stationId: string): StationLiveInsights {
+  const addedDelay = fixtureStationAddedDelay(scenario, stationId);
+  if (scenario === "outage") return { delayTrend: [], ...addedDelay };
   const hours = [6, 7, 8, 9, 10, 11, 12];
   const delayTrend = hours.map((hour, index) => ({
     hour,
@@ -84,7 +93,7 @@ function fixtureStationInsights(scenario: FixtureScenario, stats: SummaryStats):
   }));
   return {
     delayTrend,
-    totalAddedDelaySeconds: scenario === "partial" ? -95 : 615,
+    ...addedDelay,
   };
 }
 
@@ -143,7 +152,10 @@ export function createFixtureAdapter(rawScenario: string): PublicDataAdapter {
     async landingStationRankings() {
       failSource(scenario);
       if (scenario === "outage" || scenario === "zero-observed" || scenario === "zero-scheduled") return [];
-      return fixtureStations.slice(0, 5).map((station, index) => ({ id: station.id, label: station.name.es, sample: 250, meanDelaySeconds: 180 - index * 25, punctuality: 0.45 + index * 0.07 }));
+      return fixtureStations.slice(0, 5).map((station, index) => {
+        const metrics = fixtureStationAddedDelay(scenario, station.id);
+        return { id: station.id, label: station.name.es, sample: metrics.addedDelaySample, meanDelaySeconds: metrics.meanAddedDelaySeconds, punctuality: 0.45 + index * 0.07 };
+      });
     },
     async landingOverview() {
       failSource(scenario);
@@ -171,7 +183,7 @@ export function createFixtureAdapter(rawScenario: string): PublicDataAdapter {
       if (station === undefined) return null;
       const trains = fixtureStationTrains(scenario, station.id);
       const stats = fixtureStationStats(scenario);
-      return { meta: liveMeta(scenario, stats, trains.length), context: station, stats, comparison: comparison(scenario, 2), patterns: [], trains, stationInsights: fixtureStationInsights(scenario, stats) };
+      return { meta: liveMeta(scenario, stats, trains.length), context: station, stats, comparison: comparison(scenario, 2), patterns: [], trains, stationInsights: fixtureStationInsights(scenario, stats, station.id) };
     },
     async journey(serviceDate, journeyId) {
       failSource(scenario);
