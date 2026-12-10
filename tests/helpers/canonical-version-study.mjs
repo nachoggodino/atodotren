@@ -86,7 +86,170 @@ async function stats(admin){
     FROM pg_stat_statements WHERE userid=(SELECT oid FROM pg_roles WHERE rolname='atodotren_worker')
       AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())`)).rows[0];
 }
-async function ingestMeasure(admin,workerUrl,directory,date,label){
+// Study a bounded grouping of the existing raw INSERTs after their original
+// evidence_state decisions. Only the test adapter delays these writes, and
+// always flushes them in the same transaction before the poll is committed.
+// No change to normalization, evidence-state ordering or reported counts.
+function groupedEvidencePool(pool){
+  return {
+    query:(...args)=>pool.query(...args),
+    async connect(){
+      const client=await pool.connect();
+      let pending=[],template=null;
+      const flush=async()=>{
+        if(!pending.length)return;
+        const sql=template;
+        const start=sql.indexOf(') VALUES (');
+        const end=sql.indexOf(') ON CONFLICT',start);
+        assert.ok(start>=0&&end>start,'Unexpected raw INSERT contract');
+        const prefix=sql.slice(0,start+9);
+        const tuple=sql.slice(start+9,end+1);
+        assert.ok(tuple.startsWith('(')&&tuple.endsWith(')'));
+        const width=pending[0].length;
+        assert.ok(pending.every(p=>p.length===width));
+        const tuples=pending.map((p,i)=>tuple.replace(/\$(\d+)/g,(_,n)=>'
+  const meter=await createPostgresMeter(workerUrl);
+  const pool=new Pool({connectionString:meter.url,ssl:false,max:2,statement_timeout:60000});
+  try{
+    // Match partition creation and connection setup outside measurement.
+    await pool.query('SELECT ingest.ensure_realtime_partitions($1::date)',[date]);
+    const workload=prepareFeeds({date,scenario:'running',trains:120,count:12});
+    await admin.query('SELECT pg_stat_statements_reset()');
+    const before=meter.snapshot(),start=performance.now(),cpu=process.cpuUsage();
+    const wal=(await admin.query('SELECT pg_current_wal_insert_lsn()::text AS lsn')).rows[0].lsn;
+    const report=await runAuditIngest({pool:grouped?groupedEvidencePool(pool):pool,directory,label,workload});
+    const walBytes=(await admin.query('SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)::float8 AS bytes',[wal])).rows[0].bytes;
+    const usage=process.cpuUsage(cpu);
+    const result={...difference(meter.snapshot(),before),wallMs:performance.now()-start,
+      cpuMs:(usage.user+usage.system)/1000,walBytes,sql:await stats(admin),evidenceInserted:report.evidenceInserted,
+      evidenceRepeated:report.evidenceRepeated};
+    console.log('CANONICAL_VERSION_INGEST '+JSON.stringify({label,...result}));
+    return result;
+  }finally{try{await pool.end();}finally{await meter.close();}}
+}
+async function readMeasure(admin,workerUrl,date){
+  const meter=await createPostgresMeter(workerUrl);
+  const pool=new Pool({connectionString:meter.url,ssl:false,max:1,statement_timeout:60000});
+  try{
+    const keys=(await admin.query(`SELECT feed_version_id,source_trip_id,service_date::text,start_time
+      FROM ingest.audit_evidence_version WHERE service_date=$1 ORDER BY feed_version_id,source_trip_id,start_time`,[date])).rows;
+    assert.equal(keys.length,120);
+    const read=async kind=>{
+      const c=await pool.connect();
+      try{
+        await admin.query('SELECT pg_stat_statements_reset()');
+        const before=meter.snapshot(),start=performance.now();
+        await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        if(kind==='version'){
+          await c.query(identitySql);
+          await c.query('SELECT epoch FROM ingest.audit_evidence_epoch');
+        }
+        let count=0;
+        for(const key of keys){
+          const args=[key.feed_version_id,key.source_trip_id,key.service_date,key.start_time];
+          const r=await c.query(kind==='hash'?hashSql:versionSql,args);
+          count+=Number(kind==='hash'?r.rows[0].n:r.rows[0].version);
+        }
+        await c.query('COMMIT');
+        return {...difference(meter.snapshot(),before),wallMs:performance.now()-start,sql:await stats(admin),count};
+      }catch(error){await c.query('ROLLBACK');throw error;}
+      finally{c.release();}
+    };
+    const hash=await read('hash'),version=await read('version');
+    assert.equal(version.count,hash.count);
+    return {hash,version};
+  }finally{try{await pool.end();}finally{await meter.close();}}
+}
+async function probeVersion(admin,date){
+  const names=(await admin.query(`SELECT attname FROM pg_attribute WHERE attrelid='ingest.stop_evidence'::regclass
+    AND attnum>0 AND NOT attisdropped AND attname<>'id' ORDER BY attnum`)).rows.map(r=>r.attname);
+  const key=(await admin.query(`SELECT feed_version_id,source_trip_id,service_date::text,start_time
+    FROM ingest.audit_evidence_version WHERE service_date=$1 ORDER BY source_trip_id LIMIT 1`,[date])).rows[0];
+  const args=[key.feed_version_id,key.source_trip_id,key.service_date,key.start_time];
+  const get=async()=> (await admin.query(versionSql,args)).rows[0];
+  const globalEpoch=async()=>Number((await admin.query('SELECT epoch FROM ingest.audit_evidence_epoch')).rows[0].epoch);
+  const insert=async(offset,tag)=>{
+    const fields=names.map(n=>n==='captured_at'?'captured_at+make_interval(secs=>$5::integer)':
+      ['idempotency_key','evidence_checksum'].includes(n)?"sha256(convert_to(encode("+n+",'hex')||$6,'UTF8'))":n);
+    await admin.query('INSERT INTO ingest.stop_evidence ('+names.join(',')+') SELECT '+fields.join(',')+
+      ' FROM ingest.stop_evidence WHERE feed_version_id=$1 AND source_trip_id=$2 AND service_date=$3 AND start_time IS NOT DISTINCT FROM $4 ORDER BY captured_at DESC,id DESC LIMIT 1',
+      [...args,offset,tag]);
+  };
+  const old=await get();
+  await admin.query('BEGIN');
+  try{
+    await insert(60,'version-append');
+    const appended=await get();
+    assert.equal(Number(appended.version),Number(old.version)+1);
+    assert.equal(appended.prefix_epoch,old.prefix_epoch);
+    await insert(-120,'version-late');
+    const late=await get();
+    assert.equal(Number(late.prefix_epoch),Number(old.prefix_epoch)+1);
+    const epoch=await globalEpoch();
+    await admin.query(`UPDATE ingest.stop_evidence SET renfe_arrival_delay=coalesce(renfe_arrival_delay,0)+1
+      WHERE feed_version_id=$1 AND source_trip_id=$2 AND service_date=$3 AND start_time IS NOT DISTINCT FROM $4
+      AND evidence_classification='reported_prediction'`,args);
+    assert.equal(await globalEpoch(),epoch+1);
+    await admin.query(`DELETE FROM ingest.stop_evidence WHERE feed_version_id=$1 AND source_trip_id=$2
+      AND service_date=$3 AND start_time IS NOT DISTINCT FROM $4`,args);
+    assert.equal(await globalEpoch(),epoch+2);
+  }finally{await admin.query('ROLLBACK');}
+  assert.deepEqual(await get(),old,'Rollback must restore the version atomically');
+  return {appendPreservesPrefix:true,lateInvalidates:true,mutationInvalidates:true,rollbackRestores:true};
+}
+export async function auditEvidenceVersion({admin,workerUrl,directory,date}){
+  assert.equal((await admin.query('SELECT current_database() AS name')).rows[0].name,'atodotren_transfer');
+  const controlDate=shiftDate(date,3),versionDate=shiftDate(date,4),groupedDate=shiftDate(date,5),groupedVersionDate=shiftDate(date,6);
+  const control=await ingestMeasure(admin,workerUrl,directory,controlDate,'version-control');
+  const groupedControl=await ingestMeasure(admin,workerUrl,directory,groupedDate,'version-grouped-control',true);
+  assert.equal(groupedControl.evidenceInserted,control.evidenceInserted);
+  assert.equal(groupedControl.evidenceRepeated,control.evidenceRepeated);
+  // Create the version-day partitions before installing the trigger, keeping
+  // the measured workloads symmetric. DDL is not measured.
+  await admin.query('SELECT ingest.ensure_realtime_partitions($1::date)',[versionDate]);
+  await admin.query('SELECT ingest.ensure_realtime_partitions($1::date)',[groupedVersionDate]);
+  await admin.query(installSql);
+  try{
+    const candidate=await ingestMeasure(admin,workerUrl,directory,versionDate,'version-candidate');
+    assert.equal(candidate.evidenceInserted,control.evidenceInserted);
+    assert.equal(candidate.evidenceRepeated,control.evidenceRepeated);
+    const groupedCandidate=await ingestMeasure(admin,workerUrl,directory,groupedVersionDate,'version-grouped-candidate',true);
+    assert.equal(groupedCandidate.evidenceInserted,groupedControl.evidenceInserted);
+    assert.equal(groupedCandidate.evidenceRepeated,groupedControl.evidenceRepeated);
+    const reads=await readMeasure(admin,workerUrl,groupedVersionDate);
+    const probe=await probeVersion(admin,versionDate);
+    const storage=(await admin.query(`SELECT count(*)::int AS rows,pg_total_relation_size('ingest.audit_evidence_version')::float8 AS bytes
+      FROM ingest.audit_evidence_version`)).rows[0];
+    const result={control,candidate,groupedControl,groupedCandidate,reads,probe,storage,
+      scope:'diagnostic statement trigger on existing and bounded grouped raw inserts; no production migration; measures extra WAL, SQL execution and wire bytes; no claim of partition drop or concurrent-writer correctness'};
+    console.log('CANONICAL_VERSION_STUDY '+JSON.stringify(result));
+    return result;
+  }finally{await admin.query(uninstallSql);}
+}
++(Number(n)+i*width)));
+        await client.query(prefix+tuples.join(',')+sql.slice(end+1),pending.flat());
+        pending=[];template=null;
+      };
+      return {
+        async query(sql,params){
+          if(typeof sql==='string'&&sql.includes('INSERT INTO ingest.stop_evidence (')){
+            assert.ok(template===null||template===sql);
+            template=sql;
+            pending.push(params);
+            if(pending.length>=128)await flush();
+            return {rowCount:1,rows:[]}; // persistEvidence does not use this row count
+          }
+          if(sql==='ROLLBACK'){pending=[];template=null;}
+          else if(sql==='COMMIT'||(typeof sql==='string'&&sql.includes('INSERT INTO ingest.poll_run')))await flush();
+          return client.query(sql,params);
+        },
+        release(){assert.equal(pending.length,0);client.release();},
+      };
+    },
+  };
+}
+
+async function ingestMeasure(admin,workerUrl,directory,date,label,grouped=false){
   const meter=await createPostgresMeter(workerUrl);
   const pool=new Pool({connectionString:meter.url,ssl:false,max:2,statement_timeout:60000});
   try{

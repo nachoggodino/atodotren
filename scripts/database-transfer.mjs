@@ -187,7 +187,7 @@ async function writeReport() {
     '',
     '| Workload | DB → client bytes | SQL execution ms | WAL bytes | Shared blocks |',
     '|---|---:|---:|---:|---:|',
-    ...['control','candidate'].filter(k=>canonicalizationStudy?.versionStudy?.[k]).map(k=>{
+    ...['control','candidate','groupedControl','groupedCandidate'].filter(k=>canonicalizationStudy?.versionStudy?.[k]).map(k=>{
       const v=canonicalizationStudy.versionStudy[k];
       return '| '+[k,v.receivedBytes,v.sql.exec_ms.toFixed(1),v.walBytes,v.sql.blocks].join(' | ')+' |';
     }),
