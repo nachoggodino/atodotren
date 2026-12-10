@@ -11,7 +11,7 @@ import type { MetadataRepository } from "./metadata-repository";
 import { parseAggregateRow, parseHealthTimestamp, parseLiveVehicleRow, type AggregateRow } from "./row-parser";
 import { emptySummaryStats, summaryFromAggregateRows } from "./stats";
 import { currentStopSummaryQuery } from "./stop-summary-query";
-import type { StationAddedDelayRepository } from "./landing-rankings-repository";
+import type { StationAddedDelayRepository } from "./station-added-delay-repository";
 import type { TopologyRepository } from "./topology-repository";
 
 const COMPARISON_LOOKBACK_DAYS = 56;

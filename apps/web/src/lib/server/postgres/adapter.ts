@@ -8,7 +8,7 @@ import { createHistoryAnalysisRepository } from "./history-analysis-repository";
 import { createHistoryRepository } from "./history-repository";
 import { createJourneyRepository } from "./journey-repository";
 import { createLandingRepository } from "./landing-repository";
-import { createStationAddedDelayRepository } from "./landing-rankings-repository";
+import { createStationAddedDelayRepository } from "./station-added-delay-repository";
 import { createLiveRepository } from "./live-repository";
 import { createMatrixRepository } from "./matrix-repository";
 import { createMetadataRepository } from "./metadata-repository";
