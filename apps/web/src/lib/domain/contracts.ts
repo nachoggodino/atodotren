@@ -130,9 +130,14 @@ export interface Comparison { readonly punctuality: number | null; readonly mean
 export interface LiveNetworkResponse { readonly meta: ResponseMeta; readonly stats: SummaryStats; readonly lines: readonly LinePerformance[] }
 export interface LiveContextResponse { readonly meta: ResponseMeta; readonly context: LineRef | StationRef; readonly stats: SummaryStats; readonly comparison: Capability<Comparison>; readonly patterns: readonly SchematicPattern[]; readonly trains: readonly TrainDetail[] }
 export interface StationDelayTrendPoint { readonly hour: number; readonly sample: number; readonly meanDelaySeconds: number | null; readonly medianDelaySeconds: number | null }
-export interface StationLiveInsights {
-  readonly delayTrend: readonly StationDelayTrendPoint[];
+export interface StationAddedDelayMetrics {
+  /** Signed sum across consecutive usable stop pairs; retained for API compatibility. */
   readonly totalAddedDelaySeconds: number;
+  readonly meanAddedDelaySeconds: number | null;
+  readonly addedDelaySample: number;
+}
+export interface StationLiveInsights extends StationAddedDelayMetrics {
+  readonly delayTrend: readonly StationDelayTrendPoint[];
 }
 export type LiveStationResponse = Omit<LiveContextResponse, "context" | "trains"> & { readonly context: StationRef; readonly trains: readonly StationUpcomingTrain[]; readonly stationInsights: StationLiveInsights };
 

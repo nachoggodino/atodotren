@@ -16,13 +16,13 @@ At 13:59:45 UTC the published segment aggregate contained 26 usable pairs and 4,
 - services.ts uses a 300-second history cache for the landing station ranking and a 30-second live cache for the station page.
 - Across the canonical pairs on today's date, a diagnostic found 7,646 usable pairs, 5,279 with observed presence at both ends, 2 with future scheduled arrivals and 6 with future reported arrivals. These are counts from canonical rows, not a proof of which future rows are in the published aggregates.
 
-## Proposed contract
+## Accepted contract (product decision)
 
-Use a signed cumulative sum of the change in delay between consecutive stops, attributed to the downstream station. Include direct reported evidence as well as observed presence; do not treat propagated forecasts as observations or silently claim reported estimates are measured arrival times. Before changing the metric, verify the existing aggregate's treatment of not-yet-completed arrivals and decide whether the shared live metric needs a separate elapsed-arrival cutoff. Preserve historical aggregate semantics independently.
+Use the signed arithmetic mean of downstream-minus-upstream delay over valid consecutive stop pairs. Five trains adding 60 seconds and one recovering 120 seconds produce (300 - 120) / 6 = 30 seconds. Reported evidence is sufficient without physical presence. For reported-only calls the reported arrival time, or scheduled arrival plus selected reported delay, must have elapsed at the snapshot cutoff. This does not claim that a Renfe estimate is a physically observed arrival.
 
-Prefer a bounded grouped query over the existing segment aggregate if its eligibility policy is acceptable. Both landing and detail should consume the same station-day totals, with the same cache snapshot (including service date), rather than separately computing sums or making one database query per station. Retain the minimum sample of 20 for the ranking only unless product decides otherwise; detail can still display low-volume stations with coverage information. The punctuality denominator remains all usable stop calls, not paired segments. Use a distinct cumulative-delay field and update the bilingual table explanation; do not store a sum in a field named meanDelaySeconds. Leave the line and historical rankings unchanged.
+Both screens consume one station-day snapshot through a bounded, set-based PostgreSQL function and repository. The function returns only a station ID, count and signed sum, never train-level data. A read-only reproduction against production returned 27 pairs, 4,260 seconds and a rounded mean of 158 seconds for Alcobendas. EXPLAIN ANALYZE for all stations returned 91 rows in about 25 ms on a warm cache; measure the production function and load before rollout. The legacy API sum stays available under its original field, now alongside the mean and its sample count; the UI uses the mean. No valid pairs display an unknown value, not zero. Ranking continues to use the 20-pair minimum and exact signed mean; punctuality retains the existing independent stop-call denominator.
 
-Sorting by cumulative delay changes ranking semantics: at the later snapshot, Alcobendas ranked second by mean but twentieth by sum among stations with at least 20 segment pairs (before applying the separate punctual-sample eligibility filter). Its absence from the five worst stations would be expected after such a change.
+The shared repository cache and live station cache use the same 30-second window and Madrid service date. Separate server instances can still observe different data during an ingestion update. Historical aggregates and Raspberry worker logic remain unchanged.
 
 ## Reproduction query
 
@@ -47,4 +47,4 @@ The migration 0022 function body can be evaluated as a SELECT with the same stat
 - Verify ranking uses the displayed signed total, punctuality stays per stop, and insufficient sample handling is unchanged where appropriate.
 - Use existing test owners as described in TESTING.md. Check query plans and bounded transfer before rollout. No worker rewrite or migration should be introduced unless justified by the shared data contract.
 
-Investigation only: this branch has not changed runtime code, production grants or schema.
+Implementation uses a new additive migration; apply it before deploying the new web code. No production changes were made during investigation.

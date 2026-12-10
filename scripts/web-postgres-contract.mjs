@@ -133,7 +133,8 @@ try {
       has_table_privilege(current_user, 'api.history_segment_hour', 'SELECT') AS history_segment_select,
       has_function_privilege(current_user, 'api.landing_delay_timeline(text,timestamptz)', 'EXECUTE') AS landing_timeline_execute,
       has_function_privilege(current_user, 'api.live_vehicle_is_active(date,timestamptz,bigint,text,timestamptz)', 'EXECUTE') AS live_predicate_execute,
-      has_function_privilege(current_user, 'api.station_live_day_metrics(text,date,timestamptz)', 'EXECUTE') AS station_metrics_execute`);
+      has_function_privilege(current_user, 'api.station_live_day_metrics(text,date,timestamptz)', 'EXECUTE') AS station_metrics_execute,
+      has_function_privilege(current_user, 'api.station_added_delay_day(date,timestamptz)', 'EXECUTE') AS station_added_delay_execute`);
     assert.deepEqual(privileges.rows[0], {
       api_usage: true,
       core_usage: false,
@@ -144,6 +145,7 @@ try {
       landing_timeline_execute: true,
       live_predicate_execute: true,
       station_metrics_execute: true,
+      station_added_delay_execute: true,
     });
 
     await assert.rejects(web.query("SELECT * FROM core.line"), /permission denied/);
@@ -166,6 +168,9 @@ try {
     assert.equal(upcomingStationVehicles.rowCount, 0);
     const stationMetrics = await web.query("SELECT * FROM api.station_live_day_metrics('atocha', (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Madrid')::date, CURRENT_TIMESTAMP)");
     assert.deepEqual(stationMetrics.rows[0], { total_added_delay_seconds: "0", usable_stop_count: "0" });
+
+    const addedDelay = await web.query("SELECT * FROM api.station_added_delay_day((CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Madrid')::date, CURRENT_TIMESTAMP)");
+    assert.equal(addedDelay.rowCount, 0);
 
     const segments = await web.query("SELECT * FROM api.history_segment_hour WHERE network_slug = 'madrid' LIMIT 1");
     assert.equal(segments.rowCount, 0);

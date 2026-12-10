@@ -6,7 +6,7 @@ import { MADRID_NETWORK } from "@/lib/domain/network";
 import { completeHistoryTrend } from "@/lib/domain/history-analysis";
 import { boundedDateRange } from "@/lib/domain/filters";
 import type { HistoryAnalysisContext, HistoryHeatmapRequest, HistoryHeatmapResponse, HistoryTrendPoint } from "@/lib/domain/history-analysis";
-import { LIVE_CACHE_SECONDS } from "@/lib/domain/live-policy";
+import { LIVE_CACHE_SECONDS, liveCacheWindow } from "@/lib/domain/live-policy";
 import { fixtureHistoryHeatmap, fixtureHistoryTrend, fixtureLineDirections } from "@/lib/fixtures/history-analysis";
 import { effectiveFixtureScenario, getDataAdapter } from "./adapter";
 import { cacheKey, getCached } from "./cache";
@@ -39,10 +39,9 @@ export async function getLandingRankings(overview: Promise<LandingOverviewRespon
   const now = new Date();
   const today = madridDateOffset(0, now);
   const adapter = await getDataAdapter(scenario);
-  // Station deltas retain the historical cache; line rankings reuse the live summary.
+  // The station repository shares a live snapshot with Directo.
   const [stations, data] = await Promise.all([
-    getCached(cacheKey(["landing", "station-rankings", scenarioKey(scenario), today]), cacheSecondsForDate(today, now), () =>
-      adapter.landingStationRankings?.(today, today) ?? Promise.resolve([])),
+    adapter.landingStationRankings?.(today, now) ?? Promise.resolve([]),
     overview,
   ]);
   return { stations, lines: data.lineRankings };
@@ -75,7 +74,8 @@ export async function getLiveLine(slug: string, scenario?: string) {
 
 export async function getLiveStation(slug: string, scenario?: string) {
   const adapter = await getDataAdapter(scenario);
-  return getCached(cacheKey(["live", "station", slug, scenarioKey(scenario)]), LIVE_CACHE_SECONDS, () => adapter.liveStation(slug));
+  const now = new Date();
+  return getCached(cacheKey(["live", "station", slug, scenarioKey(scenario), madridDateOffset(0, now), liveCacheWindow(now)]), LIVE_CACHE_SECONDS, () => adapter.liveStation(slug, now));
 }
 
 export async function getJourney(serviceDate: string, journeyId: string, scenario?: string) {
