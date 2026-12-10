@@ -111,6 +111,7 @@ BEGIN
 END
 $migration$;
 
--- The web role can execute the pure decoder inside public views but still
--- cannot read the private analytics schema or backing tables.
-GRANT EXECUTE ON FUNCTION analytics.expand_schedule_histogram(integer[]) TO atodotren_web_reader;
+-- Public and reporting views execute functions with the caller's ACL. Only
+-- grant the pure decoder; private tables remain unavailable to both roles.
+GRANT EXECUTE ON FUNCTION analytics.expand_schedule_histogram(integer[])
+  TO atodotren_web_reader, atodotren_reporting_reader;
