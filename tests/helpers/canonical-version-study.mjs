@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { Pool } from 'pg';
+import { probeConcurrentVersions } from './canonical-version-concurrency.mjs';
 import { checksum, persistBatch } from '@atodotren/gtfs-realtime';
 import { createPostgresMeter, difference } from './postgres-meter.mjs';
 import { prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
@@ -26,9 +27,15 @@ BEGIN
   INSERT INTO ingest.audit_evidence_version AS v
     (feed_version_id,source_trip_id,service_date,start_time,last_capture,last_id,version)
   SELECT feed_version_id,source_trip_id,service_date,start_time,
-    max(captured_at),max(id),count(*)
-  FROM audit_new WHERE service_date IS NOT NULL GROUP BY 1,2,3,4
-  ORDER BY 1,2,3,4
+    captured_at,id,observations
+  FROM (
+    SELECT DISTINCT ON (feed_version_id,source_trip_id,service_date,start_time)
+      feed_version_id,source_trip_id,service_date,start_time,captured_at,id,
+      count(*) OVER (PARTITION BY feed_version_id,source_trip_id,service_date,start_time) AS observations
+    FROM audit_new WHERE service_date IS NOT NULL
+    ORDER BY feed_version_id,source_trip_id,service_date,start_time,captured_at DESC,id DESC
+  ) AS latest
+  ORDER BY feed_version_id,source_trip_id,service_date,start_time
   ON CONFLICT(feed_version_id,source_trip_id,service_date,start_time) DO UPDATE SET
     prefix_epoch=v.prefix_epoch+CASE WHEN EXISTS(
       SELECT 1 FROM audit_new n WHERE n.feed_version_id=v.feed_version_id
@@ -36,8 +43,10 @@ BEGIN
       AND n.start_time IS NOT DISTINCT FROM v.start_time
       AND (n.captured_at,n.id)<=(v.last_capture,v.last_id)
     ) THEN 1 ELSE 0 END,
-    last_capture=greatest(v.last_capture,excluded.last_capture),
-    last_id=greatest(v.last_id,excluded.last_id),
+    last_capture=CASE WHEN (excluded.last_capture,excluded.last_id)>(v.last_capture,v.last_id)
+      THEN excluded.last_capture ELSE v.last_capture END,
+    last_id=CASE WHEN (excluded.last_capture,excluded.last_id)>(v.last_capture,v.last_id)
+      THEN excluded.last_id ELSE v.last_id END,
     version=v.version+excluded.version;
   RETURN NULL;
 END $$;
@@ -313,10 +322,11 @@ export async function auditEvidenceVersion({admin,workerUrl,directory,date}){
     assert.equal(groupedCandidate.evidenceRepeated,groupedControl.evidenceRepeated);
     const reads=await readMeasure(admin,workerUrl,groupedVersionDate);
     const probe=await probeVersion(admin,versionDate);
+    const concurrency=await probeConcurrentVersions({admin,date:groupedVersionDate,versionSql,identitySql,shiftDate});
     const storage=(await admin.query(`SELECT count(*)::int AS rows,pg_total_relation_size('ingest.audit_evidence_version')::float8 AS bytes
       FROM ingest.audit_evidence_version`)).rows[0];
-    const result={control,candidate,groupedControl,groupedCandidate,reads,probe,storage,persistenceProbe,
-      scope:'diagnostic statement trigger on historical single-row and actual product grouped raw inserts; no production migration; measures extra WAL, SQL execution and wire bytes; no claim of partition drop or concurrent-writer correctness'};
+    const result={control,candidate,groupedControl,groupedCandidate,reads,probe,storage,persistenceProbe,concurrency,
+      scope:'diagnostic statement trigger on historical single-row and actual product grouped raw inserts; no production migration; measures extra WAL, SQL execution and wire bytes; explicit concurrent snapshot, late commit and partition identity probes; no product migration'};
     console.log('CANONICAL_VERSION_STUDY '+JSON.stringify(result));
     return result;
   }finally{await admin.query(uninstallSql);}
