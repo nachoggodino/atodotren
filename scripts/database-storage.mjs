@@ -115,11 +115,11 @@ try {
   console.log('STORAGE_PLAN ' + JSON.stringify(retentionPlan));
   const histogram = (await admin.query(`
     SELECT count(*)::int AS rows,
-      count(*) FILTER (WHERE array_length(delay_histogram,1)=72)::int AS valid,
+      count(*) FILTER (WHERE single_compact OR array_length(delay_histogram,1)=72)::int AS valid,
       count(*) FILTER (WHERE valid_delay_observations=0)::int AS empty,
       count(*) FILTER (WHERE valid_delay_observations>0)::int AS nonempty,
-      avg(pg_column_size(delay_histogram))::float8 AS avg_bytes,
-      avg(pg_column_size(delay_histogram)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes
+      avg(COALESCE(pg_column_size(delay_histogram),0))::float8 AS avg_bytes,
+      avg(COALESCE(pg_column_size(delay_histogram),0)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes
     FROM analytics.daily_schedule_contribution_storage`)).rows[0];
   assert.ok(histogram.rows > 0 && histogram.rows === histogram.valid);
   assert.ok(histogram.empty > 0 && histogram.nonempty > 0);

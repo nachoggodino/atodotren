@@ -79,6 +79,7 @@ export async function auditStorageUpgrade(admin, directory) {
     const migrated=await migrateAuditDatabase(database);
     assert.ok(migrated.applied.includes('0033_binary_evidence_identity.sql'));
     assert.ok(migrated.applied.includes('0034_compact_hourly_history.sql'));
+    assert.ok(migrated.applied.includes('0035_normalized_schedule_history.sql'));
     assert.deepEqual(await rawFingerprint(),rawBefore,'Binary migration must preserve evidence checksums');
     const hashWidths=(await old.query('SELECT min(octet_length(idempotency_key)) AS idempotency, min(octet_length(evidence_checksum)) AS checksum, min(octet_length(evidence_key)) AS key FROM ingest.stop_evidence')).rows[0];
     assert.deepEqual(hashWidths,{idempotency:32,checksum:32,key:32});

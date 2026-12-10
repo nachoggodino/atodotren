@@ -59,12 +59,12 @@ async function snapshot(label) {
 async function contributionProfile() {
   const summary = (await admin.query(`
     SELECT count(*)::int AS rows, avg(pg_column_size(t))::float8 AS avg_row_bytes,
-      avg(pg_column_size(delay_histogram))::float8 AS avg_histogram_bytes,
+      avg(COALESCE(pg_column_size(delay_histogram),0))::float8 AS avg_histogram_bytes,
       sum(pg_column_size(delay_histogram))::text AS histogram_bytes,
       count(*) FILTER (WHERE valid_delay_observations=0)::int AS empty_histograms,
       count(*) FILTER (WHERE valid_delay_observations=0)::int AS no_observations,
-      avg(pg_column_size(delay_histogram)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes,
-      count(DISTINCT (family,network_id,feed_version_id,service_pattern_id,line_id,branch_id,direction,station_id,segment_id,scheduled_seconds))::int AS distinct_schedule_keys
+      avg(COALESCE(pg_column_size(delay_histogram),0)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes,
+      count(DISTINCT slot_id)::int AS distinct_schedule_keys
     FROM analytics.daily_schedule_contribution_storage t`)).rows[0];
   const columns = (await admin.query(`
     SELECT attname AS name, format_type(atttypid,atttypmod) AS type
