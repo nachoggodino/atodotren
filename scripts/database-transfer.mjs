@@ -174,6 +174,15 @@ async function writeReport() {
     '|---|---:|---:|---:|---:|',
     ...(canonicalizationStudy?.boundedReplay?.samples ?? []).map(s=>'| '+[s.label,s.rowsFetched,s.oracleRows,s.maxPageRows,s.peakCheckpointBytes].join(' | ')+' |'),
     '',
+    '### Isolated canonical reducer memory',
+    '',
+    '| Strategy | Cold peak heap | Warm peak heap | Process peak RSS | Warm evidence rows |',
+    '|---|---:|---:|---:|---:|',
+    ...['full','bounded'].filter(k=>canonicalizationStudy?.memory?.[k]).map(k=>{
+      const m=canonicalizationStudy.memory[k];
+      return '| '+[k,m.rounds[0].memoryPeak.heapUsed,m.rounds[1].memoryPeak.heapUsed,m.processMaxRssBytes,m.rounds[1].rowsFetched].join(' | ')+' |';
+    }),
+    '',
     'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
     '',
     ...violations.map(({ scenario, metric, actual, ceiling }) => '- FAIL ' + scenario + ': ' + metric + ' ' + actual + ' > ' + ceiling),

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { Pool } from 'pg';
 import { performance } from 'node:perf_hooks';
+import { spawn } from 'node:child_process';
+import { fileURLToPath, URL } from 'node:url';
 import { createBoundedReplayStudy, growReplayHistory } from './canonical-bounded-replay.mjs';
 import { canonicalizeJourneys } from '@atodotren/canonical-journeys';
 import { prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
@@ -233,6 +235,41 @@ async function insertStatusEvidence(admin,date,classification,offset) {
   assert.equal(result.rowCount,1);
 }
 
+async function isolatedMemoryStudy({admin,workerUrl,directory,date,seed}){
+  const trains=120,perTrain=300;
+  const workload=prepareFeeds({date,scenario:'running',trains,count:4});
+  await runAuditIngest({pool:seed,directory,label:'canonical-memory',workload});
+  const initial=await canonicalizeJourneys({pool:seed,serviceDate:date,limit:500});
+  assert.deepEqual(initial.errors,{});
+  assert.equal(initial.journeysCreated,trains);
+  const added=await growReplayHistory(admin,date,trains,perTrain);
+  const run=mode=>new Promise((resolve,reject)=>{
+    const child=spawn(process.execPath,['--expose-gc','--max-old-space-size=64',
+      fileURLToPath(new URL('./canonical-bounded-memory.mjs',import.meta.url)),mode],{
+      env:{...process.env,CANONICAL_MEMORY_URL:workerUrl,CANONICAL_MEMORY_DATE:date},
+      stdio:['ignore','pipe','pipe'],
+    });
+    let stdout='',stderr='';
+    child.stdout.on('data',s=>{stdout+=s.toString();});
+    child.stderr.on('data',s=>{stderr+=s.toString();});
+    child.on('error',reject);
+    child.on('close',code=>{
+      if(code!==0){reject(new Error('Memory probe '+mode+' exited '+code+' '+stderr.slice(-4000)));return;}
+      try{
+        const line=stdout.split('\n').find(s=>s.startsWith('CANONICAL_MEMORY_RESULT '));
+        resolve(JSON.parse(line.slice('CANONICAL_MEMORY_RESULT '.length)));
+      }catch(error){reject(error);}
+    });
+  });
+  const full=await run('full'),bounded=await run('bounded');
+  assert.equal(full.rounds[0].rowsFetched,bounded.rounds[0].rowsFetched);
+  assert.ok(bounded.rounds.every(r=>r.maxPageRows<=128&&r.peakCheckpointBytes<=1048576));
+  const result={trains,added,heapLimitMiB:64,full,bounded,
+    scope:'separate fresh Node processes; full versus bounded reducer only; no oracle or writes inside memory measurement'};
+  console.log('CANONICAL_MEMORY_STUDY '+JSON.stringify(result));
+  return result;
+}
+
 export async function auditCanonicalization({admin,workerUrl,directory,date}) {
   assert.equal((await admin.query('SELECT current_database() AS name')).rows[0].name,'atodotren_transfer');
   const testDate=shiftDate(date,1);
@@ -314,7 +351,8 @@ export async function auditCanonicalization({admin,workerUrl,directory,date}) {
     assert.ok(evicted.misses>0&&evicted.peakEntries<=4);
     const boundedReplay={additionalEvidence,pageSize:128,cacheByteLimit:1048576,samples:bounded.samples};
     console.log('CANONICAL_BOUNDED_TOTAL '+JSON.stringify(boundedReplay));
-    const report={version:3,boundedReplay,testDate,cycles:24,trains:12,semanticEquality:true,scope:'forced replay; every variant starts from identical canonical rows via disposable outer transactions and savepoints; compares revisions and logical state excluding updated_at; includes skip and cancellation; no live concurrency; checkpoint caches raw rows and replays all of them',samples,totals};
+    const memory=await isolatedMemoryStudy({admin,workerUrl,directory,date:shiftDate(date,2),seed});
+    const report={version:4,memory,boundedReplay,testDate,cycles:24,trains:12,semanticEquality:true,scope:'forced replay; every variant starts from identical canonical rows via disposable outer transactions and savepoints; compares revisions and logical state excluding updated_at; includes skip and cancellation; no live concurrency; checkpoint caches raw rows and replays all of them',samples,totals};
     console.log('CANONICAL_EXPERIMENT_TOTAL '+JSON.stringify({totals,rounds:samples.length,semanticEquality:true}));
     return report;
   }finally{await Promise.all([...variants.map(v=>v.close()),bounded.close()]);await seed.end();}

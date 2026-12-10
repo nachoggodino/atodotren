@@ -75,11 +75,11 @@ function encodedBytes(key,s){
   return Buffer.byteLength(JSON.stringify([key,{...s,states:[...s.states]}]));
 }
 
-export async function createBoundedReplayStudy(admin,workerUrl,date){
+export async function createBoundedReplayStudy(admin,workerUrl,date,{full=false,limit=16}={}){
   const meter=await createPostgresMeter(workerUrl);
   const pool=new Pool({connectionString:meter.url,ssl:false,max:1,statement_timeout:60000});
   const cache=new Map();
-  let bytes=0,entryLimit=16;
+  let bytes=0,entryLimit=limit;
   const samples=[];
   const evict=()=>{const key=cache.keys().next().value;bytes-=cache.get(key).bytes;cache.delete(key);};
   const clear=()=>{cache.clear();bytes=0;};
@@ -95,6 +95,9 @@ export async function createBoundedReplayStudy(admin,workerUrl,date){
     const client=await pool.connect();
     const before=meter.snapshot(),cpu=process.cpuUsage(),started=performance.now();
     const sample={label,hits:0,misses:0,fallbacks:0,rowsFetched:0,oracleRows:0,maxPageRows:0,peakCheckpointBytes:bytes,peakEntries:cache.size};
+    const memoryPeak={heapUsed:0,rss:0};
+    const observe=()=>{const m=process.memoryUsage();for(const k of Object.keys(memoryPeak))memoryPeak[k]=Math.max(memoryPeak[k],m[k]);};
+    observe();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const journeys=(await client.query('SELECT id,feed_version_id,source_trip_id,service_date::text,start_time FROM core.journey WHERE service_date=$1 ORDER BY id',[date])).rows;
@@ -102,6 +105,16 @@ export async function createBoundedReplayStudy(admin,workerUrl,date){
         const args=[j.feed_version_id,j.source_trip_id,j.service_date,j.start_time];
         const key=JSON.stringify(args);
         const stops=(await client.query('SELECT stop_sequence,scheduled_arrival_at FROM core.journey_stop WHERE service_date=$1 AND journey_id=$2 ORDER BY stop_sequence',[date,j.id])).rows;
+        if(full){
+          const raw=(await client.query(allSql,args)).rows;
+          sample.rowsFetched+=raw.length;
+          sample.oracleRows+=raw.length;
+          sample.maxPageRows=Math.max(sample.maxPageRows,raw.length);
+          observe();
+          if(raw.length)reference(stops,raw);
+          observe();
+          continue;
+        }
         const topology=JSON.stringify(stops);
         const old=cache.get(key);
         const check=(await client.query(validate,[...args,...(old?.state.cursor??[null,null])])).rows[0];
@@ -117,6 +130,7 @@ export async function createBoundedReplayStudy(admin,workerUrl,date){
           sample.rowsFetched+=rows.length;
           sample.maxPageRows=Math.max(sample.maxPageRows,rows.length);
           for(const row of rows)reduce(state,row);
+          observe();
         }
         assert.equal(state.count,check.n);
         state.digest=check.digest;
@@ -125,14 +139,20 @@ export async function createBoundedReplayStudy(admin,workerUrl,date){
         sample.peakEntries=Math.max(sample.peakEntries,cache.size);
         // Oracle runs outside the metered connection; fixture has no writers
         // during a round. Check every reduced field, counter and provenance.
-        const raw=(await admin.query(allSql,args)).rows;
-        sample.oracleRows+=raw.length;
-        assert.deepEqual(result(state),reference(stops,raw),label+': bounded replay mismatch '+key);
+        if(admin){
+          const raw=(await admin.query(allSql,args)).rows;
+          sample.oracleRows+=raw.length;
+          assert.deepEqual(result(state),reference(stops,raw),label+': bounded replay mismatch '+key);
+        }else{
+          sample.oracleRows+=check.n;
+          result(state);
+        }
+        observe();
       }
       await client.query('COMMIT');
       const usage=process.cpuUsage(cpu);
       Object.assign(sample,difference(meter.snapshot(),before),{cpuMs:(usage.user+usage.system)/1000,
-        wallMs:performance.now()-started,cacheBytes:bytes,entries:cache.size,rss:process.memoryUsage().rss});
+        wallMs:performance.now()-started,cacheBytes:bytes,entries:cache.size,rss:process.memoryUsage().rss,memoryPeak});
       samples.push(sample);
       console.log('CANONICAL_BOUNDED_SAMPLE '+JSON.stringify(sample));
       return sample;
@@ -145,7 +165,7 @@ export async function createBoundedReplayStudy(admin,workerUrl,date){
 
 // Grow raw evidence without growing timetable cardinality. A thousand
 // predictions per journey deliberately exceeds the earlier short fixture.
-export async function growReplayHistory(admin,date){
+export async function growReplayHistory(admin,date,trains=12,perTrain=1000){
   const names=(await admin.query(`SELECT attname FROM pg_attribute WHERE attrelid='ingest.stop_evidence'::regclass
     AND attnum>0 AND NOT attisdropped AND attname<>'id' ORDER BY attnum`)).rows.map(r=>r.attname);
   const fields=names.map(n=>{
@@ -156,7 +176,7 @@ export async function growReplayHistory(admin,date){
     return 'seed.'+n;
   });
   const result=await admin.query('INSERT INTO ingest.stop_evidence ('+names.join(',')+') SELECT '+fields.join(',')+
-    " FROM (SELECT DISTINCT ON (source_trip_id) * FROM ingest.stop_evidence WHERE service_date=$1 AND evidence_classification='reported_prediction' ORDER BY source_trip_id,captured_at DESC,id DESC) seed CROSS JOIN generate_series(1,1000) g(n)",[date]);
-  assert.equal(result.rowCount,12000);
+    " FROM (SELECT DISTINCT ON (source_trip_id) * FROM ingest.stop_evidence WHERE service_date=$1 AND evidence_classification='reported_prediction' ORDER BY source_trip_id,captured_at DESC,id DESC) seed CROSS JOIN generate_series(1,$2::integer) g(n)",[date,perTrain]);
+  assert.equal(result.rowCount,trains*perTrain);
   return result.rowCount;
 }
