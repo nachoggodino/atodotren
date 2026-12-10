@@ -5,9 +5,11 @@ on:
   push:
     branches:
       - feature/database-transfer-audit
+      - optimize-history
     paths:
       - '.github/workflows/database-storage-deep.yml'
       - 'scripts/database-storage-deep.mjs'
+      - 'tests/helpers/history-storage.mjs'
 
 permissions:
   contents: read

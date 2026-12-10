@@ -7,6 +7,7 @@ import { performance } from 'node:perf_hooks';
 import { Pool } from 'pg';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 import { DEFAULT_AGGREGATE_ALGORITHM_VERSION as algorithm } from '@atodotren/worker/analytics';
+import { auditHistoryStorage } from '../tests/helpers/history-storage.mjs';
 import { prepareDatabase, localAuditUrl, workerPool, importFixture, prepareFeeds, runAuditIngest,
   shiftDate, writeAuditReport, tripCount, stopsPerTrip, installFixtureClock } from '../tests/helpers/resource-audit-workload.mjs';
 
@@ -26,6 +27,7 @@ const days = [];
 const plans = [];
 const retention = [];
 let profile = null;
+let historyStorage = null;
 let sealed = null;
 let complete = false;
 
@@ -57,12 +59,12 @@ async function snapshot(label) {
 async function contributionProfile() {
   const summary = (await admin.query(`
     SELECT count(*)::int AS rows, avg(pg_column_size(t))::float8 AS avg_row_bytes,
-      avg(pg_column_size(delay_histogram))::float8 AS avg_histogram_bytes,
+      avg(COALESCE(pg_column_size(delay_histogram),0))::float8 AS avg_histogram_bytes,
       sum(pg_column_size(delay_histogram))::text AS histogram_bytes,
       count(*) FILTER (WHERE valid_delay_observations=0)::int AS empty_histograms,
       count(*) FILTER (WHERE valid_delay_observations=0)::int AS no_observations,
-      avg(pg_column_size(delay_histogram)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes,
-      count(DISTINCT (family,network_id,feed_version_id,service_pattern_id,line_id,branch_id,direction,station_id,segment_id,scheduled_seconds))::int AS distinct_schedule_keys
+      avg(COALESCE(pg_column_size(delay_histogram),0)) FILTER (WHERE valid_delay_observations=0)::float8 AS empty_avg_bytes,
+      count(DISTINCT slot_id)::int AS distinct_schedule_keys
     FROM analytics.daily_schedule_contribution_storage t`)).rows[0];
   const columns = (await admin.query(`
     SELECT attname AS name, format_type(atttypid,atttypmod) AS type
@@ -188,6 +190,7 @@ try {
   }
   await admin.query('ANALYZE analytics.daily_schedule_contribution_storage');
   profile=await contributionProfile();
+  historyStorage=await auditHistoryStorage(admin);
   await probeRetention(30,shiftDate(month,29));
   const sealStarted=performance.now();
   sealed=(await admin.query('SELECT operations.seal_month($1,$2,$3,48) AS report',[month,algorithm,new Date('2026-12-04T12:00:00Z')])).rows[0].report;
@@ -244,7 +247,7 @@ try {
   try {
     const report={workloadVersion:1,commit:process.env.GITHUB_SHA??null,complete,month,end,
       referenceCommit:baseline.sourceCommit,fixture:{days:30,trains:12,cyclesPerDay:1,trips:tripCount,stopsPerTrip,partitionClock:'test-only simulated current_date in creation guards'},
-      snapshots,days,profile,plans,sealed,retention};
+      snapshots,days,profile,plans,sealed,retention,historyStorage};
     await writeAuditReport('database-storage-deep',report,[
       '## Deep database storage study','', '30 full timetable days, only one realtime cycle per day; no production database.',
       '', '| Stage | Database bytes | Application bytes | Contributions | Journeys |',
@@ -252,7 +255,7 @@ try {
       ...snapshots.map(s=>'| '+[s.label,s.dbBytes,s.applicationBytes,s.counts.contributions,s.counts.journeys].join(' | ')+' |'),
       '', '### Retention plans',
       ...plans.map(p=>'- '+p.label+': '+p.status+' ('+p.durationMs+' ms)'),
-      '', 'Month seal: '+JSON.stringify(sealed),'', 'Retention attempts: '+JSON.stringify(retention),
+      '', 'History storage candidates: '+JSON.stringify(historyStorage),'', 'Month seal: '+JSON.stringify(sealed),'', 'Retention attempts: '+JSON.stringify(retention),
       '', 'Full JSON includes column widths, indexes, plans, buffers, function counters and diagnostics. Complete: '+complete,
     ].join('\n'));
   } finally {await pool.end();await admin.end();await rm(directory,{recursive:true,force:true});}
