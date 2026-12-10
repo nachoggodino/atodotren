@@ -1,7 +1,12 @@
 import type { Pool, PoolClient } from 'pg';
 
-import { applyCancellation, applyStopEvidence, emptyStop } from './reducer.js';
-import type { CanonicalEvidence, CanonicalReport, CanonicalStopState, EvidenceStatus } from './types.js';
+import { applyCancellation } from './reducer.js';
+import { emptyReplay, reduceEvidence, replayEvidencePages, topologySignature, type CanonicalCheckpointCache, type EvidenceVersion } from './checkpoint.js';
+import { metadataProvenance, summarizeEvidence, type EvidenceRow } from './evidence-replay.js';
+export { selectJourneyProvenance } from './evidence-replay.js';
+export type { EvidenceProvenanceInput, JourneyProvenance } from './evidence-replay.js';
+import { persistCanonicalStops } from './stop-writer.js';
+import type { CanonicalReport, EvidenceStatus } from './types.js';
 
 export const DEFAULT_ALGORITHM_VERSION = 'canonical-v1';
 
@@ -23,44 +28,12 @@ interface StaticRow {
   scheduled_end_seconds: number;
   mapped_stops: string;
   arrival_stops: string;
+  topology?: [number, string][];
 }
 
 interface StopRow {
   stop_sequence: number;
-  stop_id: string;
-  station_id: string;
-  arrival_seconds: number;
   scheduled_arrival_at: Date;
-}
-
-interface EvidenceRow {
-  captured_at: Date;
-  idempotency_key: string;
-  stop_sequence: number | null;
-  renfe_arrival_time: string | null;
-  renfe_arrival_delay: number | null;
-  trip_relationship: string;
-  stop_relationship: string;
-  source_timestamp: string | null;
-  matching_method: string;
-  matching_version: string;
-  evidence_classification: CanonicalEvidence['classification'];
-  start_date_source: 'provided' | 'inferred';
-}
-
-export interface EvidenceProvenanceInput {
-  readonly capturedAt: Date;
-  readonly idempotencyKey: string;
-  readonly startDateSource: 'provided' | 'inferred';
-  readonly matchingMethod: string;
-  readonly matchingVersion: string;
-}
-
-export interface JourneyProvenance {
-  readonly startDateSource: 'provided' | 'inferred';
-  readonly matchingMethod: string;
-  readonly matchingVersion: string;
-  readonly matchingConfidence: number;
 }
 
 interface JourneyRow {
@@ -80,6 +53,7 @@ export interface CanonicalizeOptions {
   readonly repairVersion?: number;
   readonly repairReason?: string;
   readonly onError?: (error: unknown) => void;
+  readonly checkpointCache?: CanonicalCheckpointCache;
 }
 
 export interface CloseOptions {
@@ -130,39 +104,10 @@ function keyText(key: JourneyKeyRow): string {
   return `${key.feed_version_id}\u001f${key.source_trip_id}\u001f${key.service_date}\u001f${key.start_time ?? ''}`;
 }
 
-export function selectJourneyProvenance(evidence: readonly EvidenceProvenanceInput[]): JourneyProvenance {
-  if (evidence.length === 0) throw new RangeError('Journey provenance requires evidence');
-  const matching = [...evidence].sort((left, right) => {
-    const strength = Number(right.matchingMethod.includes('exact')) - Number(left.matchingMethod.includes('exact'));
-    if (strength !== 0) return strength;
-    const captured = right.capturedAt.getTime() - left.capturedAt.getTime();
-    if (captured !== 0) return captured;
-    return right.idempotencyKey.localeCompare(left.idempotencyKey);
-  })[0];
-  if (matching === undefined) throw new RangeError('Journey provenance requires evidence');
-  return {
-    startDateSource: evidence.some((item) => item.startDateSource === 'provided') ? 'provided' : 'inferred',
-    matchingMethod: matching.matchingMethod,
-    matchingVersion: matching.matchingVersion,
-    matchingConfidence: matching.matchingMethod.includes('exact') ? 1 : 0.85,
-  };
-}
 
-function asEvidence(row: EvidenceRow): CanonicalEvidence {
-  return {
-    classification: row.evidence_classification,
-    stopSequence: row.stop_sequence,
-    capturedAt: row.captured_at,
-    sourceTimestamp: row.source_timestamp === null ? null : Number(row.source_timestamp),
-    idempotencyKey: row.idempotency_key,
-    arrivalTime: row.renfe_arrival_time === null ? null : Number(row.renfe_arrival_time),
-    arrivalDelay: row.renfe_arrival_delay,
-    stopRelationship: row.stop_relationship,
-  };
-}
-
-async function beginLocked(client: PoolClient, key: JourneyKeyRow): Promise<void> {
-  await client.query('BEGIN');
+async function beginLocked(client: PoolClient, key: JourneyKeyRow, versioned: boolean): Promise<void> {
+  await client.query(versioned ? 'BEGIN ISOLATION LEVEL REPEATABLE READ' : 'BEGIN');
+  if (versioned) await client.query('LOCK TABLE ONLY ingest.stop_evidence IN ACCESS SHARE MODE');
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [keyText(key)]);
 }
 
@@ -173,9 +118,14 @@ async function processKey(
   repairVersion: number,
   repairReason: string | undefined,
   report: MutableReport,
+  versioned: boolean,
+  checkpointCache: CanonicalCheckpointCache | undefined,
 ): Promise<void> {
-  await beginLocked(client, key);
   try {
+    await beginLocked(client, key, versioned);
+    const bounded = versioned && repairVersion === 0 && checkpointCache !== undefined;
+    const evidenceArgs = [key.feed_version_id, key.source_trip_id, key.service_date, key.start_time] as const;
+    const cacheKey = JSON.stringify([...evidenceArgs, algorithmVersion]);
     await client.query('SELECT core.ensure_journey_partitions($1::date)', [key.service_date]);
     const staticResult = await client.query<StaticRow>(`
       SELECT version.network_id, network.timezone, route_map.line_id, pattern_map.branch_id,
@@ -183,7 +133,9 @@ async function processKey(
         min(stop_time.arrival_seconds)::integer AS scheduled_start_seconds,
         max(stop_time.arrival_seconds)::integer AS scheduled_end_seconds,
         count(station_map.station_id)::text AS mapped_stops,
-        count(*)::text AS arrival_stops
+        count(*)::text AS arrival_stops${bounded ? `, jsonb_agg(jsonb_build_array(
+          stop_time.stop_sequence,core.service_instant($3::date,stop_time.arrival_seconds,network.timezone))
+          ORDER BY stop_time.stop_sequence) AS topology` : ''}
       FROM gtfs_static.trip AS trip
       JOIN gtfs_static.feed_version AS version ON version.id = trip.feed_version_id
       JOIN core.network AS network ON network.id = version.network_id
@@ -199,14 +151,32 @@ async function processKey(
       WHERE trip.feed_version_id = $1 AND trip.trip_id = $2
       GROUP BY version.network_id, network.timezone, route_map.line_id, pattern_map.branch_id,
         trip.direction_id, pattern_map.service_pattern_id
-    `, [key.feed_version_id, key.source_trip_id]);
+    `, [key.feed_version_id, key.source_trip_id, ...(bounded ? [key.service_date] : [])]);
     const staticRow = staticResult.rows[0];
     if (staticRow === undefined || staticRow.mapped_stops !== staticRow.arrival_stops) {
       report.unresolvedInput += 1;
       await client.query('ROLLBACK');
       return;
     }
-    const evidenceResult = await client.query<EvidenceRow>(`
+    const versionInfo = versioned ? (await client.query<EvidenceVersion>(`
+      SELECT version::text,prefix_version::text,
+        ${bounded ? `(SELECT string_agg(relid::oid::text||':'||pg_relation_filenode(relid)::text,',' ORDER BY relid::oid)
+          FROM pg_partition_tree('ingest.stop_evidence') WHERE isleaf)` : 'NULL::text'} AS partition_identity
+      FROM ingest.journey_evidence_version
+      WHERE service_date=$3::date AND feed_version_id=$1 AND source_trip_id=$2
+        AND start_time IS NOT DISTINCT FROM $4
+    `, [...evidenceArgs])).rows[0] : undefined;
+    const version = versionInfo?.version ?? null;
+    let fullRows: EvidenceRow[] | undefined;
+    let replay: Awaited<ReturnType<typeof replayEvidencePages>> | undefined;
+    let topology: string | undefined;
+    if (bounded && staticRow.topology !== undefined) {
+      const stops = staticRow.topology.map(([stop_sequence, at]) => ({ stop_sequence, scheduled_arrival_at: new Date(at) }));
+      topology = topologySignature(stops);
+      const previous = versionInfo === undefined ? undefined : checkpointCache.get(cacheKey, versionInfo, topology);
+      replay = await replayEvidencePages(client, evidenceArgs, stops, previous);
+    } else {
+      const evidenceResult = await client.query<EvidenceRow>(`
       SELECT captured_at, ingest.sha256_to_hex(idempotency_key) AS idempotency_key, stop_sequence, renfe_arrival_time,
         renfe_arrival_delay, trip_relationship, stop_relationship, source_timestamp,
         matching_method, matching_version, evidence_classification, start_date_source
@@ -214,23 +184,21 @@ async function processKey(
       WHERE feed_version_id = $1 AND source_trip_id = $2 AND service_date = $3::date
         AND start_time IS NOT DISTINCT FROM $4
       ORDER BY captured_at, id
-    `, [key.feed_version_id, key.source_trip_id, key.service_date, key.start_time]);
-    const firstEvidence = evidenceResult.rows[0];
-    const lastEvidence = evidenceResult.rows.at(-1);
+    `, [...evidenceArgs]);
+      fullRows = evidenceResult.rows;
+    }
+    const metadata = replay?.metadata ?? summarizeEvidence(fullRows ?? []);
+    const firstEvidence = metadata.first;
+    const lastEvidence = metadata.last;
     if (firstEvidence === undefined || lastEvidence === undefined) {
       if (repairVersion > 0) {
         report.errors.repair_evidence_unavailable = (report.errors.repair_evidence_unavailable ?? 0) + 1;
       }
+      checkpointCache?.forget(cacheKey);
       await client.query('ROLLBACK');
       return;
     }
-    const provenance = selectJourneyProvenance(evidenceResult.rows.map((row) => ({
-      capturedAt: row.captured_at,
-      idempotencyKey: row.idempotency_key,
-      startDateSource: row.start_date_source,
-      matchingMethod: row.matching_method,
-      matchingVersion: row.matching_version,
-    })));
+    const provenance = metadataProvenance(metadata);
     const journeyResult = await client.query<JourneyRow>(`
       SELECT id, finalized_at, repair_version, canonical_algorithm_version, opportunity_source
       FROM core.journey
@@ -330,7 +298,7 @@ async function processKey(
     } else {
       report.journeysUpdated += 1;
     }
-    const materialized = await client.query<{ stop_sequence: number }>(`
+    const materialized = await client.query(`
       INSERT INTO core.journey_stop (
         service_date, journey_id, stop_sequence, station_id, feed_version_id, source_trip_id,
         source_stop_id, scheduled_arrival_seconds, scheduled_arrival_at, matching_method,
@@ -346,30 +314,25 @@ async function processKey(
       WHERE stop_time.feed_version_id = $3 AND stop_time.trip_id = $4
         AND stop_time.arrival_seconds IS NOT NULL
       ON CONFLICT (service_date, journey_id, stop_sequence) DO NOTHING
-      RETURNING stop_sequence
     `, [key.service_date, journey.id, key.feed_version_id, key.source_trip_id, staticRow.timezone,
       provenance.matchingMethod, provenance.matchingVersion, algorithmVersion, repairVersion]);
     report.journeyStopsMaterialized += materialized.rowCount ?? 0;
     const stopResult = await client.query<StopRow>(`
-      SELECT stop_sequence, source_stop_id AS stop_id, station_id, scheduled_arrival_seconds AS arrival_seconds,
-        scheduled_arrival_at
+      SELECT stop_sequence, scheduled_arrival_at
       FROM core.journey_stop WHERE service_date = $1::date AND journey_id = $2 ORDER BY stop_sequence
     `, [key.service_date, journey.id]);
-    const states = new Map<number, CanonicalStopState>(
-      stopResult.rows.map((stop) => [stop.stop_sequence, emptyStop(stop.stop_sequence, stop.scheduled_arrival_at)]),
-    );
-    const counts = { stale: 0, duplicate: 0 };
-    let canceled = false;
-    for (const row of evidenceResult.rows) {
-      const evidence = asEvidence(row);
-      if (evidence.classification === 'trip_cancellation') {
-        canceled = true;
-      } else if (evidence.stopSequence !== null) {
-        const state = states.get(evidence.stopSequence);
-        if (state === undefined) report.unresolvedInput += 1;
-        else applyStopEvidence(state, evidence, counts);
-      }
+    const actualTopology = topologySignature(stopResult.rows);
+    if (replay !== undefined && actualTopology !== topology) {
+      // A claimed static opportunity or unexpected topology difference must
+      // reduce against the actual materialized stops, never cached GTFS rows.
+      replay = await replayEvidencePages(client, evidenceArgs, stopResult.rows);
     }
+    if (replay === undefined) {
+      replay = emptyReplay(stopResult.rows);
+      for (const row of fullRows ?? []) reduceEvidence(replay, row);
+    }
+    const { states, counts, canceled } = replay;
+    report.unresolvedInput += replay.unresolved;
     const lifecycle = canceled ? applyCancellation([...states.values()]) : 'open';
     if (!canceled && repairedClosedAt !== null) {
       for (const state of states.values()) {
@@ -381,25 +344,9 @@ async function processKey(
     for (const state of states.values()) {
       report.statuses[state.status] += 1;
       if (state.discrepancy !== null && state.discrepancy !== 0) report.discrepancyCount += 1;
-      await client.query(`
-        UPDATE core.journey_stop SET renfe_arrival_at = $4, renfe_arrival_delay_seconds = $5,
-          derived_delay_seconds = $6, delay_discrepancy_seconds = $7,
-          first_stopped_presence_at = COALESCE(first_stopped_presence_at, $8),
-          selected_delay_seconds = $9, selected_delay_source = $10, evidence_status = $11,
-          evidence_first_captured_at = $12, evidence_selected_captured_at = $13,
-          evidence_selected_source_at = $14, evidence_selected_idempotency_key = $15,
-          stop_relationship = $16, canonical_algorithm_version = $17,
-          matching_method = $19, matching_version = $20,
-          repair_version = GREATEST(repair_version, $18),
-          repaired_at = CASE WHEN $18::integer > 0 THEN COALESCE(repaired_at, clock_timestamp()) ELSE repaired_at END,
-          updated_at = clock_timestamp()
-        WHERE service_date = $1::date AND journey_id = $2 AND stop_sequence = $3
-      `, [key.service_date, journey.id, state.stopSequence, state.renfeArrivalAt, state.providedDelay,
-        state.derivedDelay, state.discrepancy, state.firstPresenceAt, state.selectedDelay,
-        state.selectedDelaySource, state.status, state.firstCapturedAt, state.selectedCapturedAt,
-        state.selectedSourceAt, state.selectedIdempotencyKey, state.stopRelationship,
-        algorithmVersion, repairVersion, provenance.matchingMethod, provenance.matchingVersion]);
     }
+    await persistCanonicalStops(client, key.service_date, journey.id, states.values(),
+      algorithmVersion, repairVersion, provenance.matchingMethod, provenance.matchingVersion);
     const finalize = canceled ? lastEvidence.captured_at : repairedClosedAt;
     if (finalize !== null) {
       await client.query(`UPDATE core.journey_stop SET finalized_at = $3
@@ -414,16 +361,38 @@ async function processKey(
         matching_confidence = $13, opportunity_source = 'realtime_evidence', start_time = $14,
         repair_version = GREATEST(repair_version, $9),
         repaired_at = CASE WHEN $9::integer > 0 THEN COALESCE(repaired_at, clock_timestamp()) ELSE repaired_at END,
-        revision = revision + 1, updated_at = clock_timestamp()
+        revision = revision + 1, updated_at = clock_timestamp()${versioned ? ', evidence_version = $15::bigint' : ''}
       WHERE service_date = $1::date AND id = $2
     `, [key.service_date, journey.id, lastEvidence.trip_relationship,
       canceled ? lifecycle : (finalize === null ? 'open' : 'closed'), firstEvidence.captured_at, lastEvidence.captured_at,
       finalize, algorithmVersion, repairVersion, provenance.startDateSource,
-      provenance.matchingMethod, provenance.matchingVersion, provenance.matchingConfidence, key.start_time]);
+      provenance.matchingMethod, provenance.matchingVersion, provenance.matchingConfidence, key.start_time, ...(versioned ? [version] : [])]);
     if (finalize !== null) report.journeysClosed += 1;
     await client.query('COMMIT');
+    if (bounded && versionInfo !== undefined && finalize === null && actualTopology === topology) {
+      checkpointCache.remember(cacheKey, versionInfo, actualTopology, replay);
+    } else checkpointCache?.forget(cacheKey);
   } catch (error) {
     await client.query('ROLLBACK');
+    throw error;
+  }
+}
+
+// The pre-0037 upgrade fixture and a rolling deployment can still use the
+// original discovery path. Never try to use a partial schema.
+const versionCapability = new WeakMap<Pool, Promise<boolean>>();
+
+async function supportsEvidenceVersions(pool: Pool): Promise<boolean> {
+  const existing = versionCapability.get(pool);
+  if (existing !== undefined) return existing;
+  const pending = pool.query<{ available: boolean }>(
+    "SELECT to_regclass('ingest.journey_evidence_version') IS NOT NULL AS available",
+  ).then(result => result.rows[0]?.available === true);
+  versionCapability.set(pool, pending);
+  try {
+    return await pending;
+  } catch (error) {
+    versionCapability.delete(pool);
     throw error;
   }
 }
@@ -442,6 +411,7 @@ export async function canonicalizeJourneys(options: CanonicalizeOptions): Promis
   if (repairVersion > 0 && options.serviceDate === undefined) {
     throw new RangeError('repair requires an explicit serviceDate');
   }
+  const versioned = await supportsEvidenceVersions(options.pool);
   const unresolved = await options.pool.query<{ count: string }>(`
     SELECT count(*)::text FROM ingest.stop_evidence WHERE service_date IS NULL
   `);
@@ -464,6 +434,29 @@ export async function canonicalizeJourneys(options: CanonicalizeOptions): Promis
         ) DESC, journey.feed_version_id, journey.source_trip_id, journey.start_time
         LIMIT $2
       `, [options.serviceDate, limit, repairVersion, algorithmVersion])
+    : versioned && options.rebuild !== true
+    ? await options.pool.query<JourneyKeyRow>(`
+        SELECT v.feed_version_id,v.source_trip_id,v.service_date::text,v.start_time
+        FROM ingest.journey_evidence_version v
+        WHERE ($1::date IS NULL OR v.service_date=$1::date)
+          AND (NOT EXISTS (
+            SELECT 1 FROM core.journey j WHERE j.service_date=v.service_date
+              AND j.feed_version_id=v.feed_version_id AND j.source_trip_id=v.source_trip_id
+              AND j.start_time IS NOT DISTINCT FROM v.start_time
+          ) OR EXISTS (
+            SELECT 1 FROM core.journey j WHERE j.service_date=v.service_date
+              AND j.feed_version_id=v.feed_version_id AND j.source_trip_id=v.source_trip_id
+              AND j.start_time IS NOT DISTINCT FROM v.start_time
+              AND (j.opportunity_source='static_timetable' OR
+                (j.finalized_at IS NULL AND j.evidence_version IS DISTINCT FROM v.version))
+          ))
+          AND EXISTS (
+            SELECT 1 FROM ingest.stop_evidence e WHERE e.service_date=v.service_date
+              AND e.feed_version_id=v.feed_version_id AND e.source_trip_id=v.source_trip_id
+              AND e.start_time IS NOT DISTINCT FROM v.start_time
+          )
+        ORDER BY v.service_date,v.feed_version_id,v.source_trip_id,v.start_time LIMIT $2
+      `, [options.serviceDate ?? null, limit])
     : await options.pool.query<JourneyKeyRow>(`
         SELECT DISTINCT evidence.feed_version_id, evidence.source_trip_id,
           evidence.service_date::text, evidence.start_time
@@ -512,7 +505,7 @@ export async function canonicalizeJourneys(options: CanonicalizeOptions): Promis
   for (const key of keys.rows) {
     const client = await options.pool.connect();
     try {
-      await processKey(client, key, algorithmVersion, repairVersion, options.repairReason, report);
+      await processKey(client, key, algorithmVersion, repairVersion, options.repairReason, report, versioned, options.checkpointCache);
     } catch (error) {
       options.onError?.(error);
       const classification = classifyError(error);
@@ -535,6 +528,7 @@ export async function closeJourneys(options: CloseOptions): Promise<CanonicalRep
   if (!Number.isSafeInteger(graceSeconds) || graceSeconds < 0 || graceSeconds > 86_400) {
     throw new RangeError('graceSeconds must be from 0 through 86400');
   }
+  const versioned = await supportsEvidenceVersions(options.pool);
   const client = await options.pool.connect();
   try {
     await client.query('BEGIN');
@@ -548,6 +542,15 @@ export async function closeJourneys(options: CloseOptions): Promise<CanonicalRep
             AND e.source_trip_id=j.source_trip_id AND e.start_time IS NOT DISTINCT FROM j.start_time
             AND (j.last_evidence_at IS NULL OR e.captured_at > j.last_evidence_at)
         )
+        ${versioned ? `AND NOT EXISTS (
+          SELECT 1 FROM ingest.journey_evidence_version v
+          WHERE v.service_date=j.service_date AND v.feed_version_id=j.feed_version_id
+            AND v.source_trip_id=j.source_trip_id AND v.start_time IS NOT DISTINCT FROM j.start_time
+            AND v.version IS DISTINCT FROM j.evidence_version
+            AND EXISTS (SELECT 1 FROM ingest.stop_evidence e
+              WHERE e.service_date=v.service_date AND e.feed_version_id=v.feed_version_id
+                AND e.source_trip_id=v.source_trip_id AND e.start_time IS NOT DISTINCT FROM v.start_time)
+        )` : ''}
       ORDER BY j.scheduled_end_at, j.id FOR UPDATE OF j SKIP LOCKED LIMIT $4
     `, [graceSeconds, now, options.serviceDate ?? null, limit]);
     for (const journey of eligible.rows) {

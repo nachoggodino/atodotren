@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 
-import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
+import { CanonicalCheckpointCache, canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 
 import { aggregateDirty, finalizeAnalytics, DEFAULT_AGGREGATE_ALGORITHM_VERSION } from './analytics.js';
 
@@ -68,6 +68,7 @@ export async function runMaintenance(options: MaintenanceOptions): Promise<Maint
   let cyclesAttempted = 0;
   let operationFailures = 0;
   let finalizationAttempts = 0;
+  const checkpointCache = new CanonicalCheckpointCache();
   let lastFinalizationDate: string | undefined;
   let lastRetentionHour: string | undefined;
 
@@ -92,7 +93,7 @@ export async function runMaintenance(options: MaintenanceOptions): Promise<Maint
     const cycleStarted = performance.now();
     cyclesAttempted += 1;
     await attempt('canonicalize', async () => {
-      const report = await (options.canonicalize ?? canonicalizeJourneys)({ pool: options.pool, limit: 100 });
+      const report = await (options.canonicalize ?? canonicalizeJourneys)({ pool: options.pool, limit: 100, checkpointCache });
       if (Object.keys(report.errors).length > 0) throw new Error('Canonicalization reported bounded errors');
     });
     await attempt('close-journeys', async () => {
