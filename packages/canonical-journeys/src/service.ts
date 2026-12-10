@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
 
 import { applyCancellation, applyStopEvidence, emptyStop } from './reducer.js';
+import { persistCanonicalStops } from './stop-writer.js';
 import type { CanonicalEvidence, CanonicalReport, CanonicalStopState, EvidenceStatus } from './types.js';
 
 export const DEFAULT_ALGORITHM_VERSION = 'canonical-v1';
@@ -381,25 +382,9 @@ async function processKey(
     for (const state of states.values()) {
       report.statuses[state.status] += 1;
       if (state.discrepancy !== null && state.discrepancy !== 0) report.discrepancyCount += 1;
-      await client.query(`
-        UPDATE core.journey_stop SET renfe_arrival_at = $4, renfe_arrival_delay_seconds = $5,
-          derived_delay_seconds = $6, delay_discrepancy_seconds = $7,
-          first_stopped_presence_at = COALESCE(first_stopped_presence_at, $8),
-          selected_delay_seconds = $9, selected_delay_source = $10, evidence_status = $11,
-          evidence_first_captured_at = $12, evidence_selected_captured_at = $13,
-          evidence_selected_source_at = $14, evidence_selected_idempotency_key = $15,
-          stop_relationship = $16, canonical_algorithm_version = $17,
-          matching_method = $19, matching_version = $20,
-          repair_version = GREATEST(repair_version, $18),
-          repaired_at = CASE WHEN $18::integer > 0 THEN COALESCE(repaired_at, clock_timestamp()) ELSE repaired_at END,
-          updated_at = clock_timestamp()
-        WHERE service_date = $1::date AND journey_id = $2 AND stop_sequence = $3
-      `, [key.service_date, journey.id, state.stopSequence, state.renfeArrivalAt, state.providedDelay,
-        state.derivedDelay, state.discrepancy, state.firstPresenceAt, state.selectedDelay,
-        state.selectedDelaySource, state.status, state.firstCapturedAt, state.selectedCapturedAt,
-        state.selectedSourceAt, state.selectedIdempotencyKey, state.stopRelationship,
-        algorithmVersion, repairVersion, provenance.matchingMethod, provenance.matchingVersion]);
     }
+    await persistCanonicalStops(client, key.service_date, journey.id, states.values(),
+      algorithmVersion, repairVersion, provenance.matchingMethod, provenance.matchingVersion);
     const finalize = canceled ? lastEvidence.captured_at : repairedClosedAt;
     if (finalize !== null) {
       await client.query(`UPDATE core.journey_stop SET finalized_at = $3

@@ -9,8 +9,8 @@ import { prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-worklo
 import { createPostgresMeter, difference } from './postgres-meter.mjs';
 import { cycleMs } from './database-transfer-workload.mjs';
 
-// Experiment only: the production service is the oracle, including its
-// reduction, locking, provenance, report counters and mutation guards.
+// Production reducer and selective writer; historical per-stop SQL is
+// retained only here as the comparison oracle.
 const scope = `feed_version_id=$1 AND source_trip_id=$2 AND service_date=$3::date
   AND start_time IS NOT DISTINCT FROM $4`;
 const cursor = '(captured_at,id) <= ($5::timestamptz,$6::bigint)';
@@ -33,25 +33,21 @@ const fields = [
   ['stop_relationship','text'],['canonical_algorithm_version','text'],['repair_version','integer'],
   ['matching_method','text'],['matching_version','text'],
 ];
-const batchSql = `UPDATE core.journey_stop s SET
-  ${fields.slice(1).filter(([name])=>!['first_stopped_presence_at','repair_version'].includes(name))
-    .map(([name])=>name+'=v.'+name).join(',')},
-  first_stopped_presence_at=coalesce(s.first_stopped_presence_at,v.first_stopped_presence_at),
-  repair_version=greatest(s.repair_version,v.repair_version),
-  repaired_at=CASE WHEN v.repair_version>0 THEN coalesce(s.repaired_at,clock_timestamp()) ELSE s.repaired_at END,
-  updated_at=clock_timestamp()
-  FROM jsonb_to_recordset($3::jsonb) AS v(${fields.map(([n,t])=>n+' '+t).join(',')})
-  WHERE s.service_date=$1::date AND s.journey_id=$2::bigint AND s.stop_sequence=v.stop_sequence`;
-
-// Compare exactly the effective business fields. Preserve repair writes and
-// the existing first-presence immutability rule. Only updated_at is omitted.
-const changedPredicate = ` AND (v.repair_version>0 OR ROW(${
-  fields.slice(1).map(([name])=>'s.'+name).join(',')
-}) IS DISTINCT FROM ROW(${
-  fields.slice(1).map(([name])=>name==='first_stopped_presence_at'
-    ?'coalesce(s.first_stopped_presence_at,v.first_stopped_presence_at)'
-    :name==='repair_version'?'greatest(s.repair_version,v.repair_version)':'v.'+name).join(',')
-}))`;
+// Historical per-stop reference, taken from the pre-optimization service.
+const legacyUpdate = `
+        UPDATE core.journey_stop SET renfe_arrival_at = $4, renfe_arrival_delay_seconds = $5,
+          derived_delay_seconds = $6, delay_discrepancy_seconds = $7,
+          first_stopped_presence_at = COALESCE(first_stopped_presence_at, $8),
+          selected_delay_seconds = $9, selected_delay_source = $10, evidence_status = $11,
+          evidence_first_captured_at = $12, evidence_selected_captured_at = $13,
+          evidence_selected_source_at = $14, evidence_selected_idempotency_key = $15,
+          stop_relationship = $16, canonical_algorithm_version = $17,
+          matching_method = $19, matching_version = $20,
+          repair_version = GREATEST(repair_version, $18),
+          repaired_at = CASE WHEN $18::integer > 0 THEN COALESCE(repaired_at, clock_timestamp()) ELSE repaired_at END,
+          updated_at = clock_timestamp()
+        WHERE service_date = $1::date AND journey_id = $2 AND stop_sequence = $3
+      `;
 
 function group(sql) {
   if (/FROM ingest\.stop_evidence/.test(sql)) return 'evidence';
@@ -89,30 +85,34 @@ async function makeVariant(workerUrl,name) {
       // per-journey transaction boundaries to savepoints inside an outer
       // disposable transaction. No concurrency claim is made by this probe.
       const client=active;
-      let pending=[];
       let stagedCheckpoint=null;
-      const flush=async()=>{
-        if(!pending.length)return;
-        const [date,journey]=pending[0];
-        assert.ok(pending.every(p=>p[0]===date&&p[1]===journey&&p.length===20));
-        const values=pending.map(p=>Object.fromEntries(fields.map(([n],i)=>[n,p[i+2]])));
-        const result=await query(client,batchSql+(selective?changedPredicate:''),[date,journey,JSON.stringify(values)],'stop-write');
-        assert.ok(selective?result.rowCount<=pending.length:result.rowCount===pending.length,'Unexpected stop update cardinality');
-        stats.stopRowsWritten+=result.rowCount;
-        pending=[];
-      };
       return {
         async query(sql,params){
-          if(batched&&/UPDATE core\.journey_stop SET renfe_arrival_at = \$4/.test(sql)){
-            pending.push(params);
-            return {rowCount:1,rows:[]}; // caller does not consume UPDATE results
+          if(sql.includes('UPDATE core.journey_stop AS s SET')&&sql.includes('jsonb_to_recordset')){
+            const [date,journey,payload]=params;
+            const values=JSON.parse(payload);
+            if(!batched){
+              let rows=0;
+              for(const value of values){
+                const result=await query(client,legacyUpdate,[date,journey,...fields.map(([n])=>value[n])],'stop-write');
+                rows+=result.rowCount;
+              }
+              stats.stopRowsWritten+=rows;
+              return {rowCount:rows,rows:[]};
+            }
+            // Selective variants exercise the exact production SQL. The
+            // nonselective batch is a diagnostic without its final guard.
+            const statement=selective?sql:sql.slice(0,sql.indexOf('AND (v.repair_version > 0 OR ROW('));
+            const result=await query(client,statement,params,'stop-write');
+            stats.stopRowsWritten+=result.rowCount;
+            assert.ok(selective?result.rowCount<=values.length:result.rowCount===values.length);
+            return result;
           }
           if(sql==='ROLLBACK'){
-            pending=[];stagedCheckpoint=null;
+            stagedCheckpoint=null;
             await query(client,'ROLLBACK TO SAVEPOINT canonical_key',undefined);
             return query(client,'RELEASE SAVEPOINT canonical_key',undefined);
           }
-          await flush();
           if(sql==='BEGIN')return query(client,'SAVEPOINT canonical_key',undefined);
           if(sql==='COMMIT'){
             const result=await query(client,'RELEASE SAVEPOINT canonical_key',undefined);
@@ -147,11 +147,10 @@ async function makeVariant(workerUrl,name) {
             return {...result,rows,rowCount:rows.length};
           }
           const result=await query(client,sql,params);
-          if(/UPDATE core\.journey_stop SET renfe_arrival_at = \$4/.test(sql))stats.stopRowsWritten+=result.rowCount;
           if(!cached&&/SELECT captured_at, ingest\.sha256_to_hex\(idempotency_key\)/.test(sql)&&sql.includes('FROM ingest.stop_evidence'))stats.evidenceRows+=result.rowCount;
           return result;
         },
-        release(){assert.equal(pending.length,0);},
+        release(){},
       };
     },
   };
