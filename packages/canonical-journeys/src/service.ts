@@ -28,9 +28,6 @@ interface StaticRow {
 
 interface StopRow {
   stop_sequence: number;
-  stop_id: string;
-  station_id: string;
-  arrival_seconds: number;
   scheduled_arrival_at: Date;
 }
 
@@ -131,22 +128,41 @@ function keyText(key: JourneyKeyRow): string {
   return `${key.feed_version_id}\u001f${key.source_trip_id}\u001f${key.service_date}\u001f${key.start_time ?? ''}`;
 }
 
-export function selectJourneyProvenance(evidence: readonly EvidenceProvenanceInput[]): JourneyProvenance {
-  if (evidence.length === 0) throw new RangeError('Journey provenance requires evidence');
-  const matching = [...evidence].sort((left, right) => {
-    const strength = Number(right.matchingMethod.includes('exact')) - Number(left.matchingMethod.includes('exact'));
-    if (strength !== 0) return strength;
-    const captured = right.capturedAt.getTime() - left.capturedAt.getTime();
-    if (captured !== 0) return captured;
-    return right.idempotencyKey.localeCompare(left.idempotencyKey);
-  })[0];
+export function selectJourneyProvenance(evidence: Iterable<EvidenceProvenanceInput>): JourneyProvenance {
+  let matching: EvidenceProvenanceInput | undefined;
+  let provided = false;
+  for (const item of evidence) {
+    provided ||= item.startDateSource === 'provided';
+    if (matching === undefined) {
+      matching = item;
+      continue;
+    }
+    const strength = Number(item.matchingMethod.includes('exact')) - Number(matching.matchingMethod.includes('exact'));
+    const captured = item.capturedAt.getTime() - matching.capturedAt.getTime();
+    if (strength > 0 || (strength === 0 && (captured > 0 ||
+      (captured === 0 && item.idempotencyKey.localeCompare(matching.idempotencyKey) > 0)))) {
+      matching = item;
+    }
+  }
   if (matching === undefined) throw new RangeError('Journey provenance requires evidence');
   return {
-    startDateSource: evidence.some((item) => item.startDateSource === 'provided') ? 'provided' : 'inferred',
+    startDateSource: provided ? 'provided' : 'inferred',
     matchingMethod: matching.matchingMethod,
     matchingVersion: matching.matchingVersion,
     matchingConfidence: matching.matchingMethod.includes('exact') ? 1 : 0.85,
   };
+}
+
+function* provenanceInputs(rows: Iterable<EvidenceRow>): Iterable<EvidenceProvenanceInput> {
+  for (const row of rows) {
+    yield {
+      capturedAt: row.captured_at,
+      idempotencyKey: row.idempotency_key,
+      startDateSource: row.start_date_source,
+      matchingMethod: row.matching_method,
+      matchingVersion: row.matching_version,
+    };
+  }
 }
 
 function asEvidence(row: EvidenceRow): CanonicalEvidence {
@@ -225,13 +241,7 @@ async function processKey(
       await client.query('ROLLBACK');
       return;
     }
-    const provenance = selectJourneyProvenance(evidenceResult.rows.map((row) => ({
-      capturedAt: row.captured_at,
-      idempotencyKey: row.idempotency_key,
-      startDateSource: row.start_date_source,
-      matchingMethod: row.matching_method,
-      matchingVersion: row.matching_version,
-    })));
+    const provenance = selectJourneyProvenance(provenanceInputs(evidenceResult.rows));
     const journeyResult = await client.query<JourneyRow>(`
       SELECT id, finalized_at, repair_version, canonical_algorithm_version, opportunity_source
       FROM core.journey
@@ -331,7 +341,7 @@ async function processKey(
     } else {
       report.journeysUpdated += 1;
     }
-    const materialized = await client.query<{ stop_sequence: number }>(`
+    const materialized = await client.query(`
       INSERT INTO core.journey_stop (
         service_date, journey_id, stop_sequence, station_id, feed_version_id, source_trip_id,
         source_stop_id, scheduled_arrival_seconds, scheduled_arrival_at, matching_method,
@@ -347,13 +357,11 @@ async function processKey(
       WHERE stop_time.feed_version_id = $3 AND stop_time.trip_id = $4
         AND stop_time.arrival_seconds IS NOT NULL
       ON CONFLICT (service_date, journey_id, stop_sequence) DO NOTHING
-      RETURNING stop_sequence
     `, [key.service_date, journey.id, key.feed_version_id, key.source_trip_id, staticRow.timezone,
       provenance.matchingMethod, provenance.matchingVersion, algorithmVersion, repairVersion]);
     report.journeyStopsMaterialized += materialized.rowCount ?? 0;
     const stopResult = await client.query<StopRow>(`
-      SELECT stop_sequence, source_stop_id AS stop_id, station_id, scheduled_arrival_seconds AS arrival_seconds,
-        scheduled_arrival_at
+      SELECT stop_sequence, scheduled_arrival_at
       FROM core.journey_stop WHERE service_date = $1::date AND journey_id = $2 ORDER BY stop_sequence
     `, [key.service_date, journey.id]);
     const states = new Map<number, CanonicalStopState>(

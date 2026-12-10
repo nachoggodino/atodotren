@@ -105,3 +105,23 @@ void test('journey provenance deterministically prefers provided dates and exact
     matchingVersion: 'matching-v2', matchingConfidence: 1,
   });
 });
+
+void test('streamed provenance keeps stable ties, exact strength and provided-date union', () => {
+  const base = {
+    capturedAt: new Date('2026-08-22T10:00:00Z'), idempotencyKey: 'a'.repeat(64),
+    startDateSource: 'inferred' as const, matchingMethod: 'previous-exact-trip', matchingVersion: 'first',
+  };
+  function* inputs() {
+    yield base;
+    yield { ...base, matchingVersion: 'same-rank' };
+    yield { ...base, idempotencyKey: 'b'.repeat(64), matchingVersion: 'winner' };
+    yield { ...base, idempotencyKey: 'b'.repeat(64), matchingVersion: 'same-winner-rank' };
+    yield { ...base, capturedAt: new Date('2026-08-22T11:00:00Z'),
+      startDateSource: 'provided' as const, matchingMethod: 'active-unique-fallback' };
+  }
+  assert.deepEqual(selectJourneyProvenance(inputs()), {
+    startDateSource: 'provided', matchingMethod: 'previous-exact-trip',
+    matchingVersion: 'winner', matchingConfidence: 1,
+  });
+  assert.throws(() => selectJourneyProvenance([]), RangeError);
+});
