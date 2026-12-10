@@ -356,6 +356,7 @@ async function probeGroupedPersistence(admin,workerUrl,date){
 export async function auditEvidenceVersion({admin,workerUrl,directory,date}){
   assert.equal((await admin.query('SELECT current_database() AS name')).rows[0].name,'atodotren_transfer');
   const controlDate=shiftDate(date,3),versionDate=shiftDate(date,4),groupedDate=shiftDate(date,5),groupedVersionDate=shiftDate(date,6);
+  await admin.query('ALTER TABLE ingest.stop_evidence DISABLE TRIGGER journey_evidence_version_insert');
   const control=await ingestMeasure(admin,workerUrl,directory,controlDate,'version-control');
   const persistenceProbe=await probeGroupedPersistence(admin,workerUrl,controlDate);
   const groupedControl=await ingestMeasure(admin,workerUrl,directory,groupedDate,'version-grouped-control',true);
@@ -385,5 +386,8 @@ export async function auditEvidenceVersion({admin,workerUrl,directory,date}){
       scope:'diagnostic statement trigger on historical single-row and actual product grouped raw inserts; no production migration; measures extra WAL, SQL execution and wire bytes; explicit concurrent snapshot, late commit and partition identity probes; no product migration'};
     console.log('CANONICAL_VERSION_STUDY '+JSON.stringify(result));
     return result;
-  }finally{await admin.query(uninstallSql);}
+  }finally{
+    await admin.query(uninstallSql);
+    await admin.query('ALTER TABLE ingest.stop_evidence ENABLE TRIGGER journey_evidence_version_insert');
+  }
 }

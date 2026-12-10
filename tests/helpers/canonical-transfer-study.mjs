@@ -114,7 +114,7 @@ async function makeVariant(workerUrl,name) {
             await query(client,'ROLLBACK TO SAVEPOINT canonical_key',undefined);
             return query(client,'RELEASE SAVEPOINT canonical_key',undefined);
           }
-          if(sql==='BEGIN')return query(client,'SAVEPOINT canonical_key',undefined);
+          if(sql.startsWith('BEGIN'))return query(client,'SAVEPOINT canonical_key',undefined);
           if(sql==='COMMIT'){
             const result=await query(client,'RELEASE SAVEPOINT canonical_key',undefined);
             if(stagedCheckpoint){

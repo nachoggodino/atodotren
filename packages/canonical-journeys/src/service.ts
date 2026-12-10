@@ -178,8 +178,9 @@ function asEvidence(row: EvidenceRow): CanonicalEvidence {
   };
 }
 
-async function beginLocked(client: PoolClient, key: JourneyKeyRow): Promise<void> {
-  await client.query('BEGIN');
+async function beginLocked(client: PoolClient, key: JourneyKeyRow, versioned: boolean): Promise<void> {
+  await client.query(versioned ? 'BEGIN ISOLATION LEVEL REPEATABLE READ' : 'BEGIN');
+  if (versioned) await client.query('LOCK TABLE ONLY ingest.stop_evidence IN ACCESS SHARE MODE');
   await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [keyText(key)]);
 }
 
@@ -190,9 +191,10 @@ async function processKey(
   repairVersion: number,
   repairReason: string | undefined,
   report: MutableReport,
+  versioned: boolean,
 ): Promise<void> {
-  await beginLocked(client, key);
   try {
+    await beginLocked(client, key, versioned);
     await client.query('SELECT core.ensure_journey_partitions($1::date)', [key.service_date]);
     const staticResult = await client.query<StaticRow>(`
       SELECT version.network_id, network.timezone, route_map.line_id, pattern_map.branch_id,
@@ -223,6 +225,11 @@ async function processKey(
       await client.query('ROLLBACK');
       return;
     }
+    const version = versioned ? (await client.query<{ version: string }>(`
+      SELECT version::text FROM ingest.journey_evidence_version
+      WHERE service_date=$3::date AND feed_version_id=$1 AND source_trip_id=$2
+        AND start_time IS NOT DISTINCT FROM $4
+    `, [key.feed_version_id,key.source_trip_id,key.service_date,key.start_time])).rows[0]?.version ?? null : null;
     const evidenceResult = await client.query<EvidenceRow>(`
       SELECT captured_at, ingest.sha256_to_hex(idempotency_key) AS idempotency_key, stop_sequence, renfe_arrival_time,
         renfe_arrival_delay, trip_relationship, stop_relationship, source_timestamp,
@@ -407,18 +414,27 @@ async function processKey(
         matching_confidence = $13, opportunity_source = 'realtime_evidence', start_time = $14,
         repair_version = GREATEST(repair_version, $9),
         repaired_at = CASE WHEN $9::integer > 0 THEN COALESCE(repaired_at, clock_timestamp()) ELSE repaired_at END,
-        revision = revision + 1, updated_at = clock_timestamp()
+        revision = revision + 1, updated_at = clock_timestamp()${versioned ? ', evidence_version = $15::bigint' : ''}
       WHERE service_date = $1::date AND id = $2
     `, [key.service_date, journey.id, lastEvidence.trip_relationship,
       canceled ? lifecycle : (finalize === null ? 'open' : 'closed'), firstEvidence.captured_at, lastEvidence.captured_at,
       finalize, algorithmVersion, repairVersion, provenance.startDateSource,
-      provenance.matchingMethod, provenance.matchingVersion, provenance.matchingConfidence, key.start_time]);
+      provenance.matchingMethod, provenance.matchingVersion, provenance.matchingConfidence, key.start_time, ...(versioned ? [version] : [])]);
     if (finalize !== null) report.journeysClosed += 1;
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
   }
+}
+
+// The pre-0036 upgrade fixture and a rolling deployment can still use the
+// original discovery path. Never try to use a partial schema.
+async function supportsEvidenceVersions(pool: Pool): Promise<boolean> {
+  const result = await pool.query<{ available: boolean }>(
+    "SELECT to_regclass('ingest.journey_evidence_version') IS NOT NULL AS available",
+  );
+  return result.rows[0]?.available === true;
 }
 
 export async function canonicalizeJourneys(options: CanonicalizeOptions): Promise<CanonicalReport> {
@@ -435,6 +451,7 @@ export async function canonicalizeJourneys(options: CanonicalizeOptions): Promis
   if (repairVersion > 0 && options.serviceDate === undefined) {
     throw new RangeError('repair requires an explicit serviceDate');
   }
+  const versioned = await supportsEvidenceVersions(options.pool);
   const unresolved = await options.pool.query<{ count: string }>(`
     SELECT count(*)::text FROM ingest.stop_evidence WHERE service_date IS NULL
   `);
@@ -457,6 +474,29 @@ export async function canonicalizeJourneys(options: CanonicalizeOptions): Promis
         ) DESC, journey.feed_version_id, journey.source_trip_id, journey.start_time
         LIMIT $2
       `, [options.serviceDate, limit, repairVersion, algorithmVersion])
+    : versioned && options.rebuild !== true
+    ? await options.pool.query<JourneyKeyRow>(`
+        SELECT v.feed_version_id,v.source_trip_id,v.service_date::text,v.start_time
+        FROM ingest.journey_evidence_version v
+        WHERE ($1::date IS NULL OR v.service_date=$1::date)
+          AND (NOT EXISTS (
+            SELECT 1 FROM core.journey j WHERE j.service_date=v.service_date
+              AND j.feed_version_id=v.feed_version_id AND j.source_trip_id=v.source_trip_id
+              AND j.start_time IS NOT DISTINCT FROM v.start_time
+          ) OR EXISTS (
+            SELECT 1 FROM core.journey j WHERE j.service_date=v.service_date
+              AND j.feed_version_id=v.feed_version_id AND j.source_trip_id=v.source_trip_id
+              AND j.start_time IS NOT DISTINCT FROM v.start_time
+              AND (j.opportunity_source='static_timetable' OR
+                (j.finalized_at IS NULL AND j.evidence_version IS DISTINCT FROM v.version))
+          ))
+          AND EXISTS (
+            SELECT 1 FROM ingest.stop_evidence e WHERE e.service_date=v.service_date
+              AND e.feed_version_id=v.feed_version_id AND e.source_trip_id=v.source_trip_id
+              AND e.start_time IS NOT DISTINCT FROM v.start_time
+          )
+        ORDER BY v.service_date,v.feed_version_id,v.source_trip_id,v.start_time LIMIT $2
+      `, [options.serviceDate ?? null, limit])
     : await options.pool.query<JourneyKeyRow>(`
         SELECT DISTINCT evidence.feed_version_id, evidence.source_trip_id,
           evidence.service_date::text, evidence.start_time
@@ -505,7 +545,7 @@ export async function canonicalizeJourneys(options: CanonicalizeOptions): Promis
   for (const key of keys.rows) {
     const client = await options.pool.connect();
     try {
-      await processKey(client, key, algorithmVersion, repairVersion, options.repairReason, report);
+      await processKey(client, key, algorithmVersion, repairVersion, options.repairReason, report, versioned);
     } catch (error) {
       options.onError?.(error);
       const classification = classifyError(error);
@@ -528,6 +568,7 @@ export async function closeJourneys(options: CloseOptions): Promise<CanonicalRep
   if (!Number.isSafeInteger(graceSeconds) || graceSeconds < 0 || graceSeconds > 86_400) {
     throw new RangeError('graceSeconds must be from 0 through 86400');
   }
+  const versioned = await supportsEvidenceVersions(options.pool);
   const client = await options.pool.connect();
   try {
     await client.query('BEGIN');
@@ -541,6 +582,15 @@ export async function closeJourneys(options: CloseOptions): Promise<CanonicalRep
             AND e.source_trip_id=j.source_trip_id AND e.start_time IS NOT DISTINCT FROM j.start_time
             AND (j.last_evidence_at IS NULL OR e.captured_at > j.last_evidence_at)
         )
+        ${versioned ? `AND NOT EXISTS (
+          SELECT 1 FROM ingest.journey_evidence_version v
+          WHERE v.service_date=j.service_date AND v.feed_version_id=j.feed_version_id
+            AND v.source_trip_id=j.source_trip_id AND v.start_time IS NOT DISTINCT FROM j.start_time
+            AND v.version IS DISTINCT FROM j.evidence_version
+            AND EXISTS (SELECT 1 FROM ingest.stop_evidence e
+              WHERE e.service_date=v.service_date AND e.feed_version_id=v.feed_version_id
+                AND e.source_trip_id=v.source_trip_id AND e.start_time IS NOT DISTINCT FROM v.start_time)
+        )` : ''}
       ORDER BY j.scheduled_end_at, j.id FOR UPDATE OF j SKIP LOCKED LIMIT $4
     `, [graceSeconds, now, options.serviceDate ?? null, limit]);
     for (const journey of eligible.rows) {
