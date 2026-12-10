@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { Pool } from 'pg';
 import { probeConcurrentVersions } from './canonical-version-concurrency.mjs';
+import { growReplayHistory } from './canonical-bounded-replay.mjs';
 import { checksum, persistBatch } from '@atodotren/gtfs-realtime';
 import { createPostgresMeter, difference } from './postgres-meter.mjs';
 import { prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
@@ -187,6 +188,58 @@ async function readMeasure(admin,workerUrl,date){
     return {hash,version};
   }finally{try{await pool.end();}finally{await meter.close();}}
 }
+// An append-only prefix can be validated by cardinality rather than a hash
+// if all destructive mutations invalidate an epoch in the same transaction.
+// No additional writes on the normal ingestion path. A partition identity
+// check is still necessary before trusting a retained checkpoint.
+async function measureIndexedPrefix(admin,workerUrl,date) {
+  const meter=await createPostgresMeter(workerUrl);
+  const pool=new Pool({connectionString:meter.url,ssl:false,max:1,statement_timeout:60000});
+  const scope='feed_version_id=$1 AND source_trip_id=$2 AND service_date=$3::date AND start_time IS NOT DISTINCT FROM $4';
+  const prefix=scope+' AND (captured_at,id)<=($5::timestamptz,$6::bigint)';
+  const countSql='SELECT count(*)::text AS n FROM ingest.stop_evidence WHERE '+prefix;
+  const fullHashSql=hashSql.replace(' AND start_time IS NOT DISTINCT FROM $4',' AND start_time IS NOT DISTINCT FROM $4 AND (captured_at,id)<=($5::timestamptz,$6::bigint)');
+  try {
+    const keys=(await admin.query("SELECT feed_version_id,source_trip_id,service_date::text,start_time,last_capture::text,last_id::text,version::text FROM ingest.audit_evidence_version WHERE service_date=$1 ORDER BY source_trip_id",[date])).rows;
+    assert.equal(keys.length,120);
+    const run=async kind=>{
+      const c=await pool.connect();
+      try{
+        await admin.query('SELECT pg_stat_statements_reset()');
+        const before=meter.snapshot(),started=performance.now();
+        await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+        await c.query('LOCK TABLE ONLY ingest.stop_evidence IN ACCESS SHARE MODE');
+        await c.query(identitySql);
+        await c.query('SELECT epoch FROM ingest.audit_evidence_epoch');
+        let n=0;
+        for(const k of keys){
+          const args=[k.feed_version_id,k.source_trip_id,k.service_date,k.start_time];
+          const row=(await c.query(kind==='version'?versionSql:kind==='count'?countSql:fullHashSql,
+            kind==='version'?args:[...args,k.last_capture,k.last_id])).rows[0];
+          assert.equal(Number(kind==='version'?row.version:row.n),Number(k.version));
+          n+=Number(k.version);
+        }
+        await c.query('COMMIT');
+        return {...difference(meter.snapshot(),before),wallMs:performance.now()-started,sql:await stats(admin),n};
+      }catch(e){await c.query('ROLLBACK');throw e;}
+      finally{c.release();}
+    };
+    // Two alternating orders reduce warm-cache/order bias.
+    const samples=[];
+    for(const order of [['hash','count','version'],['version','count','hash']]){
+      const sample={};
+      for(const kind of order)sample[kind]=await run(kind);
+      samples.push(sample);
+    }
+    const plan=(await admin.query('EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) '+countSql,
+      [keys[0].feed_version_id,keys[0].source_trip_id,keys[0].service_date,keys[0].start_time,keys[0].last_capture,keys[0].last_id])).rows[0]['QUERY PLAN'];
+    const result={samples,observations:samples[0].count.n,plan,
+      scope:'indexed prefix count; no normal-ingest version writes required if destructive mutation epoch and parent lock are enforced'};
+    console.log('CANONICAL_PREFIX_STUDY '+JSON.stringify(result));
+    return result;
+  }finally{try{await pool.end();}finally{await meter.close();}}
+}
+
 async function probeVersion(admin,date){
   const names=(await admin.query(`SELECT attname FROM pg_attribute WHERE attrelid='ingest.stop_evidence'::regclass
     AND attnum>0 AND NOT attisdropped AND attname<>'id' ORDER BY attnum`)).rows.map(r=>r.attname);
@@ -322,10 +375,13 @@ export async function auditEvidenceVersion({admin,workerUrl,directory,date}){
     assert.equal(groupedCandidate.evidenceRepeated,groupedControl.evidenceRepeated);
     const reads=await readMeasure(admin,workerUrl,groupedVersionDate);
     const probe=await probeVersion(admin,versionDate);
+    const shortPrefix=await measureIndexedPrefix(admin,workerUrl,groupedVersionDate);
+    await growReplayHistory(admin,groupedVersionDate,120,300);
+    const longPrefix=await measureIndexedPrefix(admin,workerUrl,groupedVersionDate);
     const concurrency=await probeConcurrentVersions({admin,date:groupedVersionDate,versionSql,identitySql,shiftDate});
     const storage=(await admin.query(`SELECT count(*)::int AS rows,pg_total_relation_size('ingest.audit_evidence_version')::float8 AS bytes
       FROM ingest.audit_evidence_version`)).rows[0];
-    const result={control,candidate,groupedControl,groupedCandidate,reads,probe,storage,persistenceProbe,concurrency,
+    const result={control,candidate,groupedControl,groupedCandidate,reads,probe,storage,persistenceProbe,concurrency,shortPrefix,longPrefix,
       scope:'diagnostic statement trigger on historical single-row and actual product grouped raw inserts; no production migration; measures extra WAL, SQL execution and wire bytes; explicit concurrent snapshot, late commit and partition identity probes; no product migration'};
     console.log('CANONICAL_VERSION_STUDY '+JSON.stringify(result));
     return result;
