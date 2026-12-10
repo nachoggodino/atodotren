@@ -25,7 +25,7 @@ export async function insertEvidenceBatch(
 ): Promise<void> {
   if (operations.length === 0) return;
   if (operations.length > EVIDENCE_BATCH_SIZE) throw new RangeError('Evidence batch exceeds limit');
-  const parameters = operations.flatMap((operation) => 
+  const parameters = operations.flatMap((operation) => [
     operation.capturedAt, operation.idempotencyKey, operation.evidenceKey, operation.evidenceChecksum,
     operation.feedKind, operation.feedVersionId, operation.sourceTripId, operation.serviceDate ?? null,
     operation.startTime ?? null, operation.startDateSource, operation.stopId ?? null,
