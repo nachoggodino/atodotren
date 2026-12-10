@@ -5,7 +5,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, URL } from 'node:url';
 import { auditEvidenceVersion } from './canonical-version-study.mjs';
 import { createBoundedReplayStudy, growReplayHistory } from './canonical-bounded-replay.mjs';
-import { canonicalizeJourneys } from '@atodotren/canonical-journeys';
+import { CanonicalCheckpointCache, canonicalizeJourneys } from '@atodotren/canonical-journeys';
 import { prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
 import { createPostgresMeter, difference } from './postgres-meter.mjs';
 import { cycleMs } from './database-transfer-workload.mjs';
@@ -64,7 +64,9 @@ async function makeVariant(workerUrl,name) {
   const pool=new Pool({connectionString:meter.url,ssl:false,max:2,statement_timeout:60000});
   const checkpoints=new Map();
   let stats;
-  const cached=name.includes('checkpoint');
+  const product=name==='product-checkpoint-selective-batch';
+  const productCache=product?new CanonicalCheckpointCache():undefined;
+  const cached=name.includes('checkpoint')&&!product;
   const batched=name.includes('batch');
   const selective=name.includes('selective');
   let active;
@@ -157,19 +159,19 @@ async function makeVariant(workerUrl,name) {
   };
   return {
     name,
-    async run(date,commit=false){
+    async run(date,commit=false,rebuild=true){
       stats={groups:{},evidenceRows:0,hits:0,cold:0,fallbacks:0,stopRowsWritten:0};
       active=await pool.connect();
       try{
         await active.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
         const before=meter.snapshot(), cpu=process.cpuUsage(), start=performance.now();
-        const report=await canonicalizeJourneys({pool:proxy,serviceDate:date,limit:100,rebuild:true});
+        const report=await canonicalizeJourneys({pool:proxy,serviceDate:date,limit:100,rebuild,checkpointCache:productCache});
         const semanticReport={...report};delete semanticReport.durationMs;
         assert.deepEqual(report.errors,{},name+': canonicalizer errors');
         const usage=process.cpuUsage(cpu);
         const sample={...stats,...difference(meter.snapshot(),before),wallMs:performance.now()-start,
           cpuMs:(usage.user+usage.system)/1000,rss:process.memoryUsage().rss,
-          cachedRows:[...checkpoints.values()].reduce((n,c)=>n+c.rows.length,0),semanticReport};
+          cachedRows:[...checkpoints.values()].reduce((n,c)=>n+c.rows.length,0),productCache:productCache?.snapshot(),semanticReport};
         const snapshot=await canonicalSnapshot(active,date);
         const dirty=(await active.query("SELECT service_date::text,family,generation FROM analytics.dirty_scope WHERE service_date=$1 ORDER BY family",[date])).rows;
         await active.query(commit?'COMMIT':'ROLLBACK');
@@ -317,13 +319,15 @@ export async function auditCanonicalization({admin,workerUrl,directory,date}) {
     const initial=await canonicalizeJourneys({pool:seed,serviceDate:testDate,limit:100});
     assert.deepEqual(initial.errors,{});
     assert.equal(initial.journeysCreated,12);
-    for(const name of ['baseline','checkpoint','batch','checkpoint-batch','selective-batch','checkpoint-selective-batch'])variants.push(await makeVariant(workerUrl,name));
+    for(const name of ['baseline','checkpoint','batch','checkpoint-batch','selective-batch','checkpoint-selective-batch','product-checkpoint-selective-batch'])variants.push(await makeVariant(workerUrl,name));
     await runRound('warm-up');
     for(let start=4;start<24;start+=4){
       await ingestBatch(start,4);
       await runRound('cycle-'+(start+4));
       if(start===12){
         await insertLateEvidence(admin,testDate,'older-capture',-1);
+        const discovered=await variants.at(-1).run(testDate,false,false);
+        assert.equal(discovered.sample.semanticReport.journeysUpdated,1,'Late-only evidence must be discovered without forced replay');
         await runRound('late-capture');
         assert.ok(samples.at(-1).results.checkpoint.fallbacks>0,'Older captured row must invalidate checkpoint');
         await insertLateEvidence(admin,testDate,'equal-capture',0);
