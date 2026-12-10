@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-// Only disposable CI data. All candidates are temporary relations, never
-// application migrations. Compare equally packed copies including indexes.
+// Only disposable CI data. Measure actual storage against equally packed
+// legacy copies, including indexes, and probe the real encoder.
 const hourly = ['daily_stop_call_hour','daily_segment_hour','daily_journey_hour'];
 const schedule = 'daily_schedule_contribution_storage';
 const counts = ['scheduled_opportunities','valid_delay_observations','punctual_count',
@@ -102,6 +102,60 @@ async function scheduleCandidates(db) {
   return result;
 }
 
+// Exercise the real encoder, not just its prototype, including values that
+// must use the full representation. The surrounding transaction rolls back.
+async function probeScheduleEncoding(db) {
+  const logical='analytics.daily_schedule_contribution';
+  const columnsWithoutId=(await columns(db,logical)).filter(c=>c.name!=='id');
+  await db.query(`CREATE TEMP TABLE schedule_contribution_stage ON COMMIT DROP AS
+    SELECT seed.*, cases.probe_case FROM (SELECT * FROM ${logical} LIMIT 1) seed
+    CROSS JOIN generate_series(1,6) AS cases(probe_case)`);
+  await db.query(`
+    UPDATE pg_temp.schedule_contribution_stage f SET
+      id=NULL, aggregate_algorithm_version='aggregate-storage-probe-'||f.probe_case,
+      scheduled_opportunities=greatest(cardinality(c.delays),1),
+      valid_delay_observations=cardinality(c.delays),
+      punctual_count=(SELECT count(*) FROM unnest(c.delays) d WHERE d<=120),
+      early_count=(SELECT count(*) FROM unnest(c.delays) d WHERE d<0),
+      zero_to_two_count=(SELECT count(*) FROM unnest(c.delays) d WHERE d BETWEEN 0 AND 120),
+      over_two_to_five_count=(SELECT count(*) FROM unnest(c.delays) d WHERE d>120 AND d<=300),
+      over_five_to_ten_count=(SELECT count(*) FROM unnest(c.delays) d WHERE d>300 AND d<=600),
+      over_ten_to_fifteen_count=(SELECT count(*) FROM unnest(c.delays) d WHERE d>600 AND d<=900),
+      over_fifteen_count=(SELECT count(*) FROM unnest(c.delays) d WHERE d>900),
+      canceled_count=0, skipped_count=0, missing_evidence_count=(cardinality(c.delays)=0)::integer,
+      pending_count=0, reported_only_count=cardinality(c.delays), observed_presence_count=0,
+      discrepancy_count=0, signed_delay_sum=coalesce((SELECT sum(d) FROM unnest(c.delays) d),0),
+      squared_delay_sum=CASE WHEN f.probe_case=4 THEN 10000.00::numeric
+        ELSE coalesce((SELECT sum(d::numeric*d::numeric) FROM unnest(c.delays) d),0) END,
+      minimum_delay_seconds=(SELECT min(d) FROM unnest(c.delays) d),
+      maximum_delay_seconds=(SELECT max(d) FROM unnest(c.delays) d),
+      delay_histogram=analytics.histogram_30s(c.delays),
+      source_coverage=(cardinality(c.delays)::numeric/greatest(cardinality(c.delays),1))::numeric(9,8)
+    FROM (VALUES (1,ARRAY[-301]),(2,ARRAY[1800]),(3,ARRAY[100,200]),
+      (4,ARRAY[100]),(5,ARRAY[100]),(6,ARRAY[]::integer[])) c(probe_case,delays)
+    WHERE f.probe_case=c.probe_case`);
+  await db.query('UPDATE pg_temp.schedule_contribution_stage SET delay_histogram[1]=NULL WHERE probe_case=5');
+  const inserted=(await db.query('SELECT analytics.store_schedule_contributions() AS rows')).rows[0];
+  assert.equal(Number(inserted.rows),6);
+  await compare(db,'pg_temp.schedule_contribution_stage',
+    "SELECT * FROM "+logical+" WHERE aggregate_algorithm_version LIKE 'aggregate-storage-probe-%'",
+    ['aggregate_algorithm_version'],columnsWithoutId);
+  const flags=(await db.query(`SELECT single_compact FROM analytics.daily_schedule_contribution_storage
+    WHERE aggregate_algorithm_version LIKE 'aggregate-storage-probe-%'
+    ORDER BY aggregate_algorithm_version`)).rows.map(r=>r.single_compact);
+  assert.deepEqual(flags,[true,true,false,false,false,true]);
+  await db.query('SAVEPOINT schedule_overflow');
+  try {
+    await db.query('TRUNCATE pg_temp.schedule_contribution_stage');
+    await db.query(`INSERT INTO pg_temp.schedule_contribution_stage
+      SELECT seed.*,7 FROM (SELECT * FROM ${logical} WHERE aggregate_algorithm_version='aggregate-v1' LIMIT 1) seed`);
+    await db.query("UPDATE pg_temp.schedule_contribution_stage SET id=NULL, aggregate_algorithm_version='aggregate-storage-overflow', scheduled_opportunities=2147483648");
+    await assert.rejects(db.query('SELECT analytics.store_schedule_contributions()'),{code:'22003'});
+  } finally {await db.query('ROLLBACK TO SAVEPOINT schedule_overflow');}
+  await db.query('DROP TABLE pg_temp.schedule_contribution_stage');
+  return {exactRows:6,compact:3,fallback:3,overflowRejected:true};
+}
+
 export async function auditHistoryStorage(db) {
   assert.equal((await db.query('SELECT current_database() AS name')).rows[0].name,'atodotren_audit');
   await db.query('BEGIN');
@@ -109,7 +163,8 @@ export async function auditHistoryStorage(db) {
     const hourlies=[];
     for(const family of hourly) hourlies.push(await hourlyCandidates(db,family));
     const contributions=await scheduleCandidates(db);
-    const result={hourlies,contributions,scope:'packed legacy reference versus actual normalized relations; exact logical row equality; original retention policy'};
+    const edgeCases=await probeScheduleEncoding(db);
+    const result={hourlies,contributions,edgeCases,scope:'packed legacy reference versus actual normalized relations; exact logical row equality; original retention policy'};
     console.log('HISTORY_STORAGE '+JSON.stringify(result));
     return result;
   } finally {await db.query('ROLLBACK');}
