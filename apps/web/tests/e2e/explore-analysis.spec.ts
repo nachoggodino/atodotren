@@ -53,3 +53,39 @@ test("Explore heatmaps lazy-load and only refetch when their data scope changes"
   await expect(section).toContainText("Estación × hora · Puntualidad");
   await expect.poll(() => heatmapRequests).toBe(2);
 });
+
+test("Explore shares a real PNG file through the native API", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "File sharing is exercised through the browser API in one Chromium project.");
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true });
+    Object.defineProperty(navigator, "share", { configurable: true, value: async (data: ShareData) => {
+      const file = data.files?.[0];
+      if (!file) throw new Error("Missing shared file");
+      const bitmap = await createImageBitmap(file);
+      document.body.dataset.sharedHeatmap = `${file.type}:${bitmap.width > 0 && bitmap.height > 0}:${file.name}`;
+      bitmap.close();
+    } });
+  });
+  await page.goto("/es/explore?from=2026-08-18&to=2026-08-24");
+  const section = page.getByTestId("explore-heatmaps");
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByTestId("explore-heatmap-grid")).toBeVisible();
+  await section.getByRole("button", { name: "Compartir heatmap", exact: true }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-shared-heatmap", "image/png:true:anden-infinito-hour-weekday-mean-delay-2026-08-18-2026-08-24.png");
+  await expect(section.getByRole("button", { name: "Compartir heatmap", exact: true })).toBeEnabled();
+  await expect(section.getByRole("button", { name: "Descargar PNG", exact: true })).toHaveCount(0);
+});
+
+test("Explore downloads directly from the share icon when native file sharing is unavailable", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-chromium", "Unsupported Web Share API is simulated in one Chromium project.");
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "canShare", { configurable: true, value: () => false });
+  });
+  await page.goto("/es/explore?from=2026-08-18&to=2026-08-24");
+  const section = page.getByTestId("explore-heatmaps");
+  await section.scrollIntoViewIfNeeded();
+  await expect(section.getByTestId("explore-heatmap-grid")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await section.getByRole("button", { name: "Compartir heatmap", exact: true }).click();
+  expect((await download).suggestedFilename()).toMatch(/\.png$/);
+});
