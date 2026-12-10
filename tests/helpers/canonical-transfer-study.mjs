@@ -265,9 +265,14 @@ async function isolatedMemoryStudy({admin,workerUrl,directory,date,seed}){
   });
   const full=await run('full'),bounded=await run('bounded');
   assert.equal(full.rounds[0].rowsFetched,bounded.rounds[0].rowsFetched);
+  for(let i=0;i<full.rounds.length;i++){
+    assert.deepEqual(bounded.rounds[i].fingerprint,full.rounds[i].fingerprint);
+    assert.deepEqual(bounded.rounds[i].semanticReport,full.rounds[i].semanticReport);
+  }
+  assert.ok(bounded.rounds[1].rowsFetched<full.rounds[1].rowsFetched,'Real checkpoint must avoid warm evidence reads');
   assert.ok(bounded.rounds.every(r=>r.maxPageRows<=128&&r.peakCheckpointBytes<=1048576));
   const result={trains,added,heapLimitMiB:64,full,bounded,
-    scope:'separate fresh Node processes; full versus bounded reducer only; no oracle or writes inside memory measurement'};
+    scope:'separate fresh Node processes; actual full and bounded canonicalizers including real writes; equal prestate via outer rollback; fingerprints outside memory measurement'};
   console.log('CANONICAL_MEMORY_STUDY '+JSON.stringify(result));
   return result;
 }
