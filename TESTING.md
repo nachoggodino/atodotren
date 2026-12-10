@@ -231,3 +231,7 @@ checks raw partition fingerprints across the binary hash conversion, as well
 as 32-byte digests and four-byte bounded categories. Runtime retention is
 opt-in; these CI jobs never use the production database. Preserve the existing
 reference workloads and all transfer budgets.
+
+### Lossless historical representation study
+
+The three-day storage audit and the existing 30-day deep study additionally compare equally packed temporary copies of hourly aggregates and daily schedule contributions. Index bytes and dictionary bytes are included, and every reconstructed column (including numeric scale and NULLs) must match the source row. Candidates are sparse hourly histograms, narrower daily counters, normalized schedule identities, exact singleton/empty contribution elision with a full-row fallback, and dictionary-encoded labels. No product schema is modified. The integer/smallint trials measure the current data, not a proof of future range safety. Monthly consolidation still follows the existing verified seal contract. No production migration is included in this study.

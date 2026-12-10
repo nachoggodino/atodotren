@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { auditHistoryStorage } from '../tests/helpers/history-storage.mjs';
 import { auditStorageUpgrade } from '../tests/helpers/storage-upgrade.mjs';
 import { measurePilotRetention, probePilotRetention } from '../tests/helpers/pilot-retention.mjs';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
@@ -21,6 +22,7 @@ let retentionPlan = null;
 let retentionProbe = null;
 let pilotRetention = null;
 let upgrade = null;
+let historyStorage = null;
 const days = [];
 const admin = await prepareDatabase();
 const pool = workerPool();
@@ -92,6 +94,7 @@ try {
   // Probe the real retention planner on the full workload. Its existing
   // watermark/checksum logic can be expensive; preserve a timeout as a
   // diagnostic, not as evidence of a successful drop or a new retention policy.
+  historyStorage = await auditHistoryStorage(admin);
   const asOf = new Date(shiftDate(date, 8) + 'T12:00:00Z');
   const algorithm = DEFAULT_AGGREGATE_ALGORITHM_VERSION;
   const planner = await pool.connect();
@@ -223,13 +226,13 @@ try {
     const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete, referenceCommit: baseline.sourceCommit,
       fixture: { days: 3, cyclesPerDay: cycles, trains: 12, trips: tripCount, stopsPerTrip },
       caveats: ['24 cycles per synthetic day, not full-day polling', 'physical allocated bytes include page overhead, no VACUUM FULL', 'no sealed-month canonical deletion', 'no production database used'],
-      snapshots, days, retentionPlan, retentionProbe, retentionProbeSnapshots, retention, pilotRetention, upgrade };
+      snapshots, days, retentionPlan, retentionProbe, retentionProbeSnapshots, retention, pilotRetention, upgrade, historyStorage };
     await writeAuditReport('database-storage', report, [
       '## Database storage reference', '', 'Physical allocated bytes (heap, indexes, TOAST), exact row counts by table family in JSON.',
       '', '| Stage | Database bytes | Application bytes | Change | Vs reference |', '|---|---:|---:|---:|---:|',
       ...[...snapshots,...retentionProbeSnapshots].map(s => '| ' + [s.label,s.databaseBytes,s.applicationBytes,s.deltaBytes ?? '—',s.referenceDeltaPercent.toFixed(2)+'%'].join(' | ') + ' |'),
       '', 'Full workload retention planner: ' + JSON.stringify(retentionPlan), '', 'Separate retention probe: ' + retention.map(r => r.family + '/' + r.date + ': ' + r.status).join(', '),
-      '', 'Upgrade contract: '+JSON.stringify(upgrade), '', 'Three partial synthetic days; no extrapolation to full-day storage. Existing retention gates unchanged. Complete: ' + complete,
+      '', 'History storage candidates: '+JSON.stringify(historyStorage), '', 'Upgrade contract: '+JSON.stringify(upgrade), '', 'Three partial synthetic days; no extrapolation to full-day storage. Existing retention gates unchanged. Complete: ' + complete,
     ].join('\n'));
   } finally { await pool.end(); await admin.end(); await rm(directory,{recursive:true,force:true}); }
 }
