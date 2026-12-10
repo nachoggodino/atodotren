@@ -380,11 +380,21 @@ async function processKey(
 
 // The pre-0037 upgrade fixture and a rolling deployment can still use the
 // original discovery path. Never try to use a partial schema.
+const versionCapability = new WeakMap<Pool, Promise<boolean>>();
+
 async function supportsEvidenceVersions(pool: Pool): Promise<boolean> {
-  const result = await pool.query<{ available: boolean }>(
+  const existing = versionCapability.get(pool);
+  if (existing !== undefined) return existing;
+  const pending = pool.query<{ available: boolean }>(
     "SELECT to_regclass('ingest.journey_evidence_version') IS NOT NULL AS available",
-  );
-  return result.rows[0]?.available === true;
+  ).then(result => result.rows[0]?.available === true);
+  versionCapability.set(pool, pending);
+  try {
+    return await pending;
+  } catch (error) {
+    versionCapability.delete(pool);
+    throw error;
+  }
 }
 
 export async function canonicalizeJourneys(options: CanonicalizeOptions): Promise<CanonicalReport> {
