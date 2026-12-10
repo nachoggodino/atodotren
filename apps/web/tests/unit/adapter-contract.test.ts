@@ -62,7 +62,18 @@ function publicDataAdapterContract(name: string, harness: AdapterHarness) {
       expect(station?.trains.every((train) => train.scheduledArrivalAt !== null)).toBe(true);
       expect(station?.trains.some((train) => train.lastStoppedStation !== null)).toBe(true);
       expect(station?.stationInsights.delayTrend.length).toBeGreaterThan(0);
-      expect(station?.stationInsights.totalAddedDelaySeconds).toBeGreaterThan(0);
+      expect(station?.stationInsights.meanAddedDelaySeconds).toBeGreaterThan(0);
+    });
+
+    it("uses the same mean added delay for the landing and live station", async () => {
+      const adapter = harness.create("healthy");
+      const now = new Date();
+      const station = await adapter.liveStation("atocha", now);
+      const rankings = await adapter.landingStationRankings?.(harness.date, now);
+      const rankedStation = rankings?.find((item) => item.id === station?.context.id);
+      expect(rankedStation).toBeDefined();
+      expect(station?.stationInsights.meanAddedDelaySeconds).toBe(rankedStation?.meanDelaySeconds);
+      expect(station?.stationInsights.addedDelaySample).toBe(rankedStation?.sample);
     });
 
     it("keeps history filters, rankings, finalization and normalized distributions aligned", async () => {
@@ -324,7 +335,7 @@ function postgresHarness(): AdapterHarness {
             const dates = Array.isArray(values[0]) ? values[0] as string[] : [date];
             return dates.map((serviceDate) => ({ service_date: serviceDate, aggregate_algorithm_version: scenario === "mixed" ? "v2" : "v1", status: "verified", finalized_at: `${serviceDate}T23:00:00Z` }));
           }
-          if (text.includes("api.station_live_day_metrics")) return [{ total_added_delay_seconds: 12345, usable_stop_count: 42 }];
+          if (text.includes("api.station_added_delay_day")) return [{ id: "atocha", label: "Atocha", sample: 42, delay_sum: 1260, punctual_sample: 150, punctual_count: 120 }];
           if (text.includes("api.recent_line_matrix")) return matrixRows(date);
           if (text.includes("SELECT history.station_id, catalog.name_es AS station_name")) return [{ station_id: "atocha", station_name: "Atocha", valid_delay_observations: 150, punctual_count: 120, signed_delay_sum: 9000 }];
           if (text.includes("history.scheduled_hour::text AS hour_id")) return [{ hour_id: "8", hour_label: "08:00", valid_delay_observations: 150, punctual_count: 120, signed_delay_sum: 9000 }];

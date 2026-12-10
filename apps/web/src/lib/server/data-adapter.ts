@@ -5,10 +5,10 @@ export interface PublicDataAdapter {
   lineCatalog(): Promise<readonly LineRef[]>;
   search(query: string): Promise<readonly SearchResult[]>;
   landingOverview(): Promise<LandingOverviewResponse>;
-  landingStationRankings?(from: string, to: string): Promise<readonly RankingItem[]>;
+  landingStationRankings?(date: string, now?: Date): Promise<readonly RankingItem[]>;
   liveNetwork(): Promise<LiveNetworkResponse>;
   liveLine(slug: string): Promise<LiveContextResponse | null>;
-  liveStation(slug: string): Promise<LiveStationResponse | null>;
+  liveStation(slug: string, now?: Date): Promise<LiveStationResponse | null>;
   journey(serviceDate: string, journeyId: string): Promise<TrainDetail | null>;
   historyNetwork(filters: HistoryFilters): Promise<HistoryResponse>;
   historyLine(slug: string, filters: HistoryFilters): Promise<HistoryResponse | null>;

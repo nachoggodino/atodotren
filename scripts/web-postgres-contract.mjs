@@ -16,6 +16,80 @@ function withDatabase(connectionUrl, name) {
   return url.toString();
 }
 
+// Exercise the real read model with canonical stop pairs, independent of the worker.
+async function seedStationAddedDelay(client, serviceDate, cutoff) {
+  const { rows: [network] } = await client.query("SELECT id FROM core.network WHERE slug = 'madrid'");
+  const { rows: [line] } = await client.query("SELECT id FROM core.line WHERE network_id = $1 AND slug = 'c1'", [network.id]);
+  const { rows: [feed] } = await client.query(`
+    INSERT INTO gtfs_static.feed_version (network_id, source_url, sha256, archive_bytes)
+    VALUES ($1, 'https://example.invalid/station-contract.zip', repeat('a',64), 1) RETURNING id`, [network.id]);
+  await client.query("INSERT INTO gtfs_static.route (feed_version_id, route_id, route_short_name, route_type) VALUES ($1, 'station-contract', 'C1', 2)", [feed.id]);
+  await client.query("INSERT INTO gtfs_static.calendar_service (feed_version_id, service_id) VALUES ($1, 'station-contract')", [feed.id]);
+  await client.query(`INSERT INTO core.station (network_id, public_id, slug_es, slug_en, name_es, name_en)
+    VALUES ($1, 'upstream', 'upstream', 'upstream', 'Upstream', 'Upstream'),
+      ($1, 'middle', 'middle', 'middle', 'Middle', 'Middle')`, [network.id]);
+  await client.query(`INSERT INTO gtfs_static.stop (feed_version_id, stop_id, stop_name)
+    VALUES ($1,'upstream','Upstream'), ($1,'middle','Middle'), ($1,'atocha','Atocha')`, [feed.id]);
+  const { rows: stations } = await client.query("SELECT id, public_id FROM core.station WHERE network_id = $1", [network.id]);
+  const stationIds = new Map(stations.map((station) => [station.public_id, station.id]));
+  const { rows: [branch] } = await client.query(`
+    INSERT INTO core.branch (line_id, slug, name_es, name_en, origin_station_id, destination_station_id)
+    VALUES ($1,'station-contract','Contract','Contract',$2,$3) RETURNING id`,
+    [line.id, stationIds.get("upstream"), stationIds.get("atocha")]);
+  const { rows: [pattern] } = await client.query(`
+    INSERT INTO core.service_pattern (branch_id, public_id, direction, pattern_hash, name_es, name_en)
+    VALUES ($1,'station-contract',0,repeat('b',64),'Contract','Contract') RETURNING id`, [branch.id]);
+
+  const reported = (station, seconds, delay) => ({ station, seconds, delay, status: "reported_only" });
+  const upstream = reported("upstream", 8 * 3600, 120);
+  const target = (delay) => reported("atocha", 9 * 3600, delay);
+  const trips = [
+    ...Array.from({ length: 5 }, () => [upstream, target(180)]),
+    [upstream, target(0)],
+    [upstream, reported("atocha", 18 * 3600, 180)], // Not yet arrived.
+    [upstream, { station: "middle", seconds: 8 * 3600 + 1800, delay: null, status: "missing_evidence" }, target(180)],
+    [upstream, { ...target(180), status: "skipped" }],
+    [upstream, { ...target(180), futureCapture: true }],
+  ];
+
+  for (const [index, stops] of trips.entries()) {
+    const trip = `station-contract-${index}`;
+    await client.query("INSERT INTO gtfs_static.trip (feed_version_id, trip_id, route_id, service_id, direction_id) VALUES ($1,$2,'station-contract','station-contract',0)", [feed.id, trip]);
+    const start = stops[0].seconds;
+    const end = stops.at(-1).seconds;
+    const { rows: [journey] } = await client.query(`
+      INSERT INTO core.journey (
+        service_date, network_id, feed_version_id, source_trip_id, start_date_source,
+        line_id, branch_id, direction, service_pattern_id, scheduled_start_seconds,
+        scheduled_end_seconds, scheduled_start_at, scheduled_end_at, trip_relationship,
+        matching_method, matching_version, matching_confidence, canonical_algorithm_version,
+        first_evidence_at, last_evidence_at
+      ) VALUES ($1::date,$2,$3,$4,'provided',$5,$6,0,$7,$8,$9,
+        core.service_instant($1::date,$8,'Europe/Madrid'),core.service_instant($1::date,$9,'Europe/Madrid'),
+        'SCHEDULED','active-exact-trip','test',1,'test',$10::timestamptz - interval '1 hour',$10::timestamptz)
+      RETURNING id`,
+      [serviceDate, network.id, feed.id, trip, line.id, branch.id, pattern.id, start, end, cutoff]);
+    for (const [sequence, stop] of stops.entries()) {
+      await client.query(`
+        INSERT INTO gtfs_static.stop_time (feed_version_id, trip_id, stop_sequence, stop_id, arrival_seconds)
+        VALUES ($1,$2,$3,$4,$5)`, [feed.id, trip, sequence + 1, stop.station, stop.seconds]);
+      await client.query(`
+        INSERT INTO core.journey_stop (
+          service_date, journey_id, stop_sequence, station_id, feed_version_id, source_trip_id, source_stop_id,
+          scheduled_arrival_seconds, scheduled_arrival_at, renfe_arrival_delay_seconds, selected_delay_seconds,
+          selected_delay_source, evidence_status, evidence_selected_captured_at,
+          matching_method, matching_version, canonical_algorithm_version
+        ) VALUES ($1::date,$2,$3,$4,$5,$6,$7,$8,core.service_instant($1::date,$8,'Europe/Madrid'),$9,$9,
+          CASE WHEN $9::integer IS NULL THEN NULL ELSE 'provided_delay' END,$10,
+          CASE WHEN $9::integer IS NULL THEN NULL WHEN $12::boolean THEN $11::timestamptz + interval '1 minute'
+            ELSE $11::timestamptz - interval '1 minute' END,
+          'active-exact-trip','test','test')`,
+        [serviceDate, journey.id, sequence + 1, stationIds.get(stop.station), feed.id, trip, stop.station,
+          stop.seconds, stop.delay, stop.status, cutoff, stop.futureCapture === true]);
+    }
+  }
+}
+
 const databaseName = `atodotren_web_contract_${process.pid}_${Date.now()}`;
 const adminBase = required("TEST_ADMIN_DATABASE_URL");
 const migratorBase = required("TEST_MIGRATOR_DATABASE_URL");
@@ -133,7 +207,8 @@ try {
       has_table_privilege(current_user, 'api.history_segment_hour', 'SELECT') AS history_segment_select,
       has_function_privilege(current_user, 'api.landing_delay_timeline(text,timestamptz)', 'EXECUTE') AS landing_timeline_execute,
       has_function_privilege(current_user, 'api.live_vehicle_is_active(date,timestamptz,bigint,text,timestamptz)', 'EXECUTE') AS live_predicate_execute,
-      has_function_privilege(current_user, 'api.station_live_day_metrics(text,date,timestamptz)', 'EXECUTE') AS station_metrics_execute`);
+      has_function_privilege(current_user, 'api.station_live_day_metrics(text,date,timestamptz)', 'EXECUTE') AS station_metrics_execute,
+      has_function_privilege(current_user, 'api.station_added_delay_day(date,timestamptz)', 'EXECUTE') AS station_added_delay_execute`);
     assert.deepEqual(privileges.rows[0], {
       api_usage: true,
       core_usage: false,
@@ -144,6 +219,7 @@ try {
       landing_timeline_execute: true,
       live_predicate_execute: true,
       station_metrics_execute: true,
+      station_added_delay_execute: true,
     });
 
     await assert.rejects(web.query("SELECT * FROM core.line"), /permission denied/);
@@ -167,6 +243,9 @@ try {
     const stationMetrics = await web.query("SELECT * FROM api.station_live_day_metrics('atocha', (CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Madrid')::date, CURRENT_TIMESTAMP)");
     assert.deepEqual(stationMetrics.rows[0], { total_added_delay_seconds: "0", usable_stop_count: "0" });
 
+    const addedDelay = await web.query("SELECT * FROM api.station_added_delay_day((CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Madrid')::date, CURRENT_TIMESTAMP)");
+    assert.equal(addedDelay.rowCount, 0);
+
     const segments = await web.query("SELECT * FROM api.history_segment_hour WHERE network_slug = 'madrid' LIMIT 1");
     assert.equal(segments.rowCount, 0);
 
@@ -189,6 +268,20 @@ try {
     await assert.rejects(web.query("SELECT * FROM api.recent_line_matrix('c1', $1::date, 6000)", [outOfRange.toISOString().slice(0, 10)]), /outside the 30-day detailed-data window/);
 
     await assert.rejects(web.query("SELECT * FROM api.recent_line_matrix_v2('c1', $1::date, 6000)", [outOfRange.toISOString().slice(0, 10)]), /outside the 30-day detailed-data window/);
+
+    const { rows: [today] } = await web.query("SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Madrid')::date)::text AS service_date");
+    const cutoff = `${today.service_date}T12:00:00Z`;
+    const fixtureAdmin = new Client({ connectionString: adminDb });
+    await fixtureAdmin.connect();
+    try {
+      await seedStationAddedDelay(fixtureAdmin, today.service_date, cutoff);
+    } finally {
+      await fixtureAdmin.end();
+    }
+    const pairedDelays = await web.query("SELECT station_id, sample, delay_sum, delay_sum::numeric / sample AS mean_seconds FROM api.station_added_delay_day($1::date,$2::timestamptz)", [today.service_date, cutoff]);
+    assert.deepEqual(pairedDelays.rows.map(({ station_id, sample, delay_sum, mean_seconds }) => ({ station_id, sample, delay_sum, mean_seconds: Number(mean_seconds) })), [
+      { station_id: "atocha", sample: "6", delay_sum: "180", mean_seconds: 30 },
+    ]);
 
     const started = performance.now();
     for (let index = 0; index < 25; index += 1) await web.query("SELECT * FROM api.catalog_search('C1', 12)");

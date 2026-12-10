@@ -37,14 +37,14 @@ export default async function LiveStationPage({ params, searchParams }: { readon
   }
 
   const nextTrain = data.trains[0];
-  const accumulatedDelayLabel = `${messages.live.stationAccumulatedDelay} ${data.context.name[lang]}`;
-  const accumulatedDelayTone = delayStatusLevel(data.stationInsights.totalAddedDelaySeconds);
+  const meanAddedDelayLabel = `${messages.live.stationMeanAddedDelay} ${data.context.name[lang]}`;
+  const meanAddedDelayTone = delayStatusLevel(data.stationInsights.meanAddedDelaySeconds);
   return (
     <div className="page-shell pb-20 pt-7 sm:pt-9">
       <LivePageSummary {...(nextTrain === undefined ? {} : { contextColor: lineSurfaceColor(nextTrain.line.slug) })} backLabel={messages.common.back} context="station" lines={lines} meta={data.meta} stats={data.stats} lang={lang} messages={messages} title={messages.nav.live} subtitle={data.context.name[lang]} />
-      <section className="mt-10 min-w-0" data-testid="station-total-delay">
-        <p className="eyebrow block max-w-full truncate whitespace-nowrap" title={accumulatedDelayLabel}>{accumulatedDelayLabel}</p>
-        <p className="live-tone live-tone-text metric-value mt-3 text-5xl font-black" data-tone={accumulatedDelayTone}>{formatCompactDelay(data.stationInsights.totalAddedDelaySeconds, lang)}</p>
+      <section className="mt-10 min-w-0" data-testid="station-mean-added-delay">
+        <p className="eyebrow block max-w-full truncate whitespace-nowrap" title={meanAddedDelayLabel}>{meanAddedDelayLabel}</p>
+        <p className="live-tone live-tone-text metric-value mt-3 text-5xl font-black" data-tone={meanAddedDelayTone}>{formatCompactDelay(data.stationInsights.meanAddedDelaySeconds, lang)}</p>
       </section>
       <section className="mt-10">
         <h2 className="text-2xl font-black">{messages.live.upcomingTrains}</h2>

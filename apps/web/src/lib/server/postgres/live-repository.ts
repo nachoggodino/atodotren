@@ -11,6 +11,7 @@ import type { MetadataRepository } from "./metadata-repository";
 import { parseAggregateRow, parseHealthTimestamp, parseLiveVehicleRow, type AggregateRow } from "./row-parser";
 import { emptySummaryStats, summaryFromAggregateRows } from "./stats";
 import { currentStopSummaryQuery } from "./stop-summary-query";
+import type { StationAddedDelayRepository } from "./station-added-delay-repository";
 import type { TopologyRepository } from "./topology-repository";
 
 const COMPARISON_LOOKBACK_DAYS = 56;
@@ -102,18 +103,13 @@ function stationDelayTrend(records: readonly StationAggregateRecord[]): readonly
   });
 }
 
-function stationTotalAddedDelay(row: RawPostgresRow | undefined): number {
-  if (row === undefined) return 0;
-  return strictInteger(row.total_added_delay_seconds, "station total added delay");
-}
-
 export interface LiveRepository {
   network(now?: Date): Promise<LiveNetworkResponse>;
   line(slug: string, now?: Date): Promise<LiveContextResponse | null>;
   station(slug: string, now?: Date): Promise<LiveStationResponse | null>;
 }
 
-export function createLiveRepository(client: PostgresClient, catalog: CatalogRepository, metadata: MetadataRepository, topology: TopologyRepository): LiveRepository {
+export function createLiveRepository(client: PostgresClient, catalog: CatalogRepository, metadata: MetadataRepository, topology: TopologyRepository, stationAddedDelay: StationAddedDelayRepository): LiveRepository {
   async function sourceAt(): Promise<string | null> {
     const rows = await client.query("SELECT latest_successful_poll_at FROM api.live_health");
     if (rows.length > 1) throw new Error("api.live_health returned multiple rows");
@@ -202,16 +198,15 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
       const station = await catalog.station(slug);
       if (station === null) return null;
       const date = currentMadridDate(now);
-      const [rows, health, vehicleRows, lines, dayMetadata, usual, metricRows] = await Promise.all([
+      const [rows, health, vehicleRows, lines, dayMetadata, usual, addedDelay] = await Promise.all([
         client.query("SELECT * FROM api.history_station_hour WHERE network_slug = $1 AND station_id = $2 AND service_date = $3::date", [MADRID_NETWORK.slug, station.id, date]),
         sourceAt(),
         upcomingStationVehicles(station.id),
         catalog.lines(),
         metadata.forDates([date], now),
         comparison("history_station_hour", "station_id", station.id, date, madridHour(now)),
-        client.query("SELECT * FROM api.station_live_day_metrics($1, $2::date, $3::timestamptz)", [station.id, date, now.toISOString()]),
+        stationAddedDelay.station(station.id, date, now),
       ]);
-      if (metricRows.length > 1) throw new Error(`Duplicate live station metrics for ${station.id}`);
       const records = stationAggregateRecords(rows);
       const aggregates = records.map((record) => record.aggregate);
       const stats = aggregates.length === 0 ? emptySummaryStats() : summaryFromAggregateRows(aggregates);
@@ -220,7 +215,7 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
         ...liveTrainFromRow(vehicle, lineMap.get(vehicle.lineSlug) ?? ({ id: `line-${vehicle.lineSlug}`, slug: vehicle.lineSlug, code: vehicle.publicCode, name: { es: vehicle.lineNameEs, en: vehicle.lineNameEn }, color: fallbackLineColor(vehicle.lineSlug) } satisfies LineRef)),
         lastStoppedStation,
       }));
-      const stationInsights = { delayTrend: stationDelayTrend(records), totalAddedDelaySeconds: stationTotalAddedDelay(metricRows[0]) };
+      const stationInsights = { delayTrend: stationDelayTrend(records), ...addedDelay };
       return { meta: liveResponseMeta({ stats, sourceAt: health, activeTrains: trains.length, serviceDate: date, finalization: dayMetadata.finalization, provenance: algorithmProvenance(aggregates.flatMap((row) => row.algorithmVersions)), precision: "mixed", now }), context: station, stats, comparison: usual, patterns: [], trains, stationInsights };
     },
   };
