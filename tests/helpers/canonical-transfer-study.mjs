@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { Pool } from 'pg';
+import { performance } from 'node:perf_hooks';
+import { createBoundedReplayStudy, growReplayHistory } from './canonical-bounded-replay.mjs';
 import { canonicalizeJourneys } from '@atodotren/canonical-journeys';
 import { prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
 import { createPostgresMeter, difference } from './postgres-meter.mjs';
@@ -135,7 +137,7 @@ async function makeVariant(workerUrl,name) {
               .replace('ORDER BY captured_at, id',valid?'AND NOT ('+cursor+') ORDER BY captured_at, id':'ORDER BY captured_at, id');
             const result=await query(client,statement,valid?[...params,...old.cursor]:params,'evidence');
             const last=result.rows.at(-1);
-            const fresh=result.rows.map(({audit_cursor_at,audit_cursor_id,...row})=>row);
+            const fresh=result.rows.map(row=>{const copy={...row};delete copy.audit_cursor_at;delete copy.audit_cursor_id;return copy;});
             const rows=valid?[...old.rows,...fresh]:fresh;
             assert.equal(rows.length,digest.n,'Validated prefix plus suffix must cover the snapshot');
             stats.evidenceRows+=fresh.length;
@@ -160,7 +162,7 @@ async function makeVariant(workerUrl,name) {
         await active.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
         const before=meter.snapshot(), cpu=process.cpuUsage(), start=performance.now();
         const report=await canonicalizeJourneys({pool:proxy,serviceDate:date,limit:100,rebuild:true});
-        const {durationMs,...semanticReport}=report;
+        const semanticReport={...report};delete semanticReport.durationMs;
         assert.deepEqual(report.errors,{},name+': canonicalizer errors');
         const usage=process.cpuUsage(cpu);
         const sample={...stats,...difference(meter.snapshot(),before),wallMs:performance.now()-start,
@@ -238,7 +240,10 @@ export async function auditCanonicalization({admin,workerUrl,directory,date}) {
   const workload=prepareFeeds({date:testDate,scenario:'running',trains:12,count:24});
   const variants=[];
   const samples=[];
+  const bounded=await createBoundedReplayStudy(admin,workerUrl,testDate);
   const runRound=async(label)=>{
+    const b=await bounded.run(label);
+    if(label==='late-capture'||label==='equal-capture')assert.ok(b.fallbacks>0);
     const before=await canonicalSnapshot(admin,testDate);
     const results={};
     const baseline=await variants[0].run(testDate);
@@ -256,7 +261,7 @@ export async function auditCanonicalization({admin,workerUrl,directory,date}) {
       assert.deepEqual(snapshot,expected,variant.name+': canonical rows differ');
       // Batching changes the number of dirty-generation increments, not which
       // scopes are marked. The generation is an invalidation token.
-      assert.deepEqual(dirty.map(({generation,...r})=>r),baseline.dirty.map(({generation,...r})=>r));
+      assert.deepEqual(dirty.map(r=>[r.service_date,r.family]),baseline.dirty.map(r=>[r.service_date,r.family]));
       assert.ok(dirty.every(r=>Number(r.generation)>0));
       if(variant.name.includes('selective')&&label!=='cancellation')assert.equal(sample.stopRowsWritten,changedStops);
       results[variant.name]=sample;
@@ -296,8 +301,21 @@ export async function auditCanonicalization({admin,workerUrl,directory,date}) {
     assert.equal(samples.at(-1).results.baseline.semanticReport.journeysClosed,1);
     const totals=Object.fromEntries(variants.map(({name})=>[name,Object.fromEntries(
       ['receivedBytes','sentBytes','dataRows','wallMs','cpuMs','evidenceRows','hits','fallbacks','stopRowsWritten'].map(k=>[k,samples.reduce((n,r)=>n+r.results[name][k],0)]))]));
-    const report={version:2,testDate,cycles:24,trains:12,semanticEquality:true,scope:'forced replay; every variant starts from identical canonical rows via disposable outer transactions and savepoints; compares revisions and logical state excluding updated_at; includes skip and cancellation; no live concurrency; checkpoint caches raw rows and replays all of them',samples,totals};
+    const additionalEvidence=await growReplayHistory(admin,testDate);
+    const stress=await bounded.run('long-history');
+    const warm=await bounded.run('long-history-unchanged');
+    assert.ok(stress.rowsFetched>=additionalEvidence);
+    assert.equal(warm.rowsFetched,0);
+    bounded.clear();
+    const restart=await bounded.run('restart');
+    assert.equal(restart.rowsFetched,restart.oracleRows);
+    bounded.setLimit(4);
+    const evicted=await bounded.run('eviction');
+    assert.ok(evicted.misses>0&&evicted.peakEntries<=4);
+    const boundedReplay={additionalEvidence,pageSize:128,cacheByteLimit:1048576,samples:bounded.samples};
+    console.log('CANONICAL_BOUNDED_TOTAL '+JSON.stringify(boundedReplay));
+    const report={version:3,boundedReplay,testDate,cycles:24,trains:12,semanticEquality:true,scope:'forced replay; every variant starts from identical canonical rows via disposable outer transactions and savepoints; compares revisions and logical state excluding updated_at; includes skip and cancellation; no live concurrency; checkpoint caches raw rows and replays all of them',samples,totals};
     console.log('CANONICAL_EXPERIMENT_TOTAL '+JSON.stringify({totals,rounds:samples.length,semanticEquality:true}));
     return report;
-  }finally{await Promise.all(variants.map(v=>v.close()));await seed.end();}
+  }finally{await Promise.all([...variants.map(v=>v.close()),bounded.close()]);await seed.end();}
 }
