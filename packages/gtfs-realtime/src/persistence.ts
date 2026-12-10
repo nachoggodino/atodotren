@@ -3,6 +3,7 @@ import { gzipSync } from 'node:zlib';
 import type { Pool, PoolClient, QueryResult } from 'pg';
 
 import { checksum, FILTERED_PAYLOAD_CODEC } from './normalize.js';
+import { acceptEvidence, EVIDENCE_BATCH_SIZE, insertEvidenceBatch } from './evidence-writer.js';
 import type {
   NormalizedBatch,
   PendingOperation,
@@ -22,42 +23,6 @@ export interface PersistenceResult {
 
 function captureDate(value: string): string {
   return value.slice(0, 10);
-}
-
-async function insertEvidence(client: PoolClient, operation: StopEvidenceOperation): Promise<boolean> {
-  const state = await client.query(`
-    INSERT INTO ingest.evidence_state (
-      evidence_key, evidence_checksum, last_idempotency_key, updated_at
-    ) VALUES (ingest.evidence_key_from_text($1), ingest.sha256_from_hex($2), ingest.sha256_from_hex($3), $4)
-    ON CONFLICT (evidence_key) DO UPDATE SET
-      evidence_checksum = EXCLUDED.evidence_checksum,
-      last_idempotency_key = EXCLUDED.last_idempotency_key,
-      updated_at = EXCLUDED.updated_at
-    WHERE ingest.evidence_state.evidence_checksum IS DISTINCT FROM EXCLUDED.evidence_checksum
-      AND ingest.evidence_state.updated_at <= EXCLUDED.updated_at
-  `, [operation.evidenceKey, operation.evidenceChecksum, operation.idempotencyKey, operation.capturedAt]);
-  if (state.rowCount === 0) return false;
-  await client.query(`
-    INSERT INTO ingest.stop_evidence (
-      captured_at, idempotency_key, evidence_key, evidence_checksum, feed_kind,
-      feed_version_id, source_trip_id, service_date, start_time, start_date_source,
-      stop_id, stop_sequence, station_id, renfe_arrival_time, renfe_arrival_delay,
-      trip_relationship, stop_relationship, source_timestamp,
-      matching_method, matching_version, evidence_classification
-    ) VALUES (
-      $1, ingest.sha256_from_hex($2), ingest.evidence_key_from_text($3), ingest.sha256_from_hex($4), $5, $6, $7, $8, $9, $10,
-      $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
-    ) ON CONFLICT (captured_at, idempotency_key) DO NOTHING
-  `, [
-    operation.capturedAt, operation.idempotencyKey, operation.evidenceKey, operation.evidenceChecksum,
-    operation.feedKind, operation.feedVersionId, operation.sourceTripId, operation.serviceDate ?? null,
-    operation.startTime ?? null, operation.startDateSource, operation.stopId ?? null,
-    operation.stopSequence ?? null, operation.stationId ?? null, operation.arrivalTime ?? null,
-    operation.arrivalDelay ?? null, operation.tripRelationship, operation.stopRelationship,
-    operation.sourceTimestamp ?? null, operation.matchingMethod, operation.matchingVersion,
-    operation.classification,
-  ]);
-  return true;
 }
 
 async function upsertVehicle(client: PoolClient, operation: VehicleStateOperation): Promise<boolean> {
@@ -155,8 +120,7 @@ async function upsertAlert(client: PoolClient, operation: ServiceAlertOperation)
   return true;
 }
 
-async function persistOperation(client: PoolClient, operation: PendingOperation): Promise<'evidence' | 'repeat' | 'vehicle' | 'alert' | 'quarantine'> {
-  if (operation.kind === 'stop_evidence') return await insertEvidence(client, operation) ? 'evidence' : 'repeat';
+async function persistOperation(client: PoolClient, operation: Exclude<PendingOperation, StopEvidenceOperation>): Promise<'vehicle' | 'alert' | 'quarantine'> {
   if (operation.kind === 'vehicle_state') {
     await upsertVehicle(client, operation);
     return 'vehicle';
@@ -234,14 +198,26 @@ export async function persistBatch(
     await client.query('SELECT ingest.ensure_realtime_partitions($1::date)', [captureDate(poll.capturedAt)]);
     if (batch !== undefined) {
       await insertFilteredPayload(client, batch);
+      let pending: StopEvidenceOperation[] = [];
+      const flush = async (): Promise<void> => {
+        await insertEvidenceBatch(client, pending);
+        pending = [];
+      };
       for (const operation of batch.operations) {
+        if (operation.kind === 'stop_evidence') {
+          if (await acceptEvidence(client, operation)) {
+            counts.evidenceInserted += 1;
+            pending.push(operation);
+            if (pending.length === EVIDENCE_BATCH_SIZE) await flush();
+          } else counts.evidenceRepeated += 1;
+          continue;
+        }
         const result = await persistOperation(client, operation);
-        if (result === 'evidence') counts.evidenceInserted += 1;
-        else if (result === 'repeat') counts.evidenceRepeated += 1;
-        else if (result === 'vehicle') counts.vehiclesUpserted += 1;
+        if (result === 'vehicle') counts.vehiclesUpserted += 1;
         else if (result === 'alert') counts.alertsChanged += 1;
         else counts.quarantined += 1;
       }
+      await flush();
     }
     await insertPoll(client, {
       ...poll,

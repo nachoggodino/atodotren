@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { Pool } from 'pg';
+import { checksum, persistBatch } from '@atodotren/gtfs-realtime';
 import { createPostgresMeter, difference } from './postgres-meter.mjs';
 import { prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
 
@@ -86,45 +87,39 @@ async function stats(admin){
     FROM pg_stat_statements WHERE userid=(SELECT oid FROM pg_roles WHERE rolname='atodotren_worker')
       AND dbid=(SELECT oid FROM pg_database WHERE datname=current_database())`)).rows[0];
 }
-// Study a bounded grouping of the existing raw INSERTs after their original
-// evidence_state decisions. Only the test adapter delays these writes, and
-// always flushes them in the same transaction before the poll is committed.
-// No change to normalization, evidence-state ordering or reported counts.
-function groupedEvidencePool(pool){
+// Historical one-row SQL retained only as the diagnostic reference.
+// The grouped path now executes the exact production writer, unmodified.
+const legacyEvidenceInsert = `
+    INSERT INTO ingest.stop_evidence (
+      captured_at, idempotency_key, evidence_key, evidence_checksum, feed_kind,
+      feed_version_id, source_trip_id, service_date, start_time, start_date_source,
+      stop_id, stop_sequence, station_id, renfe_arrival_time, renfe_arrival_delay,
+      trip_relationship, stop_relationship, source_timestamp,
+      matching_method, matching_version, evidence_classification
+    ) VALUES (
+      $1, ingest.sha256_from_hex($2), ingest.evidence_key_from_text($3), ingest.sha256_from_hex($4), $5, $6, $7, $8, $9, $10,
+      $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21
+    ) ON CONFLICT (captured_at, idempotency_key) DO NOTHING
+  `;
+function singleEvidencePool(pool){
   return {
     query:(...args)=>pool.query(...args),
     async connect(){
       const client=await pool.connect();
-      let pending=[],template=null;
-      const flush=async()=>{
-        if(!pending.length)return;
-        const sql=template;
-        const start=sql.indexOf(') VALUES (');
-        const end=sql.indexOf(') ON CONFLICT',start);
-        assert.ok(start>=0&&end>start,'Unexpected raw INSERT contract');
-        const prefix=sql.slice(0,start+9);
-        const tuple=sql.slice(start+9,end+1);
-        assert.ok(tuple.startsWith('(')&&tuple.endsWith(')'));
-        const width=pending[0].length;
-        assert.ok(pending.every(p=>p.length===width));
-        const tuples=pending.map((_,i)=>tuple.replace(/\$(\d+)/g,(_match,n)=>String.fromCharCode(36)+(Number(n)+i*width)));
-        await client.query(prefix+tuples.join(',')+sql.slice(end+1),pending.flat());
-        pending=[];template=null;
-      };
       return {
         async query(sql,params){
           if(typeof sql==='string'&&sql.includes('INSERT INTO ingest.stop_evidence (')){
-            assert.ok(template===null||template===sql);
-            template=sql;
-            pending.push(params);
-            if(pending.length>=128)await flush();
-            return {rowCount:1,rows:[]}; // persistEvidence does not use this row count
+            assert.ok(params.length%21===0);
+            let rowCount=0;
+            for(let i=0;i<params.length;i+=21){
+              const r=await client.query(legacyEvidenceInsert,params.slice(i,i+21));
+              rowCount+=r.rowCount;
+            }
+            return {rowCount,rows:[]};
           }
-          if(sql==='ROLLBACK'){pending=[];template=null;}
-          else if(sql==='COMMIT'||(typeof sql==='string'&&sql.includes('INSERT INTO ingest.poll_run')))await flush();
           return client.query(sql,params);
         },
-        release(){assert.equal(pending.length,0);client.release();},
+        release(){client.release();},
       };
     },
   };
@@ -140,7 +135,7 @@ async function ingestMeasure(admin,workerUrl,directory,date,label,grouped=false)
     await admin.query('SELECT pg_stat_statements_reset()');
     const before=meter.snapshot(),start=performance.now(),cpu=process.cpuUsage();
     const wal=(await admin.query('SELECT pg_current_wal_insert_lsn()::text AS lsn')).rows[0].lsn;
-    const report=await runAuditIngest({pool:grouped?groupedEvidencePool(pool):pool,directory,label,workload});
+    const report=await runAuditIngest({pool:grouped?pool:singleEvidencePool(pool),directory,label,workload});
     const walBytes=(await admin.query('SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(),$1::pg_lsn)::float8 AS bytes',[wal])).rows[0].bytes;
     const usage=process.cpuUsage(cpu);
     const result={...difference(meter.snapshot(),before),wallMs:performance.now()-start,
@@ -220,10 +215,87 @@ async function probeVersion(admin,date){
   assert.deepEqual(await get(),old,'Rollback must restore the version atomically');
   return {appendPreservesPrefix:true,lateInvalidates:true,mutationInvalidates:true,rollbackRestores:true};
 }
+async function probeGroupedPersistence(admin,workerUrl,date){
+  const pool=new Pool({connectionString:workerUrl,ssl:false,max:1,statement_timeout:60000});
+  const active=await pool.connect();
+  try{
+    const seed=(await admin.query(`SELECT feed_version_id,source_trip_id,stop_id,stop_sequence,station_id,
+      matching_method,matching_version FROM ingest.stop_evidence WHERE service_date=$1
+      AND evidence_classification='reported_prediction' ORDER BY captured_at,id LIMIT 1`,[date])).rows[0];
+    assert.ok(seed);
+    const capturedAt=date+'T10:30:00.000Z';
+    const make=(i,delay=30,at=capturedAt)=>({
+      kind:'stop_evidence',idempotencyKey:checksum(['grouped-probe',date,i,delay,at]),
+      evidenceKey:'grouped-probe-'+date+'-'+i,evidenceChecksum:checksum([delay]),
+      capturedAt:at,feedKind:'trip_updates',feedVersionId:seed.feed_version_id,
+      sourceTripId:seed.source_trip_id,serviceDate:date,startDateSource:'provided',
+      stopId:seed.stop_id,stopSequence:seed.stop_sequence,stationId:seed.station_id,
+      arrivalDelay:delay,tripRelationship:'SCHEDULED',stopRelationship:'SCHEDULED',
+      sourceTimestamp:Math.floor(Date.parse(at)/1000),matchingMethod:seed.matching_method,
+      matchingVersion:seed.matching_version,classification:'reported_prediction',
+    });
+    const first=Array.from({length:256},(_,i)=>make(i));
+    const operations=[...first,make(0),make(0,31),make(0,32,date+'T10:29:00.000Z')];
+    const keys=first.map(o=>o.evidenceKey);
+    const poll={idempotencyKey:checksum(['grouped-probe-poll',date]),feedKind:'trip_updates',
+      startedAt:capturedAt,completedAt:capturedAt,capturedAt,resultClass:'success',
+      responseBytes:0,entityTotal:operations.length,matchedMadridCount:operations.length,
+      nonMadridCount:0,unmatchedCount:0,invalidCount:0,responseDurationMs:0,persistenceDurationMs:0};
+    const batch={feedKind:'trip_updates',capturedAt,headerTimestamp:Math.floor(Date.parse(capturedAt)/1000),
+      operations,filteredEntities:[],matchedMadridCount:operations.length,nonMadridCount:0,unmatchedCount:0,invalidCount:0};
+    const snapshot=async()=>({
+      evidence:(await active.query(`SELECT to_jsonb(e)-'id' AS value FROM ingest.stop_evidence e
+        WHERE evidence_key IN (SELECT ingest.evidence_key_from_text(k) FROM unnest($1::text[]) k)
+        ORDER BY captured_at,id`,[keys])).rows,
+      state:(await active.query(`SELECT to_jsonb(s) AS value FROM ingest.evidence_state s
+        WHERE evidence_key IN (SELECT ingest.evidence_key_from_text(k) FROM unnest($1::text[]) k)
+        ORDER BY evidence_key`,[keys])).rows,
+      polls:(await active.query(`SELECT evidence_changed_count,evidence_repeated_count
+        FROM ingest.poll_run WHERE captured_at=$1 AND idempotency_key=$2`,[capturedAt,poll.idempotencyKey])).rows,
+    });
+    const outer={
+      async connect(){return {
+        async query(sql,params){
+          if(sql==='BEGIN')return active.query('SAVEPOINT grouped_probe');
+          if(sql==='COMMIT')return active.query('RELEASE SAVEPOINT grouped_probe');
+          if(sql==='ROLLBACK'){
+            await active.query('ROLLBACK TO SAVEPOINT grouped_probe');
+            return active.query('RELEASE SAVEPOINT grouped_probe');
+          }
+          return active.query(sql,params);
+        },
+        release(){},
+      };},
+    };
+    const run=async grouped=>{
+      await active.query('BEGIN');
+      try{
+        const report=await persistBatch(grouped?outer:singleEvidencePool(outer),poll,batch);
+        const data=await snapshot();
+        assert.equal(report.evidenceInserted,257);
+        assert.equal(report.evidenceRepeated,2);
+        assert.equal(data.evidence.length,257);
+        assert.equal(data.state.length,256);
+        assert.equal(data.polls.length,1);
+        return {report,data};
+      }finally{await active.query('ROLLBACK');}
+    };
+    const original=await run(false),grouped=await run(true);
+    assert.deepEqual(grouped,original,'Grouped persistence must preserve all fields and dedup order');
+    const before=await snapshot();
+    const bad={...make(255,99),stopSequence:2147483647};
+    await assert.rejects(persistBatch({connect:async()=>({query:(...args)=>active.query(...args),release(){}})},
+      poll,{...batch,operations:[...first,bad]}));
+    assert.deepEqual(await snapshot(),before,'A failing raw batch must roll back earlier groups and evidence state');
+    return {exactRows:grouped.data.evidence.length,exactStateRows:grouped.data.state.length,rollback:true};
+  }finally{active.release();await pool.end();}
+}
+
 export async function auditEvidenceVersion({admin,workerUrl,directory,date}){
   assert.equal((await admin.query('SELECT current_database() AS name')).rows[0].name,'atodotren_transfer');
   const controlDate=shiftDate(date,3),versionDate=shiftDate(date,4),groupedDate=shiftDate(date,5),groupedVersionDate=shiftDate(date,6);
   const control=await ingestMeasure(admin,workerUrl,directory,controlDate,'version-control');
+  const persistenceProbe=await probeGroupedPersistence(admin,workerUrl,controlDate);
   const groupedControl=await ingestMeasure(admin,workerUrl,directory,groupedDate,'version-grouped-control',true);
   assert.equal(groupedControl.evidenceInserted,control.evidenceInserted);
   assert.equal(groupedControl.evidenceRepeated,control.evidenceRepeated);
@@ -243,8 +315,8 @@ export async function auditEvidenceVersion({admin,workerUrl,directory,date}){
     const probe=await probeVersion(admin,versionDate);
     const storage=(await admin.query(`SELECT count(*)::int AS rows,pg_total_relation_size('ingest.audit_evidence_version')::float8 AS bytes
       FROM ingest.audit_evidence_version`)).rows[0];
-    const result={control,candidate,groupedControl,groupedCandidate,reads,probe,storage,
-      scope:'diagnostic statement trigger on existing and bounded grouped raw inserts; no production migration; measures extra WAL, SQL execution and wire bytes; no claim of partition drop or concurrent-writer correctness'};
+    const result={control,candidate,groupedControl,groupedCandidate,reads,probe,storage,persistenceProbe,
+      scope:'diagnostic statement trigger on historical single-row and actual product grouped raw inserts; no production migration; measures extra WAL, SQL execution and wire bytes; no claim of partition drop or concurrent-writer correctness'};
     console.log('CANONICAL_VERSION_STUDY '+JSON.stringify(result));
     return result;
   }finally{await admin.query(uninstallSql);}
