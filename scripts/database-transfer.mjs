@@ -162,10 +162,10 @@ async function writeReport() {
     '',
     '### Canonicalization replay experiment',
     '',
-    '| Variant | DB → client bytes | Client → DB bytes | DataRows | Evidence rows read | CPU ms |',
-    '|---|---:|---:|---:|---:|---:|',
+    '| Variant | DB → client bytes | Client → DB bytes | DataRows | Evidence rows read | Stops written | CPU ms |',
+    '|---|---:|---:|---:|---:|---:|---:|',
     ...Object.entries(canonicalizationStudy?.totals ?? {}).map(([name,t]) =>
-      '| '+[name,t.receivedBytes,t.sentBytes,t.dataRows,t.evidenceRows,Math.round(t.cpuMs)].join(' | ')+' |'),
+      '| '+[name,t.receivedBytes,t.sentBytes,t.dataRows,t.evidenceRows,t.stopRowsWritten,Math.round(t.cpuMs)].join(' | ')+' |'),
     '',
     canonicalizationStudy?.scope ?? 'Canonicalization experiment incomplete.',
     '',
