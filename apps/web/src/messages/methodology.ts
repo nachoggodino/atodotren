@@ -1,6 +1,6 @@
 import type { Lang } from "@/lib/domain/contracts";
 
-interface MethodSection { readonly title: string; readonly paragraphs: readonly string[] }
+interface MethodSection { readonly title: string; readonly paragraphs: readonly string[]; readonly links?: readonly { readonly label: string; readonly href: string }[] }
 interface MethodCopy { readonly kicker: string; readonly title: string; readonly intro: string; readonly sections: readonly MethodSection[] }
 
 export const methodologyCopy: Readonly<Record<Lang, MethodCopy>> = {
@@ -10,6 +10,17 @@ export const methodologyCopy: Readonly<Record<Lang, MethodCopy>> = {
     intro: "Andén Infinito transforma datos públicos de Renfe en una historia acumulada del servicio. Separa lo reportado, lo calculado y lo que sencillamente no puede saberse con la evidencia disponible.",
     sections: [
       { title: "Fuentes", paragraphs: ["Usamos el GTFS estático de Renfe para horarios, recorridos y estaciones, y GTFS-Realtime para actualizaciones de viaje, posiciones de vehículo y alertas. El navegador nunca consulta estas fuentes ni la base de datos directamente: el servidor publica modelos de lectura acotados.", "La salud del feed y la frescura de un tren son conceptos distintos. Un sondeo reciente puede indicar que la fuente está operativa, pero una fila de vehículo antigua no vuelve a ser activa por ello: las vistas en directo solo usan estados frescos del día de servicio actual de Madrid."] },
+      {
+        title: "Datos abiertos y agradecimientos",
+        paragraphs: [
+          "Origen de los datos: Renfe Operadora. Andén Infinito recopila y transforma los horarios y las observaciones que Renfe publica en su portal de datos abiertos. Los indicadores y gráficos son nuestros; este proyecto es independiente de Renfe.",
+          "Gracias a Renfe por la calidad de sus datos y por hacerlos accesibles en formatos abiertos. Animamos a otros servicios públicos a publicar sus datos con la misma transparencia, para que cualquiera pueda consultarlos, contrastarlos y reutilizarlos.",
+        ],
+        links: [
+          { label: "Portal de datos abiertos de Renfe", href: "https://data.renfe.com/es/" },
+          { label: "Condiciones de reutilización", href: "https://data.renfe.com/legal" },
+        ],
+      },
       { title: "Retraso reportado y calculado", paragraphs: ["Renfe puede informar una hora estimada de llegada y/o un retraso en segundos. Cuando existe una hora de llegada correctamente enlazada con el horario, calculamos su desviación y conservamos también el retraso proporcionado por Renfe. Las discrepancias no se borran.", "Consideramos puntual una llegada con retraso de 120 segundos o menos. La puntualidad cuenta cada parada con retraso conocido, incluidas las intermedias, no solo el destino final. Un tren que llega puntual al destino puede haber acumulado varias paradas impuntuales. Las paradas sin retraso conocido no se incluyen en el porcentaje. El sistema conserva segundos enteros y redondea solo para mostrar resultados."] },
       { title: "Retraso acumulado por trayectos", paragraphs: ["La métrica acumulada de portada es por trayecto, no por parada ni por pasajero. Cada trayecto aporta su último retraso utilizable no negativo. Mientras sigue en marcha, una evidencia posterior sustituye a la anterior; al llegar a su última parada, la contribución final queda congelada.", "Si el mismo tren físico inicia otro trayecto, ese nuevo trayecto cuenta por separado. El retraso de trayectos activos usa únicamente trayectos con estado de vehículo fresco; el retraso acumulado de hoy suma las contribuciones finales de trayectos terminados y la contribución más reciente de los que siguen activos. No son minutos-pasajero ni la suma del retraso en cada parada."] },
       { title: "Predicciones, presencia y posición", paragraphs: ["Un retraso propagado desde una parada anterior sirve únicamente como predicción en directo: nunca se convierte en evidencia histórica de una parada posterior. STOPPED_AT se interpreta como presencia observada en la parada en ese instante, no como una hora de llegada exacta.", "El mapa en directo es esquemático. Cuando situamos un tren entre estaciones a partir del estado del feed, lo etiquetamos como posición inferida. No representa coordenadas GPS ni precisión geográfica."] },
@@ -26,6 +37,17 @@ export const methodologyCopy: Readonly<Record<Lang, MethodCopy>> = {
     intro: "Andén Infinito turns Renfe public data into an accumulated record of service performance. It keeps reported, calculated and unknowable facts distinct instead of smoothing those differences away.",
     sections: [
       { title: "Sources", paragraphs: ["We use Renfe static GTFS for timetables, routes and stations, and GTFS-Realtime for trip updates, vehicle positions and alerts. The browser never queries those feeds or PostgreSQL directly: the server exposes bounded read models.", "Feed health and train freshness are separate concepts. A recent successful poll can show that the source is healthy, but it does not make an old vehicle row active: live views only use fresh vehicle states for the current Madrid service date."] },
+      {
+        title: "Open data and acknowledgements",
+        paragraphs: [
+          "Data source: Renfe Operadora. Andén Infinito collects and processes timetables and observations that Renfe publishes on its open data portal. The metrics and charts are ours; this project is independent of Renfe.",
+          "Thank you to Renfe for the quality of its data and for making it accessible in open formats. We encourage other public services to publish their data with the same transparency so anyone can inspect, check and reuse it.",
+        ],
+        links: [
+          { label: "Renfe open data portal", href: "https://data.renfe.com/es/" },
+          { label: "Terms of reuse", href: "https://data.renfe.com/legal" },
+        ],
+      },
       { title: "Reported and calculated delay", paragraphs: ["Renfe may provide an estimated arrival timestamp and/or delay in seconds. When an arrival timestamp can be reliably matched to schedule, we calculate its deviation while preserving Renfe’s provided delay separately. Discrepancies are retained rather than silently reconciled.", "A call is punctual at 120 seconds of delay or less. Punctuality counts each stop with known delay, including intermediate stops, not just the final destination. A train arriving on time at its destination may have been late at several stops. Stops with unknown delay are excluded from the percentage. The system stores integer seconds and rounds only for presentation."] },
       { title: "Accumulated journey delay", paragraphs: ["The landing accumulated-delay metric is journey-based, not stop-based or passenger-based. Each journey contributes its latest usable non-negative delay. While it is running, later evidence replaces the earlier contribution; at the final stop, that journey’s contribution freezes.", "If the same physical train starts another journey, that is a separate contribution. Active-journey delay uses only journeys with a fresh vehicle state; today’s accumulated journey delay combines frozen final contributions from completed journeys with the latest contribution from active journeys. It is neither passenger-minutes nor the sum of delay at every stop."] },
       { title: "Predictions, presence and position", paragraphs: ["Delay propagated from an upstream stop is a live prediction only; it never becomes historical evidence for a later stop. STOPPED_AT is treated as observed presence at a stop at that instant, not an exact arrival timestamp.", "The live map is schematic. When a train is placed between stations from feed state, it is explicitly labelled inferred. It is neither GPS nor a claim of geographic precision."] },

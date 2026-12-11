@@ -57,12 +57,23 @@ test("Explore heatmaps lazy-load and only refetch when their data scope changes"
 test("Explore shares a real PNG file through the native API", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-chromium", "File sharing is exercised through the browser API in one Chromium project.");
   await page.addInitScript(() => {
+    const footerText: string[] = [];
+    const fillText = CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      if (maxWidth === undefined) {
+        fillText.call(this, text, x, y);
+      } else {
+        footerText.push(text);
+        fillText.call(this, text, x, y, maxWidth);
+      }
+    };
     Object.defineProperty(navigator, "canShare", { configurable: true, value: () => true });
     Object.defineProperty(navigator, "share", { configurable: true, value: async (data: ShareData) => {
       const file = data.files?.[0];
       if (!file) throw new Error("Missing shared file");
       const bitmap = await createImageBitmap(file);
       document.body.dataset.sharedHeatmap = `${file.type}:${bitmap.width > 0 && bitmap.height > 0}:${file.name}`;
+      document.body.dataset.sharedHeatmapCredit = footerText.join(" ");
       bitmap.close();
     } });
   });
@@ -72,6 +83,7 @@ test("Explore shares a real PNG file through the native API", async ({ page }, t
   await expect(section.getByTestId("explore-heatmap-grid")).toBeVisible();
   await section.getByRole("button", { name: "Compartir heatmap", exact: true }).click();
   await expect(page.locator("body")).toHaveAttribute("data-shared-heatmap", "image/png:true:anden-infinito-hour-weekday-mean-delay-2026-08-18-2026-08-24.png");
+  await expect(page.locator("body")).toHaveAttribute("data-shared-heatmap-credit", "Andén Infinito · Datos simulados de demostración.");
   await expect(section.getByRole("button", { name: "Compartir heatmap", exact: true })).toBeEnabled();
   await expect(section.getByRole("button", { name: "Descargar PNG", exact: true })).toHaveCount(0);
 });

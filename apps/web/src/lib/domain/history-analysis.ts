@@ -88,6 +88,7 @@ export interface HistoryHeatmapResponse {
   readonly yDimension: HistoryHeatmapDimension;
   readonly lineSlug: string | null;
   readonly direction: DirectionId | null;
+  readonly source?: "renfe" | "fixture";
   readonly cells: readonly HistoryHeatmapCell[];
 }
 
