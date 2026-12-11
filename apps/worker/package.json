@@ -83,6 +83,14 @@
     "./telegram-transport": {
       "types": "./dist/telegram-transport.d.ts",
       "default": "./dist/telegram-transport.js"
+    },
+    "./archive-store": {
+      "types": "./dist/archive-store.d.ts",
+      "default": "./dist/archive-store.js"
+    },
+    "./archive-uploader": {
+      "types": "./dist/archive-uploader.d.ts",
+      "default": "./dist/archive-uploader.js"
     }
   },
   "bin": {
@@ -97,6 +105,7 @@
     "@atodotren/db": "0.0.0",
     "@atodotren/gtfs-realtime": "0.0.0",
     "@atodotren/gtfs-static": "0.0.0",
-    "@atodotren/observability": "0.0.0"
+    "@atodotren/observability": "0.0.0",
+    "@aws-sdk/client-s3": "3.1189.0"
   }
 }
