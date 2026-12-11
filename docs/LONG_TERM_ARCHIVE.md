@@ -29,3 +29,13 @@ Keep releases separate from raw data. A future release can reference a versioned
 ## Cost pilot
 
 7 GB/month is a scenario, not a measured ingest rate. Measure both before and after compression and track operations separately; three source files per hour is only a starting estimate (spill parts, retry and verification increase requests). See [R2 pricing](https://developers.cloudflare.com/r2/pricing/) and [the December 2026 pricing announcement](https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/). Compare the measured monthly forecast against quota. Take a second copy on an independent disk once a restore from the primary archive has been proved.
+
+## Optional Compose overlay
+
+Use the same Compose files and environment file as the currently deployed stack, followed by the archive overlay. The examples below show the repository's base Compose configuration. On a Pi using a managed database, keep the existing managed-database overlay and service selection; do not bring up a new local database just to archive. Provision a real absolute path owned by the worker UID (1000), set `ARCHIVE_HOST_SPOOL_DIR` to it, and verify that it is mounted from the expected filesystem before starting. The overlay refuses to create a missing host path, and the archive spool must **not** point to the existing SQLite spool directory.
+
+```sh
+docker compose --env-file .env -f compose.yaml -f compose.archive.yaml config --quiet
+```
+
+Including the overlay enables local capture for the worker and any new static import. Only the optional `archive-upload` profile starts the uploader; a scoped R2 endpoint, bucket and key must be supplied privately. Capture-only is suitable for a short isolated test, not indefinite operation. To stop creating new captures without discarding the backlog, recreate the producers without the overlay. Keep their normal runtime configuration, and leave the archive filesystem intact while the uploader drains it. Never use `down --volumes` or remove the spool to resolve a backlog.

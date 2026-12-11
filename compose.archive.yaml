@@ -1,0 +1,47 @@
+# Optional overlay. Never include it in production until a private restore
+# and a Pi disk/RSS pilot have passed. Use a pre-provisioned archive SSD path.
+x-archive-capture-env: &archive-capture-env
+  ARCHIVE_SPOOL_PATH: /archive
+  ARCHIVE_SPOOL_MAX_BYTES: ${ARCHIVE_SPOOL_MAX_BYTES:-4294967296}
+  ARCHIVE_SPOOL_MIN_FREE_BYTES: ${ARCHIVE_SPOOL_MIN_FREE_BYTES:-536870912}
+
+x-archive-mount: &archive-mount
+  type: bind
+  source: ${ARCHIVE_HOST_SPOOL_DIR:?Set ARCHIVE_HOST_SPOOL_DIR to a pre-provisioned absolute SSD path}
+  target: /archive
+  bind:
+    create_host_path: false
+
+services:
+  static-import:
+    environment: *archive-capture-env
+    volumes:
+      - *archive-mount
+
+  worker:
+    environment: *archive-capture-env
+    volumes:
+      - *archive-mount
+
+  archive:
+    profiles: [archive-upload]
+    image: atodotren-worker:milestone-5
+    entrypoint: ["node", "apps/worker/dist/archive-cli.js"]
+    command: []
+    environment:
+      ARCHIVE_SPOOL_PATH: /archive
+      ARCHIVE_R2_ENDPOINT: ${ARCHIVE_R2_ENDPOINT:-}
+      ARCHIVE_R2_BUCKET: ${ARCHIVE_R2_BUCKET:-}
+      ARCHIVE_R2_ACCESS_KEY_ID: ${ARCHIVE_R2_ACCESS_KEY_ID:-}
+      ARCHIVE_R2_SECRET_ACCESS_KEY: ${ARCHIVE_R2_SECRET_ACCESS_KEY:-}
+      ARCHIVE_POLL_MS: ${ARCHIVE_POLL_MS:-30000}
+      ARCHIVE_SETTLE_MS: ${ARCHIVE_SETTLE_MS:-90000}
+    volumes:
+      - *archive-mount
+    healthcheck:
+      test: ["CMD", "node", "apps/worker/dist/archive-cli.js", "--healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    restart: unless-stopped
