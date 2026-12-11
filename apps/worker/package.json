@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./archive-spool": {
+      "types": "./dist/archive-spool.d.ts",
+      "default": "./dist/archive-spool.js"
+    },
     "./dispatcher": {
       "types": "./dist/dispatcher.d.ts",
       "default": "./dist/dispatcher.js"

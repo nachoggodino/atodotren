@@ -54,6 +54,22 @@ export async function importStaticFeed(options: ImportStaticOptions): Promise<St
       );
     }
     const active = await readActiveFeed(options.pool, mapping.networkSlug);
+    const archive = options.source.kind === 'http' ? options.archive : undefined;
+    const hasArchivedVersion = async (url: string, sha256: string): Promise<boolean> => {
+      try {
+        return archive?.hasVersion(url, sha256) ?? true;
+      } catch (error) {
+        await archive?.onError(error).catch(() => undefined);
+        return false;
+      }
+    };
+    const archiveAttempt: NonNullable<ImportStaticOptions['archive']>['capture'] = async (attempt) => {
+      try {
+        await archive?.capture(attempt);
+      } catch (error) {
+        await archive?.onError(error).catch(() => undefined);
+      }
+    };
     const acquisitionStarted = performance.now();
     try {
       acquired = await acquireStaticArchive({
@@ -61,13 +77,27 @@ export async function importStaticFeed(options: ImportStaticOptions): Promise<St
         temporaryDirectory,
         limits,
         ...(active === undefined ? {} : { active }),
-        forceRecheck: options.forceRecheck ?? false,
+        forceRecheck: (options.forceRecheck ?? false) ||
+          (archive !== undefined && active !== undefined && !(await hasArchivedVersion(active.sourceUrl, active.sha256))),
         ...(options.signal === undefined ? {} : { signal: options.signal }),
       });
+    } catch (error) {
+      if (archive !== undefined && options.source.kind === 'http') {
+        const staticError = failure(error);
+        const status = staticError.details.status;
+        await archiveAttempt({
+          url: options.source.url, observedAt: new Date(), error: staticError.code,
+          ...(typeof status === 'number' ? { httpStatus: status } : {}),
+        });
+      }
+      throw error;
     } finally {
       timings.acquisition = Math.round(performance.now() - acquisitionStarted);
     }
     if (acquired.kind === 'unchanged') {
+      if (archive !== undefined && options.source.kind === 'http') {
+        await archiveAttempt({ url: options.source.url, observedAt: new Date(), httpStatus: 304 });
+      }
       if (active === undefined) {
         throw new StaticImportError(
           'http',
@@ -96,6 +126,12 @@ export async function importStaticFeed(options: ImportStaticOptions): Promise<St
         timingsMs: timings,
         totalDurationMs: Math.round(performance.now() - started),
       };
+    }
+    if (archive !== undefined && acquired.sourceKind === 'http' && !(await hasArchivedVersion(acquired.sourceUrl, acquired.checksum))) {
+      await archiveAttempt({
+        url: acquired.sourceUrl, observedAt: new Date(), httpStatus: 200,
+        result: { path: acquired.path, bytes: acquired.archiveBytes, sha256: acquired.checksum },
+      });
     }
     if (active?.sha256 === acquired.checksum) {
       return {

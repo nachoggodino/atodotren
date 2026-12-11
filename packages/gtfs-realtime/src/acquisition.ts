@@ -8,6 +8,7 @@ export interface FeedEndpoint {
 
 export interface AcquiredFeed {
   readonly body: Uint8Array;
+  readonly observedAt: Date;
   readonly status: number;
   readonly responseBytes: number;
   readonly durationMs: number;
@@ -36,6 +37,16 @@ export class FeedAcquisitionError extends Error {
   }
 }
 
+export interface FeedAttempt {
+  readonly kind: FeedKind;
+  readonly url: string;
+  readonly observedAt: Date;
+  readonly attempt: number;
+  readonly httpStatus?: number;
+  readonly body?: Uint8Array;
+  readonly error?: FeedAcquisitionError['code'];
+}
+
 export interface AcquireOptions {
   readonly timeoutMs: number;
   readonly maxResponseBytes: number;
@@ -43,11 +54,15 @@ export interface AcquireOptions {
   readonly fetchImplementation?: typeof fetch;
   readonly sleep?: (milliseconds: number) => Promise<void>;
   readonly random?: () => number;
+  readonly now?: () => Date;
+  readonly onAttempt?: (attempt: FeedAttempt) => Promise<void>;
+  readonly onArchiveError?: (error: unknown) => Promise<void>;
 }
 
 async function boundedBody(response: Response, maximum: number): Promise<Uint8Array> {
   const declared = Number(response.headers.get('content-length'));
   if (Number.isFinite(declared) && declared > maximum) {
+    void response.body?.cancel().catch(() => undefined);
     throw new FeedAcquisitionError({
       code: 'response_too_large', message: 'Declared feed response exceeds configured limit',
       status: response.status, attempts: 1, durationMs: 0,
@@ -93,6 +108,7 @@ export async function acquireFeed(endpoint: FeedEndpoint, options: AcquireOption
   const fetchImplementation = options.fetchImplementation ?? fetch;
   const sleep = options.sleep ?? wait;
   const random = options.random ?? Math.random;
+  const now = options.now ?? (() => new Date());
   let attempt = 0;
   while (attempt < 2) {
     attempt += 1;
@@ -100,11 +116,26 @@ export async function acquireFeed(endpoint: FeedEndpoint, options: AcquireOption
     const signal = options.signal === undefined
       ? timeoutSignal
       : AbortSignal.any([options.signal, timeoutSignal]);
+    let httpStatus: number | undefined;
+    const report = async (result: Pick<FeedAttempt, 'body' | 'error'>, observedAt = now()): Promise<void> => {
+      if (options.onAttempt === undefined) return;
+      try {
+        await options.onAttempt({
+          kind: endpoint.kind, url: endpoint.url, observedAt, attempt,
+          ...(httpStatus === undefined ? {} : { httpStatus }), ...result,
+        });
+      } catch (error) {
+        // Observability must not add retries or turn an available feed into a failed poll.
+        await options.onArchiveError?.(error).catch(() => undefined);
+      }
+    };
     try {
       const response = await fetchImplementation(endpoint.url, {
         signal,
         headers: { accept: 'application/x-protobuf, application/octet-stream' },
       });
+      httpStatus = response.status;
+      if (!response.ok) void response.body?.cancel().catch(() => undefined);
       if (response.status >= 400 && response.status < 500) {
         throw new FeedAcquisitionError({
           code: 'http_4xx', message: `Feed returned HTTP ${response.status}`,
@@ -113,6 +144,7 @@ export async function acquireFeed(endpoint: FeedEndpoint, options: AcquireOption
       }
       if (response.status >= 500) {
         if (attempt < 2) {
+          if (options.onAttempt !== undefined) await report({ error: 'http_5xx' });
           await sleep(3_000 + Math.floor(random() * 2_001));
           continue;
         }
@@ -139,13 +171,17 @@ export async function acquireFeed(endpoint: FeedEndpoint, options: AcquireOption
         }
         throw error;
       }
-      return {
-        body, status: response.status, responseBytes: body.byteLength,
-        durationMs: Math.round(performance.now() - started), attempts: attempt,
-      };
+      const observedAt = now();
+      const durationMs = Math.round(performance.now() - started);
+      if (options.onAttempt !== undefined) await report({ body }, observedAt);
+      return { body, observedAt, status: response.status, responseBytes: body.byteLength, durationMs, attempts: attempt };
     } catch (error) {
-      if (error instanceof FeedAcquisitionError) throw error;
+      if (error instanceof FeedAcquisitionError) {
+        if (options.onAttempt !== undefined) await report({ error: error.code });
+        throw error;
+      }
       const timedOut = timeoutSignal.aborted && !(options.signal?.aborted ?? false);
+      if (options.onAttempt !== undefined) await report({ error: timedOut ? 'timeout' : 'network_error' });
       if (attempt < 2 && !(options.signal?.aborted ?? false)) {
         await sleep(3_000 + Math.floor(random() * 2_001));
         continue;
