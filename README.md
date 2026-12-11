@@ -191,8 +191,8 @@ The frontend extends, rather than replaces, the existing gates:
 - repository whitespace/credential/migration immutability contract;
 - worker strict typecheck, lint and unit tests;
 - web strict typecheck, lint, unit tests and Next production build;
-- PostgreSQL 16.14 and 18.4 worker contracts;
-- PostgreSQL 16.14 and 18.4 public-web role/query/permission contracts;
+- PostgreSQL 16.16 and 18.7 worker contracts;
+- PostgreSQL 16.16 and 18.7 public-web role/query/permission contracts;
 - Playwright fixture smoke on desktop and mobile Chromium;
 - Spanish/English, light/dark, reduced-motion, keyboard and accessibility smoke;
 - bounded offline cached/no-cache scenarios;

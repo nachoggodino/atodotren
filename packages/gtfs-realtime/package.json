@@ -14,12 +14,12 @@
   },
   "dependencies": {
     "@atodotren/observability": "0.0.0",
-    "gtfs-realtime-bindings": "2.2.0",
-    "nodemailer": "9.0.5",
-    "pg": "8.23.0"
+    "gtfs-realtime-bindings": "3.0.0",
+    "nodemailer": "10.6.6",
+    "pg": "8.23.1"
   },
   "devDependencies": {
-    "@types/nodemailer": "8.0.1",
-    "@types/pg": "8.21.0"
+    "@types/nodemailer": "8.0.2",
+    "@types/pg": "8.23.1"
   }
 }

@@ -8,15 +8,17 @@ fail() {
   failed=1
 }
 
+# Resolve the list before consuming it so a failed scan cannot pass silently.
+forbidden_names="$(find tests apps/web/tests -type f \( \
+  -name 'milestone*.test.ts' -o -name 'milestone*.spec.ts' -o \
+  -name '*corrections.test.ts' -o -name '*corrections.spec.ts' -o \
+  -name 'misc*.test.ts' -o -name 'misc*.spec.ts' -o \
+  -name 'regression*.test.ts' -o -name 'regression*.spec.ts' \
+\) -print)"
 while IFS= read -r path; do
   [[ -z "$path" ]] && continue
   fail "chronological/catch-all test filename is forbidden: ${path}"
-done < <(find tests apps/web/tests -type f \(
-  -name 'milestone*.test.ts' -o -name 'milestone*.spec.ts' -o
-  -name '*corrections.test.ts' -o -name '*corrections.spec.ts' -o
-  -name 'misc*.test.ts' -o -name 'misc*.spec.ts' -o
-  -name 'regression*.test.ts' -o -name 'regression*.spec.ts'
-\) -print)
+done <<< "$forbidden_names"
 
 browser_forbidden='\.toHaveCSS\(|\.toHaveClass\(|boundingBox\(|getComputedStyle\('
 if matches="$(grep -RInE --include='*.spec.ts' "$browser_forbidden" apps/web/tests/e2e || true)"; [[ -n "$matches" ]]; then

@@ -8,7 +8,7 @@ import { formatDelay } from "@/lib/domain/format";
 import type { HistoryAnalysisContext, HistoryHeatmapCell, HistoryHeatmapMetric, HistoryHeatmapResponse, HistoryHeatmapType } from "@/lib/domain/history-analysis";
 import { historyHeatmapTypeRequiresLine, historyHeatmapTypeUsesSegments, historyHeatmapTypesForContext } from "@/lib/domain/history-analysis";
 import { MADRID_LINES } from "@/lib/domain/network";
-import { historyAnalysisCopy } from "./history-analysis-copy";
+import { heatmapExportCredit, historyAnalysisCopy } from "./history-analysis-copy";
 import { createHeatmapPng, downloadHeatmapPng, canShareHeatmapPng } from "./heatmap-export";
 
 interface HeatmapConfig {
@@ -292,7 +292,7 @@ export function HistoryHeatmaps({
       ];
       // Let the loading icon paint before doing the canvas work.
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
-      const file = await createHeatmapPng(grid, new Set(data.cells.map((cell) => cell.x)).size, title, metadata, `anden-infinito-${data.type}-${metric}-${filters.from}-${filters.to}.png`);
+      const file = await createHeatmapPng(grid, new Set(data.cells.map((cell) => cell.x)).size, title, metadata, heatmapExportCredit(lang, data.source), `anden-infinito-${data.type}-${metric}-${filters.from}-${filters.to}.png`);
       await shareFile(file);
     } catch {
       setExportError(true);

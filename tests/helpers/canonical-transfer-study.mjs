@@ -363,7 +363,19 @@ async function probeProductVersions(admin,date) {
 
 export async function auditCanonicalization({admin,workerUrl,directory,date}) {
   assert.equal((await admin.query('SELECT current_database() AS name')).rows[0].name,'atodotren_transfer');
-  const testDate=shiftDate(date,1);
+  // Earlier scenarios own the UTC date and its previous date, plus the real
+  // Madrid date for the web snapshot. Near midnight in Madrid that snapshot
+  // is already tomorrow in UTC. Reserve UTC+2 through UTC+7, all within the
+  // production partition creation window, for the six canonical workloads.
+  const studyBaseDate=shiftDate(date,1);
+  const testDate=shiftDate(studyBaseDate,1);
+  const lastDate=shiftDate(studyBaseDate,6);
+  const {rows:[occupied]}=await admin.query(`SELECT
+    EXISTS (SELECT 1 FROM core.journey WHERE service_date BETWEEN $1::date AND $2::date) AS journeys,
+    EXISTS (SELECT 1 FROM ingest.stop_evidence WHERE service_date BETWEEN $1::date AND $2::date) AS evidence`,
+  [testDate,lastDate]);
+  assert.deepEqual(occupied,{journeys:false,evidence:false},
+    'Canonical fixture dates must be isolated from previously seeded transfer scenarios');
   const seed=new Pool({connectionString:workerUrl,ssl:false,max:2});
   const workload=prepareFeeds({date:testDate,scenario:'running',trains:12,count:24});
   const variants=[];
@@ -444,10 +456,10 @@ export async function auditCanonicalization({admin,workerUrl,directory,date}) {
     assert.ok(evicted.misses>0&&evicted.peakEntries<=4);
     const boundedReplay={additionalEvidence,pageSize:128,cacheByteLimit:1048576,samples:bounded.samples};
     console.log('CANONICAL_BOUNDED_TOTAL '+JSON.stringify(boundedReplay));
-    const memory=await isolatedMemoryStudy({admin,workerUrl,directory,date:shiftDate(date,2),seed});
+    const memory=await isolatedMemoryStudy({admin,workerUrl,directory,date:shiftDate(studyBaseDate,2),seed});
     const productConcurrency=await probeProductVersions(admin,testDate);
     console.log('CANONICAL_PRODUCT_CONCURRENCY '+JSON.stringify(productConcurrency));
-    const versionStudy=await auditEvidenceVersion({admin,workerUrl,directory,date});
+    const versionStudy=await auditEvidenceVersion({admin,workerUrl,directory,date:studyBaseDate});
     const report={version:6,productConcurrency,versionStudy,memory,boundedReplay,testDate,cycles:24,trains:12,semanticEquality:true,scope:'forced replay; every variant starts from identical canonical rows via disposable outer transactions and savepoints; compares revisions and logical state excluding updated_at; includes skip and cancellation; no live concurrency; checkpoint caches raw rows and replays all of them',samples,totals};
     console.log('CANONICAL_EXPERIMENT_TOTAL '+JSON.stringify({totals,rounds:samples.length,semanticEquality:true}));
     return report;

@@ -112,8 +112,11 @@ export async function getHistoryHeatmap(request: HistoryHeatmapRequest, scenario
   const safeFilters = boundedDateRange(request.filters);
   const safeRequest: HistoryHeatmapRequest = { ...request, filters: safeFilters };
   const adapter = await getDataAdapter(scenario);
-  return getCached(cacheKey(["history-analysis", "heatmap", scenarioKey(scenario), safeRequest]), cacheSecondsForHistory(safeFilters), () =>
-    adapter.historyHeatmap === undefined ? Promise.resolve(fixtureHistoryHeatmap(safeRequest)) : adapter.historyHeatmap(safeRequest));
+  const { historyHeatmap } = adapter;
+  const data = await getCached(cacheKey(["history-analysis", "heatmap", scenarioKey(scenario), safeRequest]), cacheSecondsForHistory(safeFilters), () =>
+    historyHeatmap === undefined ? Promise.resolve(fixtureHistoryHeatmap(safeRequest)) : historyHeatmap.call(adapter, safeRequest));
+  // Classify the adapter separately from the cached payload so older cache entries still have accurate attribution.
+  return { ...data, source: historyHeatmap === undefined ? "fixture" : "renfe" };
 }
 
 export async function getLineDirections(slug: string, scenario?: string) {

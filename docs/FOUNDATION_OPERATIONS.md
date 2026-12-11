@@ -53,7 +53,7 @@ disk space. PostgreSQL unavailability is nonblocking only when no primary stack 
 an unreachable URL for a healthy primary stack fails. Less than 10 GiB free
 is a warning and less than 2 GiB is a blocking failure.
 
-Start only the pinned primary stock PostgreSQL 18.4 container:
+Start only the pinned primary stock PostgreSQL 18.7 container:
 
 ```sh
 docker compose --env-file .env up -d --wait postgres
@@ -574,7 +574,7 @@ Run the complete supported-major contract in isolated disposable containers:
 npm run test:postgres:matrix
 ```
 
-Atodotren supports PostgreSQL 16 through 18. CI pins the current patch images `postgres:16.14-bookworm` (minimum) and `postgres:18.4-bookworm` (primary). A future managed provider's exact PostgreSQL major must pass this same contract suite before any migration is allowed.
+Atodotren supports PostgreSQL 16 through 18. CI pins the current patch images `postgres:16.16-bookworm` (minimum) and `postgres:18.7-bookworm` (primary). A future managed provider's exact PostgreSQL major must pass this same contract suite before any migration is allowed.
 
 ## Container and Compose
 
@@ -906,7 +906,7 @@ metric paths. Set `TELEGRAM_OPERATIONS_ENABLED=false` and stop/remove only `tele
 disable the service safely; ingestion remains independent.
 
 This implementation phase is verified only by GitHub Actions with fake Telegram, fixture
-feeds and disposable PostgreSQL 16.14/18.4. Local/Pi deployment, BotFather setup, real
+feeds and disposable PostgreSQL 16.16/18.7. Local/Pi deployment, BotFather setup, real
 Telegram delivery, real Renfe operation, host-mount validation, PNG renderer selection and
 the two-week evidence pilot are intentionally deferred. A green CI run means ready for the
 next local/Pi acceptance phase, not that Milestone 5 or the pilot is accepted.

@@ -25,7 +25,16 @@ export default async function MethodologyPage({ params }: { readonly params: Pro
         {copy.sections.map((section) => (
           <section className="grid gap-4 py-8 sm:grid-cols-[13rem_1fr]" key={section.title}>
             <h2 className="text-lg font-black">{section.title}</h2>
-            <div className="space-y-4">{section.paragraphs.map((paragraph) => <p className="leading-7 text-muted" key={paragraph}>{paragraph}</p>)}</div>
+            <div className="space-y-4">
+              {section.paragraphs.map((paragraph) => <p className="leading-7 text-muted" key={paragraph}>{paragraph}</p>)}
+              {section.links === undefined ? null : (
+                <ul className="flex flex-wrap gap-x-4 gap-y-2">
+                  {section.links.map(({ href, label }) => (
+                    <li key={href}><a className="font-medium text-foreground underline underline-offset-4" href={href}>{label}</a></li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </section>
         ))}
       </div>

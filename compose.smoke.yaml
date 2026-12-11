@@ -13,7 +13,7 @@ services:
     restart: "no"
 
   fake-telegram:
-    image: node:24.15.0-bookworm-slim
+    image: node:24.24.0-bookworm-slim
     command: ["node", "/fixtures/fake-telegram-server.mjs"]
     environment:
       FAKE_TELEGRAM_PORT: 4020

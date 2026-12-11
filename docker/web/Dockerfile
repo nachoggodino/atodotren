@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM --platform=$BUILDPLATFORM node:24.15.0-bookworm-slim AS dependencies
+FROM --platform=$BUILDPLATFORM node:24.24.0-bookworm-slim AS dependencies
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY apps/web/package.json apps/web/package.json
@@ -16,7 +16,7 @@ FROM dependencies AS build
 COPY apps/web apps/web
 RUN NEXT_BUILD_TARGET=standalone npm run build --workspace @atodotren/web
 
-FROM node:24.15.0-bookworm-slim AS runtime
+FROM node:24.24.0-bookworm-slim AS runtime
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0

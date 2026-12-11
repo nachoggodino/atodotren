@@ -1,5 +1,5 @@
 import type { Lang } from "@/lib/domain/contracts";
-import type { HistoryHeatmapMetric, HistoryHeatmapType } from "@/lib/domain/history-analysis";
+import type { HistoryHeatmapMetric, HistoryHeatmapResponse, HistoryHeatmapType } from "@/lib/domain/history-analysis";
 
 const copy = {
   es: {
@@ -9,6 +9,9 @@ const copy = {
     exporting: "Generando PNG",
     exportError: "No se pudo compartir el PNG. Inténtalo de nuevo.",
     exportMissing: "Sin datos o muestras insuficientes",
+    exportCredit: "Datos recopilados por Andén Infinito a partir de Renfe Cercanías.",
+    exportFixtureCredit: "Andén Infinito · Datos simulados de demostración.",
+    exportUnknownCredit: "Andén Infinito · Fuente no confirmada.",
     dimensions: { hour: "Hora", weekday: "Día de la semana", station: "Estación", line: "Línea", segment: "Tramo" },
     exportMetrics: { punctuality: "Puntualidad", "mean-delay": "Retraso medio", "median-delay": "Retraso mediano", "cancellation-rate": "Tasa de cancelación", coverage: "Cobertura", "added-delay": "Retraso añadido" },
     apply: "Aplicar",
@@ -58,6 +61,9 @@ const copy = {
     exporting: "Generating PNG",
     exportError: "The PNG could not be shared. Try again.",
     exportMissing: "No data or insufficient samples",
+    exportCredit: "Data collected by Andén Infinito from Renfe Cercanías.",
+    exportFixtureCredit: "Andén Infinito · Simulated demo data.",
+    exportUnknownCredit: "Andén Infinito · Source not confirmed.",
     dimensions: { hour: "Hour", weekday: "Day of week", station: "Station", line: "Line", segment: "Segment" },
     exportMetrics: { punctuality: "Punctuality", "mean-delay": "Mean delay", "median-delay": "Median delay", "cancellation-rate": "Cancellation rate", coverage: "Coverage", "added-delay": "Added delay" },
     apply: "Apply",
@@ -104,6 +110,13 @@ const copy = {
 
 export function historyAnalysisCopy(lang: Lang) {
   return copy[lang];
+}
+
+export function heatmapExportCredit(lang: Lang, source: HistoryHeatmapResponse["source"]): string {
+  const labels = historyAnalysisCopy(lang);
+  if (source === "renfe") return labels.exportCredit;
+  if (source === "fixture") return labels.exportFixtureCredit;
+  return labels.exportUnknownCredit;
 }
 
 export function formatHistorySampleCount(count: number, lang: Lang): string {

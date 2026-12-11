@@ -24,7 +24,7 @@ docker run --detach --name "$container" \
   --health-cmd 'pg_isready -h 127.0.0.1 -U postgres -d atodotren_audit' \
   --health-interval 1s --health-timeout 5s --health-retries 60 \
   --volume "$PWD/docker/postgres/init/001-runtime-roles.sh:/docker-entrypoint-initdb.d/001-runtime-roles.sh:ro" \
-  postgres:18.4-bookworm >/dev/null
+  postgres:18.7-bookworm >/dev/null
 
 for attempt in {1..90}; do
   health="$(docker inspect --format '{{.State.Health.Status}}' "$container")"

@@ -379,7 +379,7 @@ export async function auditEvidenceVersion({admin,workerUrl,directory,date}){
     const shortPrefix=await measureIndexedPrefix(admin,workerUrl,groupedVersionDate);
     await growReplayHistory(admin,groupedVersionDate,120,300);
     const longPrefix=await measureIndexedPrefix(admin,workerUrl,groupedVersionDate);
-    const concurrency=await probeConcurrentVersions({admin,date:groupedVersionDate,versionSql,identitySql,shiftDate});
+    const concurrency=await probeConcurrentVersions({admin,date:groupedVersionDate,versionSql,identitySql});
     const storage=(await admin.query(`SELECT count(*)::int AS rows,pg_total_relation_size('ingest.audit_evidence_version')::float8 AS bytes
       FROM ingest.audit_evidence_version`)).rows[0];
     const result={control,candidate,groupedControl,groupedCandidate,reads,probe,storage,persistenceProbe,concurrency,shortPrefix,longPrefix,

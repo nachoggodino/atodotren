@@ -4,7 +4,7 @@ import { Pool } from 'pg';
 
 // Reader and writers use distinct connections and real commits. No production
 // schema changes: the ledger and this fixture exist only in the transfer audit.
-export async function probeConcurrentVersions({admin,date,versionSql,identitySql,shiftDate}) {
+export async function probeConcurrentVersions({admin,date,versionSql,identitySql}) {
   const url=new URL(process.env.TEST_ADMIN_DATABASE_URL??'');
   assert.ok(['127.0.0.1','localhost'].includes(url.hostname));
   assert.equal(url.pathname,'/atodotren_transfer');
@@ -78,10 +78,23 @@ export async function probeConcurrentVersions({admin,date,versionSql,identitySql
     // The existing retention function drops a child under parent ACCESS
     // EXCLUSIVE. Reproduce that lock/drop shape on a disposable empty child.
     // Parent readers must take ACCESS SHARE *before* validating catalog identity.
-    const extraDate=shiftDate(date,1);
+    // These are capture-date partitions, independent of the GTFS service
+    // date. The web fixture uses real UTC capture time even after midnight
+    // in Madrid. Choose a future, empty child within the production guard;
+    // prefer the day after the study fixture when it fits.
+    const extraDate=(await admin.query(`
+      SELECT day::text AS date
+      FROM (SELECT CURRENT_DATE + n AS day FROM generate_series(1,7) n) days
+      WHERE NOT EXISTS (
+        SELECT 1 FROM ingest.stop_evidence
+        WHERE captured_at >= day::timestamptz AND captured_at < (day + 1)::timestamptz
+      )
+      ORDER BY (day = $1::date + 1) DESC, day DESC
+      LIMIT 1
+    `,[date])).rows[0]?.date;
+    assert.ok(extraDate,'The disposable retention probe requires an empty future capture partition');
     const child='stop_evidence_'+extraDate.replaceAll('-','');
     assert.match(child,/^stop_evidence_\d{8}$/);
-    // This date was precreated by the audit, but has no observations.
     await admin.query('SELECT ingest.ensure_realtime_partitions($1::date)',[extraDate]);
     assert.equal(Number((await admin.query('SELECT count(*) AS n FROM ingest.'+child)).rows[0].n),0);
     const oldIdentity=await identity(admin);
