@@ -39,3 +39,7 @@ docker compose --env-file .env -f compose.yaml -f compose.archive.yaml config --
 ```
 
 Including the overlay enables local capture for the worker and any new static import. Only the optional `archive-upload` profile starts the uploader; a scoped R2 endpoint, bucket and key must be supplied privately. Capture-only is suitable for a short isolated test, not indefinite operation. To stop creating new captures without discarding the backlog, recreate the producers without the overlay. Keep their normal runtime configuration, and leave the archive filesystem intact while the uploader drains it. Never use `down --volumes` or remove the spool to resolve a backlog.
+
+Set `TELEGRAM_ARCHIVE_MONITOR_PATH=/archive` only if the archive uploader is expected to run. The existing private bot then reads archive status and reports missing heartbeat, overdue backlog, integrity/upload errors, or rejected captures. The archive monitor does not issue Renfe requests and receives no R2 credentials. A recovery clears the current alert, not the historical coverage gap.
+
+Allow at least 70 MiB for one uploader bundle in addition to the logical capture budget, the configured free-space floor, SQLite overhead, and normal host/storage headroom. The defaults are initial limits, not a basis for a retention guarantee.

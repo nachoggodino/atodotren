@@ -23,6 +23,14 @@ services:
     volumes:
       - *archive-mount
 
+  telegram-ops:
+    environment:
+      # Use /archive only when the uploader is expected to be running.
+      TELEGRAM_ARCHIVE_MONITOR_PATH: ${TELEGRAM_ARCHIVE_MONITOR_PATH:-}
+    volumes:
+      - <<: *archive-mount
+        read_only: true
+
   archive:
     profiles: [archive-upload]
     image: atodotren-worker:milestone-5

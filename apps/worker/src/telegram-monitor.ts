@@ -1,3 +1,4 @@
+import { collectArchiveObservations } from './archive-monitor.js';
 import type { Measurement, ResourceCollector } from './resources.js';
 import type { ReportingService } from './reporting-service.js';
 import type { TelegramOperationsConfig } from './telegram-config.js';
@@ -85,10 +86,11 @@ export class TelegramOperationalMonitor {
       this.#postgresAlertSent = false;
     }
 
-    const [sample, staticAge, durableAge] = await Promise.all([
+    const [sample, staticAge, durableAge, archive] = await Promise.all([
       this.#resources.collect(),
       this.#staticAgeDays(now),
       this.#durableIngestionAgeMs(now),
+      this.#config.archiveMonitorPath === undefined ? [] : collectArchiveObservations(this.#config.archiveMonitorPath, now),
     ]);
     await this.#state.recordResourceSample(sample, now);
     await Promise.all([
@@ -143,6 +145,17 @@ export class TelegramOperationalMonitor {
         now,
         signal,
       }),
+      ...archive.map((observation) => this.#observeValue({
+        key: observation.key,
+        value: null,
+        active: observation.active,
+        critical: true,
+        criticalAfterMs: observation.key === 'archive.unavailable' ? 120_000 : 0,
+        title: observation.detail,
+        incidentDetail: observation.detail,
+        now,
+        signal,
+      })),
     ]);
   }
 
@@ -215,6 +228,7 @@ export class TelegramOperationalMonitor {
     readonly critical: boolean;
     readonly criticalAfterMs: number;
     readonly title: string;
+    readonly incidentDetail?: string;
     readonly now: Date;
     readonly signal: AbortSignal | undefined;
   }): Promise<void> {
@@ -232,7 +246,7 @@ export class TelegramOperationalMonitor {
       await this.#deliverOnce({
         key: `monitor:recovery:${episode}`,
         type: 'monitor_recovery',
-        text: formatTelegramIncident({ active: false, key: options.key, openedAt: row.opened_at, recoveredAt: row.recovered_at, detail: `${options.title} has recovered.` }),
+        text: formatTelegramIncident({ active: false, key: options.key, openedAt: row.opened_at, recoveredAt: row.recovered_at, detail: options.incidentDetail === undefined ? `${options.title} has recovered.` : 'Archive monitoring condition has cleared.' }),
         now: options.now,
         signal: options.signal,
       });
@@ -258,7 +272,7 @@ export class TelegramOperationalMonitor {
     await this.#deliverOnce({
       key: `monitor:active:${episodeKey(row)}`,
       type: 'monitor_active',
-      text: formatTelegramIncident({ active: true, key: options.key, openedAt: row.opened_at, observations: row.consecutive_count, detail: `${options.title}. Current measured value: ${rendered}.` }),
+      text: formatTelegramIncident({ active: true, key: options.key, openedAt: row.opened_at, observations: row.consecutive_count, detail: options.incidentDetail ?? `${options.title}. Current measured value: ${rendered}.` }),
       now: options.now,
       signal: options.signal,
     });

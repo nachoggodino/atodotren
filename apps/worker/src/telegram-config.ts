@@ -29,6 +29,7 @@ export interface TelegramOperationsConfig {
     readonly diskCriticalRatio: number;
     readonly staticAgeDays: number;
   };
+  readonly archiveMonitorPath?: string;
   readonly hostMetrics: {
     readonly enabled: boolean;
     readonly procPath?: string;
@@ -199,6 +200,10 @@ export function loadTelegramOperationsConfig(environment: Environment = process.
   if (hostEnabled && (procPath === undefined || rootPath === undefined)) {
     issues.push('Host metrics mode requires TELEGRAM_HOST_PROC_PATH and TELEGRAM_HOST_ROOT_PATH read-only mounts');
   }
+  const archiveMonitorPath = environment.TELEGRAM_ARCHIVE_MONITOR_PATH?.trim() || undefined;
+  if (archiveMonitorPath !== undefined && !archiveMonitorPath.startsWith('/')) {
+    issues.push('TELEGRAM_ARCHIVE_MONITOR_PATH must be an absolute path');
+  }
   if (issues.length > 0) throw new ConfigError(issues);
   return {
     enabled,
@@ -217,6 +222,7 @@ export function loadTelegramOperationsConfig(environment: Environment = process.
     callbackTtlMs,
     deliveryRetentionDays,
     thresholds,
+    ...(archiveMonitorPath === undefined ? {} : { archiveMonitorPath }),
     hostMetrics: {
       enabled: hostEnabled,
       ...(procPath === undefined ? {} : { procPath }),

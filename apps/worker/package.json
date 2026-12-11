@@ -8,6 +8,10 @@
       "types": "./dist/archive-spool.d.ts",
       "default": "./dist/archive-spool.js"
     },
+    "./archive-monitor": {
+      "types": "./dist/archive-monitor.d.ts",
+      "default": "./dist/archive-monitor.js"
+    },
     "./dispatcher": {
       "types": "./dist/dispatcher.d.ts",
       "default": "./dist/dispatcher.js"

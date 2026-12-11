@@ -244,3 +244,7 @@ Once source evidence is pruned, replaying or repairing that historical
 journey from the original observations is no longer possible. Coverage and
 missing-evidence distinctions remain part of the public read model. Blocked
 partitions are retained and listed in the ordinary maintenance log.
+
+## Private historical archive (opt-in)
+
+See [the long-term archive runbook](docs/LONG_TERM_ARCHIVE.md) for private Renfe capture, storage and recovery. The normal worker and web deployment do not enable the archive.
