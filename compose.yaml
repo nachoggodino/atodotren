@@ -2,7 +2,7 @@ name: atodotren
 
 services:
   postgres:
-    image: postgres:18.4-bookworm
+    image: postgres:18.7-bookworm
     environment:
       POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
 
   role-bootstrap:
-    image: postgres:18.4-bookworm
+    image: postgres:18.7-bookworm
     entrypoint: ["/usr/local/bin/atodotren-role-bootstrap"]
     environment:
       PGHOST: postgres

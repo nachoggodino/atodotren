@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1.7
-FROM --platform=$BUILDPLATFORM node:24.15.0-bookworm-slim AS build-dependencies
+FROM --platform=$BUILDPLATFORM node:24.24.0-bookworm-slim AS build-dependencies
 
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -27,7 +27,7 @@ RUN npm run build
 # This stage intentionally runs on TARGETPLATFORM. Native install scripts and
 # compiled addons (including the future SQLite spool dependency) therefore
 # match the runtime image instead of the machine running BuildKit.
-FROM node:24.15.0-bookworm-slim AS production-dependencies
+FROM node:24.24.0-bookworm-slim AS production-dependencies
 
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -40,7 +40,7 @@ COPY packages/gtfs-static/package.json packages/gtfs-static/package.json
 COPY packages/observability/package.json packages/observability/package.json
 RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
 
-FROM node:24.15.0-bookworm-slim AS runtime
+FROM node:24.24.0-bookworm-slim AS runtime
 
 ENV NODE_ENV=production
 WORKDIR /app

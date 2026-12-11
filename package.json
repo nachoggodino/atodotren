@@ -4,9 +4,9 @@
   "private": true,
   "description": "Provider-neutral Madrid Cercanias evidence ingestion and public accountability application",
   "type": "module",
-  "packageManager": "npm@11.12.1",
+  "packageManager": "npm@11.21.3",
   "engines": {
-    "node": ">=24.0.0 <25",
+    "node": ">=24.24.0 <25",
     "npm": ">=11.0.0 <12"
   },
   "workspaces": [
@@ -26,7 +26,7 @@
     "test:compile": "node scripts/clean-generated.ts tests && tsc --project tests/tsconfig.json",
     "test:unit": "npm run build --silent && npm run test:compile --silent && TMPDIR=/tmp node --test tests/dist/unit/*.test.js",
     "test:integration": "npm run build --silent && npm run test:compile --silent && TMPDIR=/tmp node --test --test-concurrency=1 tests/dist/integration/*.test.js",
-    "test:postgres:matrix": "./scripts/postgres-contract.sh postgres:16.14-bookworm && ./scripts/postgres-contract.sh postgres:18.4-bookworm",
+    "test:postgres:matrix": "./scripts/postgres-contract.sh postgres:16.16-bookworm && ./scripts/postgres-contract.sh postgres:18.7-bookworm",
     "test:compose": "./scripts/compose-smoke.sh",
     "test:real-static": "./scripts/real-static-smoke.sh",
     "test:real-realtime": "./scripts/real-realtime-smoke.sh",
@@ -44,9 +44,9 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "24.13.3",
-    "eslint": "10.8.1",
-    "typescript": "5.9.3",
-    "typescript-eslint": "8.67.0"
+    "@types/node": "24.19.5",
+    "eslint": "10.16.0",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.75.0"
   }
 }
