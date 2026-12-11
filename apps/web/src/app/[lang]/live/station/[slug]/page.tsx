@@ -41,7 +41,7 @@ export default async function LiveStationPage({ params, searchParams }: { readon
   const meanAddedDelayTone = delayStatusLevel(data.stationInsights.meanAddedDelaySeconds);
   return (
     <div className="page-shell pb-20 pt-7 sm:pt-9">
-      <LivePageSummary {...(nextTrain === undefined ? {} : { contextColor: lineSurfaceColor(nextTrain.line.slug) })} backLabel={messages.common.back} context="station" lines={lines} meta={data.meta} stats={data.stats} lang={lang} messages={messages} title={messages.nav.live} subtitle={data.context.name[lang]} />
+      <LivePageSummary favorite={{ kind: "station", id: data.context.id, slug: data.context.slug, label: data.context.name.es }} {...(nextTrain === undefined ? {} : { contextColor: lineSurfaceColor(nextTrain.line.slug) })} backLabel={messages.common.back} context="station" lines={lines} meta={data.meta} stats={data.stats} lang={lang} messages={messages} title={messages.nav.live} subtitle={data.context.name[lang]} />
       <section className="mt-10 min-w-0" data-testid="station-mean-added-delay">
         <p className="eyebrow block max-w-full truncate whitespace-nowrap" title={meanAddedDelayLabel}>{meanAddedDelayLabel}</p>
         <p className="live-tone live-tone-text metric-value mt-3 text-5xl font-black" data-tone={meanAddedDelayTone}>{formatCompactDelay(data.stationInsights.meanAddedDelaySeconds, lang)}</p>

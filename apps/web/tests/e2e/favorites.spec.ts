@@ -1,0 +1,50 @@
+import { expect, test } from "@playwright/test";
+
+test("favorites persist, share identity across views and languages, and can be removed", async ({ page }) => {
+  await page.goto("/es");
+  await expect(page.getByTestId("landing-favorites")).toHaveCount(0);
+  await page.goto("/es/live/line/c1");
+  const star = page.getByTestId("favorite-toggle");
+  await expect(star).toHaveAttribute("aria-pressed", "false");
+  await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await page.reload();
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/es/explore/line/c1");
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/es/live/station/atocha");
+  await expect(star).toHaveAttribute("aria-pressed", "false");
+  await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/en");
+  const list = page.getByTestId("landing-favorites");
+  await expect(list.getByRole("listitem")).toHaveCount(2);
+  await expect(list.getByRole("link", { name: "View today: Line C1" })).toHaveAttribute("href", "/en/live/line/c1");
+  await list.getByRole("link", { name: "Explore: Line C1" }).click();
+  await expect(page).toHaveURL(/\/en\/explore\/line\/c1/);
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await star.click();
+  await expect(star).toHaveAttribute("aria-pressed", "false");
+  await page.goto("/es");
+  await expect(list.getByRole("listitem")).toHaveCount(1);
+  await list.getByRole("link", { name: /^Ver hoy: Atocha/ }).click();
+  await expect(page).toHaveURL(/\/es\/live\/station\/atocha/);
+  await expect(star).toHaveAttribute("aria-pressed", "true");
+  await star.click();
+  await page.goto("/es");
+  await expect(list).toHaveCount(0);
+});
+
+test("landing ranking names link to live detail without a sample popover", async ({ page }) => {
+  await page.goto("/es");
+  const tables = page.getByTestId("landing-rankings").getByRole("table");
+  const station = tables.first().getByRole("rowheader").first();
+  const line = tables.last().getByRole("rowheader").first();
+  await expect(station.getByRole("link")).toHaveAttribute("href", /^\/es\/live\/station\//);
+  await expect(line.getByRole("link")).toHaveAttribute("href", /^\/es\/live\/line\//);
+  await expect(station.getByRole("button")).toHaveCount(0);
+  await expect(line.getByRole("button")).toHaveCount(0);
+  await station.getByRole("link").click();
+  await expect(page).toHaveURL(/\/es\/live\/station\//);
+  await expect(page.getByTestId("favorite-toggle")).toBeVisible();
+});
