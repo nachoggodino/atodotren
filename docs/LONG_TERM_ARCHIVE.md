@@ -26,6 +26,8 @@ At saturation the pilot prioritizes the live service: **never evict an unverifie
 
 Keep releases separate from raw data. A future release can reference a versioned manifest and dataset files without requiring a new database or API. No additional read services, bucket provisioning, billing changes, public publication, **live** backfill, or retention changes are implied by this branch.
 
+For the implemented manual daily export and backfill, see the [canonical archive runbook](CANONICAL_ARCHIVE.md). Do not use archive receipts to control retention until the pre-drop proof is implemented and tested.
+
 ## Cost pilot
 
 7 GB/month is a scenario, not a measured ingest rate. Measure both before and after compression and track operations separately; three source files per hour is only a starting estimate (spill parts, retry and verification increase requests). See [R2 pricing](https://developers.cloudflare.com/r2/pricing/) and [the December 2026 pricing announcement](https://developers.cloudflare.com/changelog/post/2026-12-08-r2-pricing-update/). Compare the measured monthly forecast against quota. Take a second copy on an independent disk once a restore from the primary archive has been proved.
@@ -38,8 +40,18 @@ Use the same Compose files and environment file as the currently deployed stack,
 docker compose --env-file .env -f compose.yaml -f compose.archive.yaml config --quiet
 ```
 
-Including the overlay enables local capture for the worker and any new static import. Only the optional `archive-upload` profile starts the uploader; a scoped R2 endpoint, bucket and key must be supplied privately. Capture-only is suitable for a short isolated test, not indefinite operation. To stop creating new captures without discarding the backlog, recreate the producers without the overlay. Keep their normal runtime configuration, and leave the archive filesystem intact while the uploader drains it. Never use `down --volumes` or remove the spool to resolve a backlog.
+Including the overlay enables local capture for the worker and any new static import. Only the optional `archive-upload` profile starts the uploader; run exactly one uploader on the spool, and do not invoke a separate `--once` while it is running; a scoped R2 endpoint, bucket and key must be supplied privately. Capture-only is suitable for a short isolated test, not indefinite operation. To stop creating new captures without discarding the backlog, recreate the producers without the overlay. Keep their normal runtime configuration, and leave the archive filesystem intact while the uploader drains it. Never use `down --volumes` or remove the spool to resolve a backlog.
 
 Set `TELEGRAM_ARCHIVE_MONITOR_PATH=/archive` only if the archive uploader is expected to run. The existing private bot then reads archive status and reports missing heartbeat, overdue backlog, integrity/upload errors, or rejected captures. The archive monitor does not issue Renfe requests and receives no R2 credentials. A recovery clears the current alert, not the historical coverage gap.
 
 Allow at least 70 MiB for one uploader bundle in addition to the logical capture budget, the configured free-space floor, SQLite overhead, and normal host/storage headroom. The defaults are initial limits, not a basis for a retention guarantee.
+
+## Verify a downloaded object
+
+Download a private object to a disposable directory using your scoped R2 client. Save the SHA-256 recorded at publication (S3 metadata `x-amz-meta-sha256` records it; keep an independent copy where feasible). With Python 3.11+ and `zstd` installed, run:
+
+```sh
+python3 scripts/archive/verify-raw.py path/to/object.tar.zst --sha256 <expected-sha256>
+```
+
+The verifier does not extract paths from the tar. It validates the compressed object and each bundled payload, and lists any static ZIP references to download and verify separately. Successful verification covers that object, not coverage of every scheduled poll. Keep producer logs and count failed/missing attempts explicitly when calculating coverage.
