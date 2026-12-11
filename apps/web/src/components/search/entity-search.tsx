@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useState, useSyncExternalStore } from "react";
 import type { Lang, SearchResponse, SearchResult } from "@/lib/domain/contracts";
+import { entityRoute as routeFor } from "@/lib/domain/entity-route";
 import { announceForwardRouteNavigation } from "@/lib/navigation-events";
 import type { Messages } from "@/messages/types";
 
@@ -15,11 +16,6 @@ const subscribeHydration = () => () => {};
 const clientHydrated = () => true;
 const serverHydrated = () => false;
 type SearchMode = "live" | "explore";
-
-function routeFor(result: SearchResult, lang: Lang, mode: SearchMode): string {
-  const slug = result.kind === "line" ? result.slug.es : result.slug[lang];
-  return `/${lang}/${mode}/${result.kind}/${slug}`;
-}
 
 function resultLabel(result: SearchResult, lang: Lang): string {
   return result.code ? `${result.code} · ${result.name[lang]}` : result.name[lang];

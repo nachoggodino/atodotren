@@ -154,7 +154,7 @@ export function createFixtureAdapter(rawScenario: string): PublicDataAdapter {
       if (scenario === "outage" || scenario === "zero-observed" || scenario === "zero-scheduled") return [];
       return fixtureStations.slice(0, 5).map((station, index) => {
         const metrics = fixtureStationAddedDelay(scenario, station.id);
-        return { id: station.id, label: station.name.es, sample: metrics.addedDelaySample, meanDelaySeconds: metrics.meanAddedDelaySeconds, punctuality: 0.45 + index * 0.07 };
+        return { id: station.id, label: station.name.es, slug: station.slug, sample: metrics.addedDelaySample, meanDelaySeconds: metrics.meanAddedDelaySeconds, punctuality: 0.45 + index * 0.07 };
       });
     },
     async landingOverview() {

@@ -1,4 +1,4 @@
-import type { RankingItem, StationAddedDelayMetrics } from "@/lib/domain/contracts";
+import type { LocalizedSlug, RankingItem, StationAddedDelayMetrics } from "@/lib/domain/contracts";
 import { LANDING_RANKING_LIMIT, LANDING_RANKING_MIN_SAMPLE } from "@/lib/domain/landing-rankings";
 import { LIVE_CACHE_SECONDS, liveCacheWindow } from "@/lib/domain/live-policy";
 import { MADRID_NETWORK } from "@/lib/domain/network";
@@ -9,6 +9,7 @@ import type { PostgresClient, RawPostgresRow } from "./client";
 interface StationAddedDelayRow extends StationAddedDelayMetrics {
   readonly id: string;
   readonly label: string;
+  readonly slug: LocalizedSlug;
   readonly punctualSample: number;
   readonly punctuality: number | null;
 }
@@ -20,8 +21,8 @@ function count(value: unknown): number {
 }
 
 function stationItem(row: RawPostgresRow): StationAddedDelayRow {
-  const { id, label } = row;
-  if (typeof id !== "string" || typeof label !== "string") throw new Error("Invalid station added delay identity");
+  const { id, label, slug_es, slug_en } = row;
+  if (typeof id !== "string" || typeof label !== "string" || typeof slug_es !== "string" || typeof slug_en !== "string") throw new Error("Invalid station added delay identity");
   const sample = count(row.sample);
   const delaySum = Number(row.delay_sum);
   if (row.delay_sum === null || row.delay_sum === undefined || !Number.isSafeInteger(delaySum) || sample === 0) throw new Error("Invalid station added delay");
@@ -29,7 +30,7 @@ function stationItem(row: RawPostgresRow): StationAddedDelayRow {
   const punctualCount = count(row.punctual_count);
   if (punctualCount > punctualSample) throw new Error("Invalid landing punctuality");
   return {
-    id, label: stationDisplayName(label), addedDelaySample: sample,
+    id, label: stationDisplayName(label), slug: { es: slug_es, en: slug_en }, addedDelaySample: sample,
     totalAddedDelaySeconds: delaySum, meanAddedDelaySeconds: Math.round(delaySum / sample),
     punctualSample, punctuality: punctualSample >= LANDING_RANKING_MIN_SAMPLE ? punctualCount / punctualSample : null,
   };
@@ -55,7 +56,7 @@ export function createStationAddedDelayRepository(client: PostgresClient): Stati
            WHERE network_slug = $1 AND service_date = $2::date
            GROUP BY station_id
          )
-         SELECT delta.station_id AS id, catalog.name_es AS label, delta.sample, delta.delay_sum,
+         SELECT delta.station_id AS id, catalog.name_es AS label, catalog.slug_es, catalog.slug_en, delta.sample, delta.delay_sum,
            coalesce(stops.sample, 0)::bigint AS punctual_sample,
            coalesce(stops.punctual_count, 0)::bigint AS punctual_count
          FROM api.station_added_delay_day($2::date, $3::timestamptz) AS delta
@@ -73,7 +74,7 @@ export function createStationAddedDelayRepository(client: PostgresClient): Stati
       return (await snapshot(date, now))
         .filter((row) => row.addedDelaySample >= LANDING_RANKING_MIN_SAMPLE && row.punctualSample >= LANDING_RANKING_MIN_SAMPLE)
         .slice(0, LANDING_RANKING_LIMIT)
-        .map((row) => ({ id: row.id, label: row.label, sample: row.addedDelaySample, meanDelaySeconds: row.meanAddedDelaySeconds, punctuality: row.punctuality }));
+        .map((row) => ({ id: row.id, label: row.label, slug: row.slug, sample: row.addedDelaySample, meanDelaySeconds: row.meanAddedDelaySeconds, punctuality: row.punctuality }));
     },
     async station(id, date, now) {
       const row = (await snapshot(date, now)).find((candidate) => candidate.id === id);

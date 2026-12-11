@@ -4,6 +4,8 @@ import { ArrowLeft, BarChart3, Radio } from "lucide-react";
 import { useRouter } from "next/navigation";
 import type { Lang, LineRef } from "@/lib/domain/contracts";
 import type { Messages } from "@/messages/types";
+import { FavoriteToggle } from "@/components/favorites/favorite-toggle";
+import type { Favorite } from "@/lib/domain/favorites";
 import { LiveContextSelector } from "./live-context-selector";
 
 type HeaderMode = "live" | "explore";
@@ -17,6 +19,7 @@ export function LiveHeader({
   messages,
   mode = "live",
   lines,
+  favorite,
 }: {
   readonly title: string;
   readonly subtitle: string;
@@ -26,6 +29,7 @@ export function LiveHeader({
   readonly messages: Messages;
   readonly mode?: HeaderMode;
   readonly lines: readonly LineRef[];
+  readonly favorite?: Favorite;
 }) {
   const router = useRouter();
   const heading = (
@@ -57,9 +61,10 @@ export function LiveHeader({
     );
 
   return (
-    <header className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1.5 sm:gap-x-2">
+    <header className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-1.5 sm:gap-x-2">
       {leading}
       {heading}
+      {favorite === undefined ? null : <FavoriteToggle favorite={favorite} messages={messages} />}
     </header>
   );
 }

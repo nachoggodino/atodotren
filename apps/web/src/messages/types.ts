@@ -1,4 +1,5 @@
 export interface Messages {
+  favorites: { title: string; add: string; remove: string };
   nav: { home: string; live: string; explore: string; methodology: string; menu: string; close: string; language: string; theme: string; refresh: string; paused: string; active: string; primary: string; light: string; dark: string };
   landing: { title: string; titleHighlight: string; body: string; searchLabel: string; searchPlaceholder: string; liveAction: string; exploreAction: string; emptySearch: string; searchError: string; summaryLive: string; summaryExplore: string; activeTrains: string; activeDelay: string; todayDelay: string; todayPunctuality: string; todayDelayHelp: string; delayTrend: string; methodology: string; worstStations: string; worstLines: string; addedDelay: string; meanStopDelay: string };
   common: {

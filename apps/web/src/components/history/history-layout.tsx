@@ -57,6 +57,7 @@ export function HistoryLayout({
       <LiveHeader
         {...(backLabel === undefined ? {} : { backLabel })}
         {...(contextColor === undefined ? {} : { contextColor })}
+        {...(data.context.kind === "network" || data.context.slug === null ? {} : { favorite: { kind: data.context.kind, id: data.context.id, slug: data.context.slug, label: data.context.label } })}
         lang={lang}
         lines={lines}
         messages={messages}

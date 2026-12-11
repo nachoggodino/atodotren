@@ -65,14 +65,14 @@ function client(query: PostgresClient["query"]): PostgresClient {
 describe("PostgreSQL domain mapping", () => {
   it("maps landing station deltas with separate stop punctuality denominator", async () => {
     const query = vi.fn<PostgresClient["query"]>().mockResolvedValue([
-      { id: "pitis", label: "Madrid-Pitis", sample: "20", delay_sum: "1600", punctual_sample: "25", punctual_count: "10" },
+      { id: "pitis", label: "Madrid-Pitis", slug_es: "pitis", slug_en: "pitis", sample: "20", delay_sum: "1600", punctual_sample: "25", punctual_count: "10" },
     ]);
     const adapter = createPostgresAdapter(config, client(query));
     const now = new Date("2026-12-07T12:00:00Z");
     const rankings = await adapter.landingStationRankings?.("2026-12-07", now);
     expect(query).toHaveBeenCalledTimes(1);
     expect(query.mock.calls[0]?.[1]).toEqual(["madrid", "2026-12-07", now.toISOString()]);
-    expect(rankings).toEqual([{ id: "pitis", label: "Pitis", sample: 20, meanDelaySeconds: 80, punctuality: .4 }]);
+    expect(rankings).toEqual([{ id: "pitis", label: "Pitis", slug: { es: "pitis", en: "pitis" }, sample: 20, meanDelaySeconds: 80, punctuality: .4 }]);
   });
 
   it("normalizes the 72-bin h30-v1 histogram before React sees it", () => {
@@ -118,8 +118,8 @@ describe("PostgreSQL domain mapping", () => {
   it("uses the public station ID for all live station reads", async () => {
     const adapter = createPostgresAdapter(config, client(async (text, values = []) => {
       if (text.includes("api.station_added_delay_day")) return [
-        { id: "other", label: "Other", sample: 20, delay_sum: 1200, punctual_sample: 20, punctual_count: 12 },
-        { id: "18000", label: "Atocha", sample: 6, delay_sum: 180, punctual_sample: 9, punctual_count: 8 },
+        { id: "other", label: "Other", slug_es: "other", slug_en: "other", sample: 20, delay_sum: 1200, punctual_sample: 20, punctual_count: 12 },
+        { id: "18000", label: "Atocha", slug_es: "atocha", slug_en: "atocha", sample: 6, delay_sum: 180, punctual_sample: 9, punctual_count: 8 },
       ];
       if (text.includes("api.station_catalog")) return [{ station_id: "31", public_id: "18000", slug_es: "18000", slug_en: "18000", name_es: "Atocha", name_en: "Atocha" }];
       if (text.includes("api.upcoming_station_live_vehicle")) {
@@ -145,7 +145,7 @@ describe("PostgreSQL domain mapping", () => {
 
   it.each([{ sum: -95, sample: 4, mean: -24 }, { sum: 0, sample: 6, mean: 0 }, { sum: 0, sample: 0, mean: null }])("preserves signed mean station-added delay ($sum / $sample)", async ({ sum, sample, mean }) => {
     const adapter = createPostgresAdapter(config, client(async (text) => {
-      if (text.includes("api.station_added_delay_day")) return sample === 0 ? [] : [{ id: "atocha", label: "Atocha", sample, delay_sum: sum, punctual_sample: 4, punctual_count: 2 }];
+      if (text.includes("api.station_added_delay_day")) return sample === 0 ? [] : [{ id: "atocha", label: "Atocha", slug_es: "atocha", slug_en: "atocha", sample, delay_sum: sum, punctual_sample: 4, punctual_count: 2 }];
       if (text.includes("api.station_catalog")) return [{ public_id: "atocha", slug_es: "atocha", slug_en: "atocha", name_es: "Atocha", name_en: "Atocha" }];
       if (text.includes("api.history_station_hour")) return [];
       if (text.includes("api.live_health")) return [];
