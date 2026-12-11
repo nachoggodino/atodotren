@@ -40,7 +40,7 @@ function StationTrainRow({ train, generatedAt, lang, messages }: { readonly trai
   return (
     <Ariakit.PopoverProvider placement="top">
       <Ariakit.PopoverDisclosure
-        aria-label={`${train.id}, ${messages.live.towards} ${destination}, ${messages.live.arrivalIn} ${eta}`}
+        aria-label={`${messages.common.line} ${train.line.code}, ${train.id}, ${messages.live.towards} ${destination}, ${messages.live.arrivalIn} ${eta}`}
         className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 rounded-xl px-4 py-4 text-left outline-none transition-[filter,transform] duration-100 hover:brightness-95 active:scale-[.99] focus-visible:ring-2 focus-visible:ring-foreground/60 focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:px-5"
         data-testid="station-train-row"
         style={{ backgroundColor: lineSurfaceColor(train.line.slug), color: MADRID_LINE_TEXT_COLOR }}
@@ -48,6 +48,7 @@ function StationTrainRow({ train, generatedAt, lang, messages }: { readonly trai
       >
         <span className="min-w-0">
           <span className="flex min-w-0 items-baseline gap-2">
+            <span className="shrink-0 rounded border border-current/40 px-1.5 py-0.5 text-xs font-black leading-none" data-testid="station-train-line-code">{train.line.code}</span>
             <strong className="shrink-0">{train.id}</strong>
             <span aria-hidden="true" className="opacity-60">·</span>
             <span className="truncate text-sm opacity-80">{station?.name[lang] ?? messages.live.positionUnavailable}</span>
@@ -66,6 +67,7 @@ function StationTrainRow({ train, generatedAt, lang, messages }: { readonly trai
         <div className="flex min-w-0 items-center gap-2">
           <TrainFront aria-hidden="true" className="size-5 shrink-0" style={{ color: train.line.color }} />
           <div className="flex min-w-0 items-center gap-1.5">
+            <span className="shrink-0 rounded border border-border px-1.5 py-0.5 text-xs font-black">{train.line.code}</span>
             <span className="shrink-0 text-sm font-black">{train.id}</span>
             <span aria-hidden="true" className="text-xs text-muted">·</span>
             <span className="min-w-0 truncate text-xs font-semibold text-muted">{messages.live.towards} {destination}</span>
