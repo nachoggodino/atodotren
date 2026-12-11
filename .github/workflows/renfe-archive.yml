@@ -1,0 +1,70 @@
+name: Renfe archive contracts
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/renfe-archive.yml'
+      - 'apps/worker/src/archive-*.ts'
+      - 'apps/worker/src/dispatcher.ts'
+      - 'apps/worker/src/telegram-*.ts'
+      - 'compose.archive.yaml'
+      - 'packages/gtfs-realtime/**'
+      - 'packages/gtfs-static/**'
+      - 'package-lock.json'
+      - 'scripts/archive/**'
+      - 'tests/archive/**'
+      - 'tests/unit/archive-*.test.ts'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: renfe-archive-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  arm64-capture-and-restore:
+    name: Spool, verified upload and restore (native Linux ARM64)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:compile
+      - name: Run archive contracts on aarch64
+        env:
+          TEST_ARCHIVE_BUNDLE_PATH: /tmp/atodotren-archive-contract.tar.zst
+        run: |
+          test "$(uname -m)" = aarch64
+          node --test tests/dist/unit/archive-*.test.js
+          command -v zstd >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd; }
+          python3 scripts/archive/verify-raw.py "$TEST_ARCHIVE_BUNDLE_PATH" --sha256 "$(cat "$TEST_ARCHIVE_BUNDLE_PATH.sha256")"
+      - name: Check opt-in Compose configuration without credentials
+        env:
+          ARCHIVE_HOST_SPOOL_DIR: /tmp/atodotren-archive-ci
+        run: |
+          docker compose --env-file example.env -f compose.yaml -f compose.archive.yaml config --quiet
+          docker compose --env-file example.env -f compose.yaml -f compose.archive.yaml --profile archive-upload config --quiet
+
+  canonical-export:
+    name: Read-only Parquet export and restore (disposable PostgreSQL)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - name: Run the Parquet contract
+        run: |
+          python3 -m venv "$RUNNER_TEMP/archive-python"
+          "$RUNNER_TEMP/archive-python/bin/pip" install -r scripts/archive/requirements.txt
+          ARCHIVE_PYTHON="$RUNNER_TEMP/archive-python/bin/python" bash scripts/archive/canonical-contract.sh
