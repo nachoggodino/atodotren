@@ -6,7 +6,7 @@ test("station upcoming train detail opens from the keyboard", async ({ page }) =
   const train = page.getByTestId("station-train-row").first();
   await expect(train).toBeVisible();
   const code = train.getByTestId("station-train-line-code");
-  await expect(code).toHaveText(/^C\\d+[A-Za-z]?$/);
+  await expect(code).toHaveText(/^C\d+[A-Za-z]?$/);
   const lineCode = await code.innerText();
   await expect(train).toHaveAccessibleName(new RegExp(`Línea ${lineCode},`));
   await train.focus();
