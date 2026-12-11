@@ -11,7 +11,7 @@ Run from a separate machine with Python 3.12, an encrypted private output
 disk with enough temporary space, and the backup reader connection
 (`atodotren_backup_reader`, not the migration or worker login). Keep
 `ARCHIVE_BACKUP_DATABASE_URL` in the operator's secret environment, not
-in shell history, and require TLS verification on remote PostgreSQL.
+in shell history. Remote PostgreSQL requires `sslmode=verify-full`; supply a trusted CA with `sslrootcert=system` or the appropriate CA path.
 
 ```sh
 python3 -m venv /tmp/atodotren-parquet

@@ -1,9 +1,7 @@
 name: Renfe archive contracts
 
 on:
-  push:
-    branches:
-      - feature/long-term-archive
+  workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/renfe-archive.yml'

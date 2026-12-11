@@ -5,6 +5,7 @@ import argparse
 from datetime import date
 import errno
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -254,6 +255,26 @@ def export_day(conn, output, day, algorithm, allow_provisional=False):
         return final
 
 
+def is_disposable_loopback(params):
+    # Require explicit loopback for the test-only TLS exemption. Do not trust
+    # a localhost host name when hostaddr silently redirects it elsewhere.
+    def local(value):
+        if value == "localhost":
+            return True
+        try:
+            return ipaddress.ip_address(value).is_loopback
+        except ValueError:
+            return False
+
+    hosts = params.get("host", "").split(",")
+    addresses = params.get("hostaddr", "").split(",")
+    if not all(map(local, hosts)):
+        return False
+    if params.get("hostaddr"):
+        return all(map(local, addresses))
+    return not os.environ.get("PGHOSTADDR")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -276,6 +297,9 @@ def main():
     dsn = os.environ.get("ARCHIVE_BACKUP_DATABASE_URL", "")
     if not dsn:
         parser.error("Set ARCHIVE_BACKUP_DATABASE_URL to the read-only backup connection")
+    params = psycopg.conninfo.conninfo_to_dict(dsn)
+    if not is_disposable_loopback(params) and params.get("sslmode") != "verify-full":
+        parser.error("Remote archive backup connections must explicitly use sslmode=verify-full")
     with psycopg.connect(dsn, connect_timeout=10, application_name="atodotren-canonical-archive") as conn:
         if args.command == "inventory":
             snapshot(conn)
