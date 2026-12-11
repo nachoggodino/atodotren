@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { ArrowUpRight } from "lucide-react";
-import Link from "next/link";
+import { NavigationLink } from "@/components/shell/navigation-feedback";
 import { notFound } from "next/navigation";
 import { HistoryTrend } from "@/components/charts/history-trend";
 import { LandingDelayTrend } from "@/components/charts/landing-delay-trend";
@@ -84,6 +84,6 @@ export default async function LandingPage({ params, searchParams }: { readonly p
 
     <LandingFavorites lang={lang} messages={messages} />
 
-    <footer className="mt-8 flex justify-center border-t border-border pt-5 text-center text-sm"><Link className="flex items-center gap-1 rounded-md px-1 py-1 font-bold text-foreground transition-[transform,opacity] duration-100 active:scale-[.96] active:opacity-70" href={`/${lang}/methodology`}>{messages.landing.methodology}<ArrowUpRight className="size-4" /></Link></footer>
+    <footer className="mt-8 flex justify-center border-t border-border pt-5 text-center text-sm"><NavigationLink data-testid="landing-methodology-link" className="flex items-center gap-1 rounded-md px-1 py-1 font-bold text-foreground transition-[transform,opacity] duration-100 active:scale-[.96] active:opacity-70" href={`/${lang}/methodology`}>{messages.landing.methodology}<ArrowUpRight className="size-4" /></NavigationLink></footer>
   </div>;
 }

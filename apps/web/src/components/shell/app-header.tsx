@@ -2,7 +2,7 @@
 
 import * as Ariakit from "@ariakit/react";
 import { BarChart3, BookOpen, House, Radio } from "lucide-react";
-import Link from "next/link";
+import { NavigationLink } from "./navigation-feedback";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { Lang } from "@/lib/domain/contracts";
@@ -97,26 +97,28 @@ export function AppHeader({ lang, messages }: { readonly lang: Lang; readonly me
         <div className="page-shell pt-3 sm:pt-4">
           <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-[var(--shadow-float)] backdrop-blur-xl">
             <div className="relative flex min-h-16 items-center gap-3 px-4">
-              <Link
+              <NavigationLink
                 aria-label={messages.nav.home}
+                data-testid="home-symbol"
                 className={HEADER_EDGE_CONTROL_CLASS}
                 href={`/${lang}`}
                 onClick={closeForNavigation}
               >
                 <BrandSymbol className="h-[1.4rem]" />
-              </Link>
+              </NavigationLink>
               <span className="hidden items-center gap-1.5 text-xs font-semibold text-muted sm:flex">
                 <ContextIcon aria-hidden="true" className={`size-4 shrink-0 ${context.iconClassName}`} />
                 {context.label}
               </span>
-              <Link
+              <NavigationLink
                 aria-label={messages.nav.home}
+                data-testid="home-wordmark"
                 className="absolute left-1/2 flex -translate-x-1/2 items-center rounded-md text-primary transition-[transform,opacity] duration-100 active:scale-[.96] active:opacity-70"
                 href={`/${lang}`}
                 onClick={closeForNavigation}
               >
                 <BrandWordmark />
-              </Link>
+              </NavigationLink>
               <Ariakit.Disclosure
                 ref={menuButtonRef}
                 data-testid="menu-toggle"
@@ -141,7 +143,7 @@ export function AppHeader({ lang, messages }: { readonly lang: Lang; readonly me
                 <div className="grid gap-6 px-4 pb-5 pt-4 md:grid-cols-[1.4fr_1fr]">
                   <nav aria-label={messages.nav.primary} className="grid gap-1 sm:grid-cols-2">
                     {links.map(({ href, label, Icon, iconClassName }) => (
-                      <Link
+                      <NavigationLink
                         key={href}
                         aria-current={pathname === href ? "page" : undefined}
                         className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-bold transition-[background-color,transform,opacity] duration-100 hover:bg-muted-soft active:scale-[.97] active:opacity-75 aria-[current=page]:bg-muted-soft aria-[current=page]:text-primary"
@@ -150,7 +152,7 @@ export function AppHeader({ lang, messages }: { readonly lang: Lang; readonly me
                       >
                         <Icon aria-hidden="true" className={`size-5 shrink-0 ${iconClassName}`} />
                         {label}
-                      </Link>
+                      </NavigationLink>
                     ))}
                   </nav>
                   <AppHeaderControls lang={lang} messages={messages} pathname={pathname} search={searchParams.toString()} onNavigate={closeForNavigation} />
