@@ -1,0 +1,43 @@
+name: Experimental Rust matcher
+on:
+  push:
+    branches:
+      - experiment/rust-worker
+    paths:
+      - 'experiments/rust-worker/**'
+      - '.github/workflows/rust-worker-experiment.yml'
+      - 'packages/gtfs-realtime/**'
+      - 'package-lock.json'
+permissions:
+  contents: read
+concurrency:
+  group: rust-worker-experiment-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Compile dependency-free native matcher
+        run: |
+          rustc --version
+          rustc --edition=2021 -D warnings -C opt-level=3 experiments/rust-worker/matcher.rs -o /tmp/atodotren-rust-matcher
+      - name: Check semantic parity and benchmark
+        run: node experiments/rust-worker/compare.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: rust-worker-${{ matrix.runner }}
+          path: rust-worker-report/
+          if-no-files-found: warn
