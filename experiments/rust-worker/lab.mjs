@@ -108,15 +108,16 @@ async function runDurable(f,p){
 async function child(){
   const init=performance.now(),f=JSON.parse(readFileSync(path,'utf8')),setupMs=performance.now()-init;
   if(variant==='ts-cached')cachedFormatters();
+  const rssStartMib=process.memoryUsage().rss/1048576;
   const started=performance.now();let result;
   for(let i=0;i<Number(repeatArg);i++)result=phase==='pipeline'?runPipeline(f,path):phase==='reduce'?runReduce(f):await runDurable(f,dbPath);
-  console.log(JSON.stringify({setupMs,workMs:performance.now()-started,result}));
+  console.log(JSON.stringify({setupMs,workMs:performance.now()-started,rssStartMib,rssEndMib:process.memoryUsage().rss/1048576,result}));
 }
 function median(a){const s=[...a].sort((a,b)=>a-b);return s[Math.floor(s.length/2)];}
 function sample(p,fixture,repeat,v,tag){
   const db=join(output,tag+'.sqlite'),timeFile=join(output,tag+'.time');
   for(const suffix of ['','-wal','-shm'])rmSync(db+suffix,{force:true});
-  const args=v==='rust'?[binary,p,fixture,String(repeat),db]:[process.execPath,process.argv[1],'child',p,fixture,String(repeat),v,db];
+  const args=v.startsWith('rust')?[binary,v==='rust-typed'?'reduce-typed':p,fixture,String(repeat),db]:[process.execPath,process.argv[1],'child',p,fixture,String(repeat),v,db];
   const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',timeFile,...args],{encoding:'utf8',maxBuffer:64*1024*1024,timeout:240000});
   assert.equal(r.status,0,tag+' '+(r.error?.message??r.stderr));
   const {result,...m}=JSON.parse(r.stdout),[user,system,rssKiB,wall]=readFileSync(timeFile,'utf8').trim().split(/\s+/).map(Number);
@@ -129,7 +130,7 @@ function report(){
     const dir=join(output,p+'-'+n+'-'+repeat);mkdirSync(dir,{recursive:true});
     const fixture=join(dir,'fixture.json');
     writeFileSync(fixture,JSON.stringify(p==='pipeline'?pipelineFixture(dir,n):p==='reduce'?reduceFixture(n):durableFixture(n)));
-    const variants=p==='pipeline'?['ts','ts-cached','rust']:['ts','rust'],samples=Object.fromEntries(variants.map(v=>[v,[]]));
+    const variants=p==='pipeline'?['ts','ts-cached','rust']:p==='reduce'?['ts','rust','rust-typed']:['ts','rust'],samples=Object.fromEntries(variants.map(v=>[v,[]]));
     let expected;
     for(let round=0;round<rounds;round++)for(let j=0;j<variants.length;j++){
       const v=variants[(round+j)%variants.length],tag=p+'-'+n+'-'+repeat+'-'+round+'-'+v;
@@ -143,8 +144,8 @@ function report(){
     console.log('PARITY OK '+p+' '+n+' repeat='+repeat);
     writeFileSync(join(output,'report.json'),JSON.stringify({arch:process.arch,node:process.version,data},null,2)+'\n');
   }
-  const lines=['# Rust worker laboratory phases 2–4','','All outputs match the TypeScript oracle for the supported fixtures.','', '| Phase | Load | Repeat | Variant | Work ms | CPU ms | Peak RSS MiB | Wall s |','|---|---:|---:|---|---:|---:|---:|---:|'];
-  for(const r of data){const m=r.median;lines.push('| '+[r.phase,r.n,r.repeat,r.variant,m.workMs.toFixed(2),m.cpuMs.toFixed(0),m.rssMiB.toFixed(2),m.wallSeconds.toFixed(2)].join(' | ')+' |');}
+  const lines=['# Rust worker laboratory phases 2–4','','All outputs match the TypeScript oracle for the supported fixtures.','', '| Phase | Load | Repeat | Variant | Work ms | CPU ms | Peak RSS MiB | End RSS MiB | Wall s |','|---|---:|---:|---|---:|---:|---:|---:|---:|'];
+  for(const r of data){const m=r.median;lines.push('| '+[r.phase,r.n,r.repeat,r.variant,m.workMs.toFixed(2),m.cpuMs.toFixed(0),m.rssMiB.toFixed(2),m.rssEndMib.toFixed(2),m.wallSeconds.toFixed(2)].join(' | ')+' |');}
   lines.push('','Scope: pipeline = supported trip updates only; durable = production TS spool versus subset Rust spool, disposable PostgreSQL JSON ledger, not production persistBatch; reduce = canonical reducer only, not maintenance DB service. RSS/CPU are process-level; PostgreSQL server excluded. No production connections. CPU resolution is 10ms.');
   const markdown=lines.join('\n')+'\n';
   writeFileSync(join(output,'report.md'),markdown);if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,markdown);console.log(markdown);

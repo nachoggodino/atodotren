@@ -1,16 +1,37 @@
 mod pipeline;
 mod reduce;
+mod reduce_typed;
 mod durable;
 
-use serde_json::{Value,json};
+use serde_json::Value;
+use serde::Serialize;
+fn rss_mib()->f64 {
+    fs::read_to_string("/proc/self/status").ok().and_then(|s|s.lines().find(|l|l.starts_with("VmRSS:")).and_then(|l|l.split_whitespace().nth(1)).and_then(|x|x.parse::<f64>().ok())).unwrap_or(0.0)/1024.0
+}
+#[derive(Serialize)]
+#[serde(rename_all="camelCase")]
+struct TypedReport<T>{setup_ms:f64,work_ms:f64,rss_start_mib:f64,rss_end_mib:f64,result:T}
 use std::{env,fs,time::Instant};
 
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let a:Vec<String>=env::args().collect();
     let setup=Instant::now();
+    if a[1]=="reduce-typed" {
+        let f:reduce_typed::Fixture=serde_json::from_slice(&fs::read(&a[2])?)?;
+        let setup_ms=setup.elapsed().as_secs_f64()*1000.0;
+        let repeat:usize=a[3].parse()?;
+        let rss_start_mib=rss_mib();
+        let started=Instant::now();
+        let mut result=Vec::new();
+        for _ in 0..repeat {result=reduce_typed::run(&f);std::hint::black_box(&result);}
+        let report=TypedReport{setup_ms,work_ms:started.elapsed().as_secs_f64()*1000.0,rss_start_mib,rss_end_mib:rss_mib(),result};
+        serde_json::to_writer(std::io::stdout().lock(),&report)?;
+        return Ok(());
+    }
     let fixture:Value=serde_json::from_slice(&fs::read(&a[2])?)?;
     let setup_ms=setup.elapsed().as_secs_f64()*1000.0;
     let repeat:usize=a[3].parse()?;
+    let rss_start_mib=rss_mib();
     let started=Instant::now();
     let mut result=Value::Null;
     match a[1].as_str() {
@@ -20,6 +41,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         _=>panic!("unknown phase"),
     }
     let elapsed=started.elapsed().as_secs_f64()*1000.0;
-    println!("{}",json!({"setupMs":setup_ms,"workMs":elapsed,"result":result}));
+    let report=TypedReport{setup_ms,work_ms:elapsed,rss_start_mib,rss_end_mib:rss_mib(),result};
+    serde_json::to_writer(std::io::stdout().lock(),&report)?;
     Ok(())
 }
