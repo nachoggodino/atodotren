@@ -93,7 +93,7 @@ function report() {
       // Rotate order to reduce thermal / shared-runner bias.
       for(let j=0;j<variants.length;j++) {
         const v=variants[(i+j)%variants.length], kind=v.split('-')[1];
-        const cmd=v.startsWith('ts')?[process.execPath,[process.argv[1],'run',fixture,kind]]]:[process.env.RUST_MATCHER_BIN??'/tmp/atodotren-rust-matcher',[fixture,kind]];
+        const cmd=v.startsWith('ts')?[process.execPath,[process.argv[1],'run',fixture,kind]]:[process.env.RUST_MATCHER_BIN??'/tmp/atodotren-rust-matcher',[fixture,kind]];
         const result=execute(cmd[0],cmd[1],scale+'-'+i+'-'+v);
         if(expected===undefined){expected=result.results;checksum=result.metrics.checksum;}
         assert.deepEqual(result.results,expected,scale+' '+v+' semantic parity');
