@@ -29,6 +29,7 @@ import {
 } from '@atodotren/gtfs-static';
 import { createLogger, createShutdownManager } from '@atodotren/observability';
 
+import { openRealtimeArchive } from './archive-queue.js';
 import { openArchiveCapture } from './archive-capture.js';
 
 type ExitCode = 0 | 1 | 2;
@@ -402,7 +403,7 @@ export async function runIngestCommand(
     await shutdown.register('database-pool', async () => connection?.close());
     spool = new OutageSpool(config.spool.path, config.spool.maxBytes, config.spool.maxBacklogMs);
     await shutdown.register('sqlite-spool', () => spool?.close());
-    const archive = await openArchiveCapture(environment, logger);
+    const archive = openRealtimeArchive(environment, config.realtime, logger, config.shutdownTimeoutMs);
     if (archive !== undefined) await shutdown.register('archive-spool', () => archive.close());
     const transports = [
       ...(config.operations.smtp === undefined ? [] : [createSmtpTransport(config.operations.smtp)]),
@@ -432,7 +433,7 @@ export async function runIngestCommand(
       ...(cliOptions.cycles === undefined ? {} : { cycles: cliOptions.cycles }),
       signal: shutdown.signal,
       transports,
-      ...(archive === undefined ? {} : { onArchiveAttempt: archive.realtime, onArchiveError: archive.onError }),
+      ...(archive === undefined ? {} : { onArchiveAttempt: archive.realtime }),
       onEvent: (event, fields) => {
         if (event.startsWith('notification.')) logger.warn(event, 'Notification operation failed', fields);
         else logger.info(event, 'Realtime feed poll completed', fields);

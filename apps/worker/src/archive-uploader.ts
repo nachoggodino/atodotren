@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, opendir, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, opendir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { verifiedFile, writeTarZstd } from './archive-bundle.js';
+import { syncPath, writeArchiveJson } from './archive-state.js';
+import { quarantine } from './archive-quarantine.js';
+import { MAX_MEMBER_BYTES, MAX_METADATA_BYTES, payloadLimit } from './archive-limits.js';
+import { InvalidLocalPayload, verifiedFile, writeTarZstd } from './archive-bundle.js';
 import { ArchiveIntegrityError, publishArchiveObject } from './archive-store.js';
 import type { ArchiveDescriptor, ArchiveStore } from './archive-store.js';
 
-const MAX_MEMBER_BYTES = 64 * 1024 * 1024;
-const MAX_STATIC_BYTES = 256 * 1024 * 1024;
 const MAX_BATCH_BYTES = 32 * 1024 * 1024;
 const MAX_BATCH_RECORDS = 256;
-const MAX_METADATA_BYTES = 4096;
 const HOUR_MS = 60 * 60 * 1000;
 const EVENT_ID = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[\da-f-]{36}$/i;
 const SHA256 = /^[\da-f]{64}$/;
@@ -51,21 +51,6 @@ export function archiveErrorCode(error: unknown): string {
 
 function missing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
-}
-
-async function syncPath(path: string): Promise<void> {
-  const fd = await open(path, 'r');
-  try { await fd.sync(); } finally { await fd.close(); }
-}
-
-export async function writeArchiveJson(path: string, value: unknown): Promise<void> {
-  const fd = await open(`${path}.tmp`, 'w', 0o600);
-  try {
-    await fd.writeFile(`${JSON.stringify(value)}\n`);
-    await fd.sync();
-  } finally { await fd.close(); }
-  await rename(`${path}.tmp`, path);
-  await syncPath(join(path, '..'));
 }
 
 export async function readArchiveJson(path: string, maxBytes: number): Promise<Record<string, unknown>> {
@@ -126,16 +111,35 @@ export class ArchiveUploader {
     const path = join(this.#ready, id);
     const metadata = await readArchiveJson(join(path, 'metadata.json'), MAX_METADATA_BYTES);
     const { observedAt, source, payloadBytes, sha256, schemaVersion } = metadata;
-    const byteLimit = source === 'gtfs-static' && metadata.outcome === 'success' ? MAX_STATIC_BYTES : MAX_MEMBER_BYTES;
-    if (schemaVersion !== 1 || typeof observedAt !== 'string' || typeof source !== 'string' || !SOURCES.has(source) ||
+    const byteLimit = payloadLimit(source, metadata.outcome);
+    if (!['success', 'transport-error', 'too-large', 'http-error'].includes(String(metadata.outcome)) ||
+      (metadata.outcome === 'success' && sha256 === null && !(source === 'gtfs-static' && metadata.httpStatus === 304)) ||
+      schemaVersion !== 1 || typeof observedAt !== 'string' || typeof source !== 'string' || !SOURCES.has(source) ||
       typeof payloadBytes !== 'number' || !Number.isSafeInteger(payloadBytes) || payloadBytes < 0 || payloadBytes > byteLimit ||
       (sha256 !== null && (typeof sha256 !== 'string' || !SHA256.test(sha256))) || (sha256 === null && payloadBytes !== 0)) {
       throw new ArchiveIntegrityError('invalid archive spool record metadata');
     }
     const time = Date.parse(observedAt);
-    if (!Number.isFinite(time) || new Date(time).toISOString() !== observedAt) throw new ArchiveIntegrityError('invalid archive observation date');
+    if (!Number.isFinite(time) || new Date(time).toISOString() !== observedAt || !id.startsWith(observedAt.replaceAll(':', '-'))) throw new ArchiveIntegrityError('invalid archive observation date');
     const payload = typeof sha256 === 'string' ? { path: join(path, 'payload.bin'), descriptor: { size: payloadBytes, sha256 } } : undefined;
     return { id, hour: Math.floor(time / HOUR_MS) * HOUR_MS, source, metadata, ...(payload ? { payload } : {}) };
+  }
+
+  async #isolate(id: string): Promise<void> {
+    const path = join(this.#ready, id);
+    if (await lstat(path).catch((error: unknown) => { if (!missing(error)) throw error; })) {
+      await quarantine(this.#options.spool, path, id);
+    }
+  }
+
+  async #readOrIsolate(id: string): Promise<ArchiveRecord | undefined> {
+    try {
+      return await this.#record(id);
+    } catch (error) {
+      if (!(error instanceof ArchiveIntegrityError || error instanceof SyntaxError || missing(error))) throw error;
+      await this.#isolate(id);
+      return undefined;
+    }
   }
 
   async #scan(visit?: (record: ArchiveRecord) => void, signal?: AbortSignal): Promise<void> {
@@ -146,8 +150,12 @@ export class ArchiveUploader {
     // Directory scan is streaming; the in-memory selection is capped regardless of backlog.
     if (directory) for await (const entry of directory) {
       signal?.throwIfAborted();
-      if (!entry.isDirectory()) throw new ArchiveIntegrityError('unexpected archive spool entry');
-      const record = await this.#record(entry.name);
+      if (!entry.isDirectory()) {
+        await this.#isolate(entry.name);
+        continue;
+      }
+      const record = await this.#readOrIsolate(entry.name);
+      if (!record) continue;
       pendingRecords++;
       pendingBytes += Number(record.metadata.payloadBytes);
       oldest = Math.min(oldest, Date.parse(String(record.metadata.observedAt)));
@@ -183,8 +191,24 @@ export class ArchiveUploader {
     return claim;
   }
 
+  // No raw object has been sent yet. Healthy originals stay in ready/ for
+  // reselection. Never abandon a staged or verified journal on a remote error.
+  async #abandonUnstagedClaim(): Promise<void> {
+    await rm(this.#bundle, { force: true });
+    await rm(this.#claim, { force: true });
+    await syncPath(this.stateDir);
+  }
+
   async #stage(claim: Claim, signal?: AbortSignal): Promise<Claim> {
-    const records = await Promise.all(claim.ids.map(id => this.#record(id)));
+    const records: ArchiveRecord[] = [];
+    for (const id of claim.ids) {
+      const record = await this.#readOrIsolate(id);
+      if (!record) {
+        await this.#abandonUnstagedClaim();
+        throw new ArchiveIntegrityError('Invalid claimed archive record');
+      }
+      records.push(record);
+    }
     const head = records[0];
     if (!head || records.some(record => record.hour !== head.hour || record.source !== head.source)) throw new ArchiveIntegrityError('invalid archive batch membership');
     const hour = new Date(head.hour).toISOString();
@@ -228,7 +252,20 @@ export class ArchiveUploader {
     const previous = await readArchiveJson(this.#claim, 32768).catch((error: unknown) => { if (!missing(error)) throw error; return undefined; });
     let claim = previous ? readClaim(previous) : await this.#select(signal);
     if (!claim) return null;
-    if (claim.phase === 'claimed') claim = await this.#stage(claim, signal);
+    if (claim.phase === 'claimed') {
+      try {
+        claim = await this.#stage(claim, signal);
+      } catch (error) {
+        if (error instanceof InvalidLocalPayload) {
+          const id = claim.ids.find(id => join(this.#ready, id, 'payload.bin') === error.path);
+          if (id) {
+            await this.#isolate(id);
+            await this.#abandonUnstagedClaim();
+          }
+        }
+        throw error;
+      }
+    }
     const { key, descriptor } = claim;
     if (!key || !descriptor) throw new ArchiveIntegrityError('archive claim is missing its descriptor');
     if (claim.phase !== 'verified') {

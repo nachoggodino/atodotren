@@ -31,6 +31,12 @@ function tarHeader(name: string, size: number): Buffer {
   return header;
 }
 
+export class InvalidLocalPayload extends ArchiveIntegrityError {
+  constructor(readonly path: string) {
+    super('Archive spool payload missing or inconsistent with metadata');
+  }
+}
+
 export async function* verifiedFile(path: string, descriptor: ArchiveDescriptor, signal?: AbortSignal): AsyncGenerator<Buffer> {
   const hash = createHash('sha256');
   let size = 0;
@@ -39,15 +45,18 @@ export async function* verifiedFile(path: string, descriptor: ArchiveDescriptor,
     for await (const part of stream) {
       const chunk = part as Buffer;
       size += chunk.length;
-      if (size > descriptor.size) throw new ArchiveIntegrityError('archive spool payload larger than metadata');
+      if (size > descriptor.size) throw new InvalidLocalPayload(path);
       hash.update(chunk);
       yield chunk;
     }
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') throw new InvalidLocalPayload(path);
+    throw error;
   } finally {
     stream.destroy();
   }
   if (size !== descriptor.size || hash.digest('hex') !== descriptor.sha256) {
-    throw new ArchiveIntegrityError('archive spool payload does not match metadata');
+    throw new InvalidLocalPayload(path);
   }
 }
 

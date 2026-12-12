@@ -45,6 +45,7 @@ jobs:
           node --test tests/dist/unit/archive-*.test.js
           command -v zstd >/dev/null || { sudo apt-get update && sudo apt-get install -y --no-install-recommends zstd; }
           python3 scripts/archive/verify-raw.py "$TEST_ARCHIVE_BUNDLE_PATH" --sha256 "$(cat "$TEST_ARCHIVE_BUNDLE_PATH.sha256")"
+          python3 tests/archive/verify_raw_test.py -v
       - name: Check opt-in Compose configuration without credentials
         env:
           ARCHIVE_HOST_SPOOL_DIR: /tmp/atodotren-archive-ci

@@ -1,6 +1,8 @@
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { hasQuarantine } from './archive-quarantine.js';
+
 const MAX_STATUS_BYTES = 4096;
 const HEARTBEAT_LIMIT_MS = 12 * 60_000;
 // The first attempt of an hour can legitimately wait one hour to be bundled.
@@ -15,17 +17,21 @@ interface ArchiveObservation {
 }
 
 export async function collectArchiveObservations(spool: string, now: Date): Promise<readonly ArchiveObservation[]> {
-  const [uploader, rejected] = await Promise.all([
+  const [uploader, rejected, producer, quarantined] = await Promise.all([
     readSmallJson(join(spool, 'uploader', 'status.json')),
     readSmallJson(join(spool, 'capture-last-rejected.json')),
+    readSmallJson(join(spool, 'producer.json')),
+    hasQuarantine(spool),
   ]);
-  return archiveObservations(uploader, rejected, now.getTime());
+  return archiveObservations(uploader, rejected, now.getTime(), producer, quarantined);
 }
 
 export function archiveObservations(
   uploader: unknown,
   rejected: unknown,
   nowMs: number,
+  producer?: unknown,
+  quarantined: boolean | null = false,
 ): readonly ArchiveObservation[] {
   const status = object(uploader);
   const age = (value: unknown) => {
@@ -43,8 +49,31 @@ export function archiveObservations(
     'Pending bytes: ' + (count(queued) ?? 'unavailable'),
     'Oldest pending age: ' + (backlog === null ? 'unavailable' : Math.floor(backlog / 60_000) + ' min'),
   ].join(' · ');
+  const writer = object(producer);
+  const started = age(writer?.startedAtMs);
+  const intervals = object(writer?.intervals);
+  const committed = object(writer?.committed);
+  const stale = Object.entries(intervals ?? {}).filter(([kind, interval]) => {
+    const period = count(interval);
+    if (!period || period > 3_600_000 || !['trip_updates', 'vehicle_positions', 'service_alerts'].includes(kind)) return true;
+    const elapsed = committed?.[kind] === undefined ? started : age(committed[kind]);
+    return elapsed === null || elapsed > Math.max(FAILURE_GRACE_MS, period * 3);
+  });
+  const missingProducer = writer?.schemaVersion !== 1 || started === null || !committed ||
+    !intervals || !Object.keys(intervals).length;
   const rejectionAge = age(object(rejected)?.atMs);
   return [
+    {
+      key: 'archive.producer',
+      active: missingProducer || stale.length > 0,
+      detail: missingProducer ? 'Archive producer status missing or invalid.'
+        : 'No recent archival capture for ' + stale.map(([kind]) => kind).join(', ') + '.',
+    },
+    {
+      key: 'archive.quarantine',
+      active: quarantined,
+      detail: 'Damaged or incomplete archive records require review in quarantine/. Original files have been preserved.',
+    },
     { key: 'archive.unavailable', active: !current, detail: 'No recent archive uploader heartbeat. ' + compact },
     {
       key: 'archive.backlog',

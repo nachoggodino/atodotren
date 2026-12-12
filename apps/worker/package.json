@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./archive-queue": {
+      "types": "./dist/archive-queue.d.ts",
+      "default": "./dist/archive-queue.js"
+    },
     "./archive-spool": {
       "types": "./dist/archive-spool.d.ts",
       "default": "./dist/archive-spool.js"

@@ -24,3 +24,18 @@ void test('A checksum mismatch and a rejected capture are immediately actionable
   assert.equal(rows.get('archive.transfer'), true);
   assert.equal(rows.get('archive.capture_rejected'), true);
 });
+
+void test('a healthy uploader cannot hide a missing producer or one stalled enabled feed', () => {
+  const producer = {
+    schemaVersion: 1, startedAtMs: now - 60 * minute,
+    intervals: { trip_updates: 30_000, service_alerts: 600_000 },
+    committed: { trip_updates: now - 6 * minute, service_alerts: now - 20 * minute },
+  };
+  const condition = (state?: unknown) => archiveObservations(recent, null, now, state)
+    .find(row => row.key === 'archive.producer');
+  assert.equal(condition()?.active, true);
+  assert.equal(condition(producer)?.active, true);
+  assert.match(condition(producer)?.detail ?? '', /trip_updates/);
+  producer.committed.trip_updates = now;
+  assert.equal(condition(producer)?.active, false);
+});

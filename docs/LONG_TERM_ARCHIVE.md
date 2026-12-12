@@ -55,3 +55,15 @@ python3 scripts/archive/verify-raw.py path/to/object.tar.zst --sha256 <expected-
 ```
 
 The verifier does not extract paths from the tar. It validates the compressed object and each bundled payload, and lists any static ZIP references to download and verify separately. Successful verification covers that object, not coverage of every scheduled poll. Keep producer logs and count failed/missing attempts explicitly when calculating coverage.
+
+## Capture failures and recovery
+
+Realtime ingestion hands attempts to a separate local process. Its queue holds at most eight attempts and 64 MiB of payloads, including the write in progress. This is a payload limit, not a process memory limit. Budget for IPC copies and the producer's own Node runtime during the Pi pilot. A response above 64 MiB can still be ingested with a higher live response limit, but archival rejects it and reports a gap. External static ZIPs have a separate 256 MiB limit. Static import runs separately and waits for the ZIP copy before deleting its temporary download.
+
+Only a published spool record is durable. A crash can lose queued attempts. Shutdown waits up to half the worker shutdown budget (capped at five seconds) to drain. A stalled producer is stopped after one minute. Failed opens are retried on subsequent polls. Queue overflow is logged immediately and the rejection marker is coalesced while writes are blocked. Reconcile incident logs with poll counts when assessing coverage.
+
+With archive monitoring enabled, Telegram checks the realtime producer independently of the uploader. The producer records the observation time of each enabled feed's last committed attempt in `producer.json`, including archived HTTP and network failures. Missing status or inactivity beyond the larger of five minutes and three configured intervals opens a producer incident with a two-minute notification grace period. Expect this incident if deliberately draining after stopping producers.
+
+After two minutes, recovery checks interrupted staging records. It promotes complete records, releases empty reservations and moves ambiguous fragments into `quarantine/<record-id>/`. The uploader also isolates malformed records and invalid local payloads there before making a new selection. A remote mismatch keeps the original claim for investigation. Quarantined files still occupy disk outside the active queue quota, so keep the independent filesystem limit and free-space reserve.
+
+For a quarantine incident, inspect the producer and uploader logs, record the affected feeds and times, and copy the entire quarantined directory to a private recovery disk. Verify the copy and investigate the cause before moving the originals out of quarantine. Do not edit the SQLite reservations, fabricate metadata, or discard unverified bytes. The alert remains active while quarantine contains entries. Clearing it does not restore missing coverage.

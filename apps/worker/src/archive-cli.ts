@@ -2,7 +2,8 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createR2ArchiveStore } from './archive-store.js';
-import { ArchiveUploader, archiveErrorCode, readArchiveJson, writeArchiveJson } from './archive-uploader.js';
+import { writeArchiveJson } from './archive-state.js';
+import { ArchiveUploader, archiveErrorCode, readArchiveJson } from './archive-uploader.js';
 
 const ATTEMPT_TIMEOUT_MS = 10 * 60_000;
 

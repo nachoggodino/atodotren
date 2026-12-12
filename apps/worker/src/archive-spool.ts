@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync } from 'node:fs';
-import { copyFile, mkdir, open, opendir, readFile, rename, rm, stat, statfs } from 'node:fs/promises';
+import { closeSync, createReadStream, existsSync, fsyncSync, mkdirSync, openSync, statfsSync } from 'node:fs';
+import { copyFile, mkdir, open, opendir, readFile, rename, rm, rmdir, stat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { syncPath } from './archive-state.js';
+import { MAX_METADATA_BYTES, payloadLimit } from './archive-limits.js';
+import { quarantine } from './archive-quarantine.js';
 
 export type ArchiveSource = 'trip-updates' | 'vehicle-positions' | 'service-alerts' | 'gtfs-static';
 export type ArchiveOutcome = 'success' | 'http-error' | 'transport-error' | 'too-large';
@@ -56,15 +59,6 @@ export function archiveSpoolOptions(environment: NodeJS.ProcessEnv): ArchiveSpoo
   };
 }
 
-async function syncDirectory(path: string): Promise<void> {
-  const directory = await open(path, 'r');
-  try {
-    await directory.sync();
-  } finally {
-    await directory.close();
-  }
-}
-
 async function writeDurable(path: string, contents: string | Uint8Array): Promise<void> {
   const file = await open(path, 'wx', 0o600);
   try {
@@ -89,6 +83,7 @@ export class ArchiveSpool {
     this.#db.exec(`
       PRAGMA synchronous = FULL;
       CREATE TABLE IF NOT EXISTS reservations(id TEXT PRIMARY KEY, bytes INTEGER NOT NULL);
+      CREATE TABLE IF NOT EXISTS allocating(id TEXT PRIMARY KEY REFERENCES reservations(id) ON DELETE CASCADE);
       CREATE TABLE IF NOT EXISTS reconcile_state(id INTEGER PRIMARY KEY, checked_at INTEGER NOT NULL, bytes INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS static_seen(source TEXT PRIMARY KEY, sha256 TEXT NOT NULL);
     `);
@@ -98,7 +93,7 @@ export class ArchiveSpool {
     await mkdir(options.path, { recursive: true, mode: 0o700 });
     await mkdir(join(options.path, 'staging'), { recursive: true, mode: 0o700 });
     await mkdir(join(options.path, 'ready'), { recursive: true, mode: 0o700 });
-    await syncDirectory(options.path);
+    await syncPath(options.path);
     return new ArchiveSpool(options);
   }
 
@@ -115,6 +110,12 @@ export class ArchiveSpool {
     const row = this.#db.prepare('SELECT checked_at FROM reconcile_state WHERE id = 1').get();
     if (typeof row?.checked_at === 'number' && now >= row.checked_at && now - row.checked_at < reconcileIntervalMs) return;
 
+    // A crash between rename and settling the physical allocation must
+    // not charge already-written bytes against the free-space floor twice.
+    const settle = this.#db.prepare('DELETE FROM allocating WHERE id = ?');
+    for (const { id } of this.#db.prepare('SELECT id FROM allocating').all()) {
+      if (typeof id === 'string' && recordIdPattern.test(id) && existsSync(join(this.#ready, id))) settle.run(id);
+    }
     const remove = this.#db.prepare('DELETE FROM reservations WHERE id = ?');
     for (const { id } of this.#db.prepare('SELECT id FROM reservations').iterate()) {
       if (typeof id !== 'string' || !recordIdPattern.test(id)) throw new Error('Invalid archive reservation');
@@ -125,10 +126,6 @@ export class ArchiveSpool {
   }
 
   async #reserve(id: string, bytes: number): Promise<void> {
-    const free = await statfs(this.#options.path, { bigint: true });
-    if (free.bsize * free.bavail < BigInt(this.#options.minFreeBytes) + BigInt(bytes)) {
-      throw new Error('Archive spool disk reserve reached; retained existing captures');
-    }
     const stagingRecord = join(this.#staging, id);
     this.#db.exec('BEGIN IMMEDIATE');
     let madeDirectory = false;
@@ -138,7 +135,15 @@ export class ArchiveSpool {
       if (typeof usage !== 'number' || usage + bytes > this.#options.maxBytes) {
         throw new Error('Archive spool byte limit reached; retained existing captures');
       }
+      // Other producers may have committed their charge but not yet written
+      // any data. Conservatively allow for their entire outstanding allocation.
+      const free = statfsSync(this.#options.path, { bigint: true });
+      const allocating = this.#db.prepare('SELECT coalesce(sum(bytes),0) AS bytes FROM allocating JOIN reservations USING(id)').get();
+      if (free.bsize * free.bavail < BigInt(this.#options.minFreeBytes) + BigInt(bytes) + BigInt(Number(allocating?.bytes))) {
+        throw new Error('Archive spool disk reserve reached; retained existing captures');
+      }
       this.#db.prepare('INSERT INTO reservations (id, bytes) VALUES (?, ?)').run(id, bytes);
+      this.#db.prepare('INSERT INTO allocating (id) VALUES (?)').run(id);
       // The visible marker and charge are committed before any bytes can be written.
       mkdirSync(stagingRecord, { mode: 0o700 });
       madeDirectory = true;
@@ -157,6 +162,17 @@ export class ArchiveSpool {
     }
   }
 
+  #release(id: string): void {
+    this.#db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.#db.prepare('DELETE FROM reservations WHERE id = ? RETURNING bytes').get(id);
+      if (typeof row?.bytes === 'number') this.#db.prepare('UPDATE reconcile_state SET bytes = bytes - ? WHERE id = 1').run(row.bytes);
+      this.#db.exec('COMMIT');
+    } finally {
+      if (this.#db.isTransaction) this.#db.exec('ROLLBACK');
+    }
+  }
+
   public async capture(event: ArchiveAttempt): Promise<void> {
     const observedAt = event.observedAt.toISOString();
     const id = `${observedAt.replaceAll(':', '-')}-${randomUUID()}`;
@@ -164,6 +180,9 @@ export class ArchiveSpool {
     const payload = event.payload;
     const payloadIsBuffer = payload instanceof Uint8Array;
     const payloadBytes = payloadIsBuffer ? payload.byteLength : payload?.bytes ?? 0;
+    if (!Number.isSafeInteger(payloadBytes) || payloadBytes < 0 || payloadBytes > payloadLimit(event.source, event.outcome)) {
+      throw new Error('Archive payload exceeds supported size');
+    }
     const sha256 = payloadIsBuffer ? createHash('sha256').update(payload).digest('hex') : payload?.sha256 ?? null;
     const metadata = JSON.stringify({
       schemaVersion: 1,
@@ -177,22 +196,32 @@ export class ArchiveSpool {
       ...(event.error === undefined ? {} : { error: event.error }),
       ...(event.attempt === undefined ? {} : { attempt: event.attempt }),
     });
+    if (Buffer.byteLength(metadata) + 1 > MAX_METADATA_BYTES) throw new Error('Archive metadata exceeds supported size');
     const stagingRecord = join(this.#staging, id);
     await this.#reserve(id, Math.ceil(payloadBytes / 4096) * 4096 + recordOverheadBytes);
-    if (payloadIsBuffer) {
-      await writeDurable(join(stagingRecord, 'payload.bin'), payload);
-    } else if (payload !== undefined) {
-      const path = join(stagingRecord, 'payload.bin');
-      await copyFile(payload.path, path);
-      const file = await open(path, 'r');
-      try {
-        if ((await file.stat()).size !== payloadBytes) throw new Error('Static archive size changed during capture');
-        await file.sync();
-      } finally {
-        await file.close();
+    try {
+      if (payloadIsBuffer) {
+        await writeDurable(join(stagingRecord, 'payload.bin'), payload);
+      } else if (payload !== undefined) {
+        const path = join(stagingRecord, 'payload.bin');
+        await copyFile(payload.path, path);
+        const file = await open(path, 'r');
+        try {
+          if ((await file.stat()).size !== payloadBytes) throw new Error('Static archive size changed during capture');
+          await file.sync();
+        } finally {
+          await file.close();
+        }
       }
+      await writeDurable(join(stagingRecord, 'metadata.json'), `${metadata}\n`);
+    } catch (error) {
+      // Only our unpublished, known-failed write is disposable. Once metadata
+      // is durable, leave the record for recovery even if publication fails.
+      await rm(stagingRecord, { recursive: true, force: true });
+      await syncPath(this.#staging);
+      this.#release(id);
+      throw error;
     }
-    await writeDurable(join(stagingRecord, 'metadata.json'), `${metadata}\n`);
     await this.#publish(stagingRecord, id);
     if (event.source === 'gtfs-static' && sha256 !== null) {
       this.#db.prepare('INSERT OR REPLACE INTO static_seen (source, sha256) VALUES (?, ?)').run(url, sha256);
@@ -200,10 +229,11 @@ export class ArchiveSpool {
   }
 
   async #publish(stagingRecord: string, id: string): Promise<void> {
-    await syncDirectory(stagingRecord);
+    await syncPath(stagingRecord);
     await rename(stagingRecord, join(this.#ready, id));
-    await syncDirectory(this.#ready);
-    await syncDirectory(this.#staging);
+    await syncPath(this.#ready);
+    await syncPath(this.#staging);
+    this.#db.prepare('DELETE FROM allocating WHERE id = ?').run(id);
   }
 
   public async recordRejection(atMs = Date.now()): Promise<void> {
@@ -211,7 +241,7 @@ export class ArchiveSpool {
     try {
       await writeDurable(temporary, `${JSON.stringify({ atMs, code: 'capture-rejected' })}\n`);
       await rename(temporary, join(this.#options.path, 'capture-last-rejected.json'));
-      await syncDirectory(this.#options.path);
+      await syncPath(this.#options.path);
     } finally {
       await rm(temporary, { force: true });
     }
@@ -224,7 +254,7 @@ export class ArchiveSpool {
       if (!entry.isDirectory() || !recordIdPattern.test(entry.name)) continue;
       const path = join(this.#staging, entry.name);
       try {
-        // Ignore recently staged files to avoid competing with another active command.
+        // Fresh staging directories belong to a potentially active producer.
         if (nowMs - (await stat(path)).mtimeMs < 120_000) continue;
         const saved = await stat(join(path, 'metadata.json'));
         if (saved.size > recordOverheadBytes) throw new Error('Invalid capture metadata');
@@ -247,10 +277,24 @@ export class ArchiveSpool {
             throw new Error('Invalid stored capture checksum');
           }
         }
-        await this.#publish(path, entry.name);
-      } catch {
-        if (existsSync(path)) incomplete += 1;
+      } catch (error) {
+        // Operational errors (e.g. transient device errors) are retryable.
+        if (error instanceof Error && 'code' in error && error.code !== 'ENOENT') throw error;
+        if (!existsSync(path)) continue;
+        incomplete += 1;
+        // An empty reservation has no bytes to salvage. Preserve ambiguous
+        // remnants outside the upload queue and release the stale charge.
+        try {
+          await rmdir(path);
+          await syncPath(this.#staging);
+        } catch (error) {
+          if (!(error instanceof Error && 'code' in error && error.code === 'ENOTEMPTY')) throw error;
+          await quarantine(this.#options.path, path, entry.name);
+        }
+        this.#release(entry.name);
+        continue;
       }
+      await this.#publish(path, entry.name);
     }
     return incomplete;
   }

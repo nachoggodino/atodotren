@@ -28,10 +28,10 @@ function outcome(error: string | undefined, httpStatus: number | undefined): Arc
 }
 
 export async function openArchiveCapture(environment: NodeJS.ProcessEnv, logger: Logger): Promise<ArchiveCapture | undefined> {
-  const options = archiveSpoolOptions(environment);
-  if (options === undefined) return undefined;
   let spool: ArchiveSpool;
   try {
+    const options = archiveSpoolOptions(environment);
+    if (options === undefined) return undefined;
     spool = await ArchiveSpool.open(options);
   } catch (error) {
     logger.error('archive.capture.unavailable', 'Archive spool unavailable; operational ingestion remains enabled', { error });

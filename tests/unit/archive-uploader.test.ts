@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -9,6 +9,7 @@ import { zstdDecompressSync } from 'node:zlib';
 import { S3Client } from '@aws-sdk/client-s3';
 import { ArchiveIntegrityError, createS3ArchiveStore } from '@atodotren/worker/archive-store';
 import { ArchiveUploader } from '@atodotren/worker/archive-uploader';
+import { collectArchiveObservations } from '@atodotren/worker/archive-monitor';
 import { decodeFeed } from '@atodotren/gtfs-realtime';
 import { encodeRealtime } from '../helpers/realtime.js';
 
@@ -163,4 +164,39 @@ void test('static ZIP is preserved unchanged by checksum and linked from the obs
   const observations = bundle(f.objects, key);
   assert.deepEqual([...observations.keys()], ['metadata.jsonl']);
   assert.equal((JSON.parse(String(observations.get('metadata.jsonl'))) as { object: string }).object, staticKey);
+});
+
+void test('malformed and oversize records are preserved while unrelated records ship', async t => {
+  const f = await fixture(t);
+  const at = '2026-12-11T14:01:00.000Z';
+  const damaged = await record(f.ready, at, Buffer.from('keep'));
+  const oversized = await record(f.ready, at, Buffer.from('keep'));
+  await writeFile(join(f.ready, damaged, 'metadata.json'), '{');
+  await writeFile(join(f.ready, oversized, 'metadata.json'), JSON.stringify({
+    schemaVersion: 1, source: 'trip-updates', outcome: 'success', observedAt: at,
+    payloadBytes: 64 * 1024 ** 2 + 1, sha256: 'a'.repeat(64),
+  }));
+  const healthy = await record(f.ready, at, Buffer.from('healthy'));
+  const result = await f.uploader().processOne();
+  assert.ok(result);
+  assert.deepEqual(bundle(f.objects, result.key).get(healthy + '.bin'), Buffer.from('healthy'));
+  const quarantine = join(f.ready, '..', 'quarantine');
+  assert.deepEqual((await readdir(quarantine)).sort(), [damaged, oversized].sort());
+  assert.deepEqual(await readFile(join(quarantine, damaged, 'payload.bin')), Buffer.from('keep'));
+  const observations = await collectArchiveObservations(join(f.ready, '..'), new Date(NOW));
+  assert.equal(observations.find(row => row.key === 'archive.quarantine')?.active, true);
+});
+
+void test('damage found while streaming a claim allows healthy siblings to be selected after restart', async t => {
+  const f = await fixture(t);
+  const at = '2026-12-11T14:01:00.000Z';
+  const bad = await record(f.ready, at, Buffer.from('bad'));
+  const good = await record(f.ready, at, Buffer.from('good'));
+  await writeFile(join(f.ready, bad, 'payload.bin'), 'BAD');
+  await assert.rejects(f.uploader().processOne(), ArchiveIntegrityError);
+  assert.equal(f.objects.size, 0);
+  assert.deepEqual(await readdir(f.ready), [good]);
+  const result = await f.uploader().processOne();
+  assert.ok(result);
+  assert.deepEqual(bundle(f.objects, result.key).get(good + '.bin'), Buffer.from('good'));
 });

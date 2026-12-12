@@ -150,7 +150,7 @@ export class TelegramOperationalMonitor {
         value: null,
         active: observation.active,
         critical: true,
-        criticalAfterMs: observation.key === 'archive.unavailable' ? 120_000 : 0,
+        criticalAfterMs: ['archive.unavailable', 'archive.producer'].includes(observation.key) ? 120_000 : 0,
         title: observation.detail,
         incidentDetail: observation.detail,
         now,

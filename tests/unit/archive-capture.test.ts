@@ -161,3 +161,34 @@ void test('failure to retain an original does not trigger a repeat acquisition o
   assert.equal(notified, true);
   assert.deepEqual(result.body, Uint8Array.from([0x08, 0x7f]));
 });
+
+void test('a failed static copy releases its reservation immediately', async t => {
+  const path = await mkdtemp(join(tmpdir(), 'atodotren-archive-'));
+  const writer = await ArchiveSpool.open({ path, maxBytes: 20 * 1024, minFreeBytes: 0 });
+  t.after(async () => { writer.close(); await rm(path, { recursive: true, force: true }); });
+  const missing = { path: join(path, 'missing.zip'), bytes: 42, sha256: 'b'.repeat(64) };
+  await assert.rejects(writer.capture({ ...feedEvent, source: 'gtfs-static', payload: missing }), /ENOENT/);
+  assert.deepEqual(await readdir(join(path, 'staging')), []);
+  await writer.capture(feedEvent);
+  assert.equal((await readMetadata(path)).length, 1);
+});
+
+void test('crash remnants release stale reservations and preserve partial data for review', async t => {
+  const path = await mkdtemp(join(tmpdir(), 'atodotren-archive-'));
+  const writer = await ArchiveSpool.open({ path, maxBytes: 20 * 1024, minFreeBytes: 0 });
+  t.after(async () => { writer.close(); await rm(path, { recursive: true, force: true }); });
+  for (const empty of [true, false]) {
+    await writer.capture(feedEvent);
+    const [id] = await readdir(join(path, 'ready'));
+    assert.ok(id);
+    const staged = join(path, 'staging', id);
+    await rename(join(path, 'ready', id), staged);
+    await rm(join(staged, 'metadata.json'));
+    if (empty) await rm(join(staged, 'payload.bin'));
+    assert.equal(await writer.recover(), 0);
+    assert.equal(await writer.recover(Date.now() + 180_000), 1);
+    if (!empty) assert.deepEqual(await readFile(join(path, 'quarantine', id, 'payload.bin')), Buffer.from([8, 127, 255]));
+  }
+  await writer.capture(feedEvent);
+  assert.equal((await readMetadata(path)).length, 1);
+});

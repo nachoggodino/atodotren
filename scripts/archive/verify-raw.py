@@ -14,12 +14,13 @@ EVENT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z-[\da-f-]{36}")
 SOURCES = {"trip-updates", "vehicle-positions", "service-alerts", "gtfs-static"}
 MAX_RECORDS = 256
 MAX_PAYLOAD = 64 * 1024**2
+MAX_STATIC = 256 * 1024**2
 MAX_METADATA = 2 * 1024**2
 
 
-def descriptor(entry):
+def descriptor(entry, limit):
     size, sha = entry.get("payloadBytes"), entry.get("sha256")
-    if type(size) is not int or size < 0 or size > MAX_PAYLOAD or not isinstance(sha, str) or not SHA256.fullmatch(sha):
+    if type(size) is not int or size < 0 or size > limit or not isinstance(sha, str) or not SHA256.fullmatch(sha):
         raise ValueError("Invalid payload descriptor")
     return size, sha
 
@@ -27,7 +28,7 @@ def descriptor(entry):
 def verify(stream):
     attempts, payloads, static_objects = set(), {}, {}
     total_bytes = 0
-    with tarfile.open(fileobj=stream, mode="r|", encoding="ascii") as archive:
+    with tarfile.open(fileobj=stream, mode="r|", encoding="ascii", bufsize=tarfile.BLOCKSIZE) as archive:
         manifest = archive.next()
         if manifest is None or manifest.name != "metadata.jsonl" or not manifest.isfile() or not 0 < manifest.size <= MAX_METADATA:
             raise ValueError("Invalid archive metadata member")
@@ -44,8 +45,10 @@ def verify(stream):
                 if entry.get("payloadBytes") != 0 or entry.get("sha256") is not None:
                     raise ValueError("Unreferenced payload")
                 continue
-            size, sha = descriptor(entry)
-            if object_key == f"static/renfe/{sha}.zip" and entry["source"] == "gtfs-static":
+            external = (entry["source"] == "gtfs-static" and entry.get("outcome") == "success"
+                        and object_key == f"static/renfe/{entry.get('sha256')}.zip")
+            size, sha = descriptor(entry, MAX_STATIC if external else MAX_PAYLOAD)
+            if external:
                 static_objects[object_key] = sha
             elif object_key == event_id + ".bin":
                 payloads[object_key] = (size, sha)
