@@ -1,0 +1,63 @@
+name: Experimental Rust worker laboratory
+on:
+  push:
+    branches:
+      - experiment/rust-worker
+    paths:
+      - 'experiments/rust-worker/lab/**'
+      - 'experiments/rust-worker/lab.mjs'
+      - '.github/workflows/rust-worker-lab.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rust-worker-lab-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: rust_lab
+          POSTGRES_PASSWORD: rust_lab
+          POSTGRES_DB: rust_lab
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U rust_lab"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      RUST_LAB_DATABASE_URL: postgresql://rust_lab:rust_lab@127.0.0.1:5432/rust_lab
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: node --check experiments/rust-worker/lab.mjs
+      - run: npm ci
+      - run: npm run build
+      - name: Build native research executable
+        run: |
+          rustc --version
+          cargo build --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - name: Verify parity and measure resources
+        run: node experiments/rust-worker/lab.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: rust-lab-${{ matrix.runner }}
+          path: |
+            rust-lab-report/report.json
+            rust-lab-report/report.md
+            rust-lab-report/**/*.time
+            experiments/rust-worker/lab/Cargo.lock
+          if-no-files-found: warn
