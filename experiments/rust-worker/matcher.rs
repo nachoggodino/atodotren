@@ -11,7 +11,7 @@ fn resolve<'a>(mut matches: impl Iterator<Item=&'a str>, label: &'static str) ->
     let first=matches.next()?;
     if matches.next().is_some() {Some(("ambiguous",None))} else {Some((label,Some(first)))}
 }
-fn within<'a>(candidates: &[&Candidate<'a>], q: &Query<'a>, position: &str) -> Option<Match<'a>> {
+fn within<'a>(candidates: &[&Candidate<'a>], q: &Query<'_>, position: &str) -> Option<Match<'a>> {
     let applicable = |c: &&&Candidate<'a>| c.position == position && (c.date == "-" || c.date == q.date);
     if q.trip != "-" {
         let exact: Vec<_> = candidates.iter().filter(applicable).filter(|c| c.trip == q.trip).copied().collect();
@@ -23,7 +23,7 @@ fn within<'a>(candidates: &[&Candidate<'a>], q: &Query<'a>, position: &str) -> O
     let fallback: Vec<_> = candidates.iter().filter(applicable).filter(|c| c.route==q.route && c.start==q.start && (q.stop=="-" || c.stop==q.stop)).copied().collect();
     resolve(fallback.into_iter().map(|c|c.id), if position=="active" {"active-unique-fallback"} else {"previous-unique-fallback"})
 }
-fn matching<'a>(candidates: &[&Candidate<'a>], q: &Query<'a>) -> Match<'a> {
+fn matching<'a>(candidates: &[&Candidate<'a>], q: &Query<'_>) -> Match<'a> {
     if q.trip=="incomplete" {return ("unmatched",None);}
     // All queries have explicit dates. Applicable temporal distances are 0.
     if let Some(r)=within(candidates,q,"active") {return r;}
@@ -72,7 +72,7 @@ fn main() {
     for _ in 0..12 {
         for q in &queries {
             let (d,id)=std::hint::black_box(lookup(std::hint::black_box(q)));
-            checksum+=d.len()+1+id.unwrap_or("").len();
+            checksum+=std::hint::black_box(format!("{}:{}",d,id.unwrap_or(""))).len();
         }
     }
     let match_ms=started.elapsed().as_secs_f64()*1000.0;

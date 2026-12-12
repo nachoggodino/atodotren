@@ -60,7 +60,7 @@ function run(path,kind) {
   function lookup(q) {
     const d=q.descriptor;
     const selected=kind==='indexed'?[...new Set([...(trips.get(d.tripId)??[]),...(d.routeId!==undefined&&q.seconds!==undefined?fallbacks.get(fallbackLookupKey(d.routeId,Number(q.seconds)))??[]:[])])]:candidates;
-    const r=matchTrip({...base,candidates:selected},d,q.hints);
+    const r=matchTrip(kind==='indexed'?{...base,candidates:selected}:base,d,q.hints);
     return r.disposition+':'+(r.candidate?.lineId??'');
   }
   const setupMs=performance.now()-init;
