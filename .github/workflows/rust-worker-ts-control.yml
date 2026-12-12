@@ -1,0 +1,55 @@
+name: Experimental whole worker TypeScript control
+on:
+  push:
+    branches:
+      - experiment/rust-worker
+    paths:
+      - 'experiments/rust-worker/ts-control/**'
+      - '.github/workflows/rust-worker-ts-control.yml'
+permissions:
+  contents: read
+concurrency:
+  group: rust-worker-ts-control-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  control:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - name: Baseline - current worker
+        run: |
+          mkdir -p rust-ts-control/baseline
+          bash scripts/local-resource-audit.sh worker-resource
+          cp -a worker-resource-report/. rust-ts-control/baseline/
+      - name: Cache formatter and share service calendars
+        run: |
+          node experiments/rust-worker/ts-control/patch.mjs calendar
+          npm run test:unit
+          mkdir -p rust-ts-control/calendar
+          bash scripts/local-resource-audit.sh worker-resource
+          cp -a worker-resource-report/. rust-ts-control/calendar/
+      - name: Add indexed matching above 32 candidates
+        run: |
+          node experiments/rust-worker/ts-control/patch.mjs index
+          npm run test:unit
+          mkdir -p rust-ts-control/index
+          bash scripts/local-resource-audit.sh worker-resource
+          cp -a worker-resource-report/. rust-ts-control/index/
+      - name: Compare resource reports and functional counters
+        run: node experiments/rust-worker/ts-control/report.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: whole-worker-ts-${{ matrix.runner }}
+          path: rust-ts-control/
+          if-no-files-found: warn
