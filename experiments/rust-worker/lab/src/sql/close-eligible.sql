@@ -1,7 +1,7 @@
 
       SELECT j.service_date::text, j.id::text FROM core.journey j
-      WHERE j.finalized_at IS NULL AND j.scheduled_end_at + make_interval(secs => $1) <= $2::text::timestamptz
-        AND ($3::text::date IS NULL OR j.service_date = $3::date)
+      WHERE j.finalized_at IS NULL AND j.scheduled_end_at + make_interval(secs => $1::integer) <= $2::text::timestamptz
+        AND ($3::text::date IS NULL OR j.service_date = $3::text::date)
         AND NOT EXISTS (
           SELECT 1 FROM ingest.stop_evidence e
           WHERE e.service_date=j.service_date AND e.feed_version_id=j.feed_version_id
