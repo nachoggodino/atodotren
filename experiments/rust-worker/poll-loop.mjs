@@ -172,6 +172,12 @@ async function report(){
   assert.deepEqual(health,{consecutive_failures:0,durable:true,postgres:true,heartbeat:true,spool_pending_count:0});
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.stop_evidence")).rows[0].count)>0);
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.live_vehicle_state")).rows[0].count)>0);
+  const incidentsBefore=(await pool.query("SELECT incident_key,is_open,occurrence_count,last_notified_at IS NOT NULL AS notified FROM operations.notification_incident WHERE incident_key IN ('heartbeat.failure','ingest.repeated_failure') ORDER BY incident_key")).rows;
+  assert.deepEqual(incidentsBefore,[
+   {incident_key:'heartbeat.failure',is_open:false,occurrence_count:1,notified:false},
+   {incident_key:'ingest.repeated_failure',is_open:false,occurrence_count:1,notified:false},
+  ]);
+  console.log('POLL LOOP INCIDENT OBSERVATIONS OK');
   const lifecycle=await outageAndSignal(pool,dir,workload);
   const service=await serviceCandidate(pool,dir,workload);
   const incidents=await incidentsBenchmark(pool,output);

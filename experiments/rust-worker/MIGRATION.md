@@ -10,7 +10,9 @@ This is an experimental branch, not a deployable service. Existing production Ty
 - Manual repairs/rebuilds, GTFS static import, manual retention authorize/apply/acknowledgement and administrative commands remain with TypeScript. Do not silently route them through incomplete native implementations.
 
 - Experimental runtime image: native Ubuntu 24.04 CI build, non-root UID 1000, no Node.js, no production Compose changes. `Cargo.lock` generation and packaging CI are in progress.
-- Notification episode tracking has a differential audit against the PostgreSQL-backed TypeScript tracker using mock transports. Real SMTP/Telegram delivery and integration of incident observations into ingestion remain blocked for release.
+- Notification episode tracking has a differential audit against the PostgreSQL-backed TypeScript tracker using mock transports. The loop now observes the same heartbeat, matching, malformed, spool, stale and persistence incidents as the TS worker with persisted episodes and no real transport configured. Real SMTP/Telegram delivery remains blocked for release.
+
+- Concurrent resource soak: 60 cycles of 120 trains with both worker and maintenance running, using independent disposable databases per runtime. Sampled RSS/PSS and CPU are process-only; PostgreSQL and the harness are excluded. This is a short controlled soak, not a long-term stability guarantee.
 
 ## Release blockers
 - Wire the worker and maintenance daemons to their production environment config, TLS, reconnect/statement deadlines, signal-driven shutdown, operational health/alert semantics, heartbeat, existing CLI and Docker/Compose contracts. Verify runtime roles and database schema compatibility without changing production.

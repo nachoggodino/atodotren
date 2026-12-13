@@ -41,6 +41,15 @@ impl<C:GenericClient> Store for PgStore<'_,C>{
   Ok(self.db.execute("UPDATE operations.notification_incident SET is_open=false,recovered_at=clock_timestamp(),last_observed_at=clock_timestamp() WHERE incident_key=$1 AND is_open",&[&key])?==1)
  }
 }
+// Preserve local episode counters across transient database outages, but
+// never mark an episode as delivered without successful durable state writes.
+struct OfflineStore;
+impl Store for OfflineStore{
+ fn read(&mut self,_:&str)->Result<Option<State>>{Err("database unavailable".into())}
+ fn save(&mut self,_:&str,_:i32,_:&Value)->Result<bool>{Err("database unavailable".into())}
+ fn mark(&mut self,_:&str)->Result<bool>{Err("database unavailable".into())}
+ fn close(&mut self,_:&str)->Result<bool>{Err("database unavailable".into())}
+}
 #[derive(Default)]
 pub struct Tracker{states:BTreeMap<String,State>}
 fn send(delivered:&mut BTreeSet<usize>,eligible:impl IntoIterator<Item=usize>,recovery:bool,transport:&mut impl FnMut(usize,bool)->bool)->bool{
@@ -54,6 +63,12 @@ fn send(delivered:&mut BTreeSet<usize>,eligible:impl IntoIterator<Item=usize>,re
 }
 fn closed(s:&mut State)->&'static str{*s=State::default();"recovered"}
 impl Tracker{
+ pub fn observe_runtime(&mut self,db:Option<&mut postgres::Client>,observation:&Value)->Result<&'static str>{
+  match db{
+   Some(db)=>self.observe(&mut PgStore{db,fault:None},observation,0,|_,_|false),
+   None=>self.observe(&mut OfflineStore,observation,0,|_,_|false)
+  }
+ }
  fn observe(&mut self,store:&mut impl Store,o:&Value,channels:usize,mut deliver:impl FnMut(usize,bool)->bool)->Result<&'static str>{
   let key=o["incidentKey"].as_str().ok_or("incidentKey")?;
   let threshold:i32=o["threshold"].as_i64().unwrap_or(3).try_into()?;

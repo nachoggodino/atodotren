@@ -1,6 +1,6 @@
 //! Experimental finite HTTP polling loop. The entrypoint intentionally
 //! restricts both PostgreSQL and HTTP to local test fixtures.
-use crate::{acquire,decoder,evidence_writer,normalizer::{normalize_one,checksum},persist::persist_batch,spool::Spool,static_index::StaticCache,worker_core::identities,committed_replay,shutdown};
+use crate::{acquire,decoder,evidence_writer,normalizer::{normalize_one,checksum},persist::persist_batch,spool::Spool,static_index::StaticCache,worker_core::identities,committed_replay,shutdown,incidents::Tracker};
 use chrono::{DateTime,Utc,SecondsFormat};
 use postgres::Client;
 use serde_json::{Value,json};
@@ -57,7 +57,8 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  // during the run use the same validated local connection contract.
  let mut pg=if service{None}else{Some(connect()?)};
  let mut cache=StaticCache::default();
- let mut spool=Spool::open(path,f["spoolMaxBytes"].as_u64().unwrap_or(64*1024*1024),f["spoolMaxBacklogMs"].as_i64().unwrap_or(48*3600*1000))?;
+ let spool_capacity=f["spoolMaxBytes"].as_u64().unwrap_or(64*1024*1024);
+ let mut spool=Spool::open(path,spool_capacity,f["spoolMaxBacklogMs"].as_i64().unwrap_or(48*3600*1000))?;
  let http=acquire::client(Duration::from_millis(timeout))?;
  let heartbeat=f["heartbeatUrl"].as_str();
  if let Some(url)=heartbeat{let u=reqwest::Url::parse(url)?;if u.scheme()!="http"||u.host_str()!=Some("127.0.0.1"){return Err("only loopback heartbeat permitted".into())}}
@@ -67,13 +68,26 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  let mut report=json!({"cyclesAttempted":0,"successfulCycles":0,"postgresPersistedFeeds":0,"spooledFeeds":0,"replayedFeeds":0,"evidenceInserted":0,"evidenceRepeated":0,"matchedMadrid":0,"nonMadrid":0,"unmatched":0,"invalid":0,"responseBytes":0,"stoppedBySignal":false});
  let mut last_alert:Option<Instant>=None;
  let mut failures=0u64;
+ let mut incidents=Tracker::default();
+ let mut last_success=Instant::now();let mut last_heartbeat=last_success;
+ let mut previous_dropped=spool.stats()?.dropped_count;
+ let threshold=f["failureThreshold"].as_u64().unwrap_or(3);
+ let recovery_threshold=f["matchingRecoveryThreshold"].as_u64().unwrap_or(3);
+ let minimum=f["matchingRateMinimum"].as_f64().unwrap_or(0.02);
+ let recovery_minimum=f["matchingRateRecoveryMinimum"].as_f64().unwrap_or(0.05);
+ let malformed_maximum=f["malformedRateMaximum"].as_f64().unwrap_or(0.25);
+ let spool_warning=f["spoolWarningRatio"].as_f64().unwrap_or(0.75);
+ let stale=Duration::from_millis(f["staleAfterMs"].as_u64().unwrap_or(120000));
+ if !(1..=100).contains(&threshold)||!(1..=100).contains(&recovery_threshold)||minimum>=recovery_minimum||[minimum,recovery_minimum,malformed_maximum,spool_warning].iter().any(|r|!(0.0..=1.0).contains(r)){return Err("invalid incident configuration".into())}
  for cycle in 0u64..{
   if cycles.is_some_and(|n|cycle>=n){break}
   if shutdown::requested(&stop){break}
   let cycle_start=Instant::now();let mut successful=true;let mut polls=0;
+  let(mut matched,mut matchable,mut invalid,mut entities)=(0u64,0u64,0u64,0u64);let mut static_mismatch=false;
   inc(&mut report,"cyclesAttempted",1);
   ensure(&mut pg,&connect);
-  if let Some(db)=pg.as_mut(){match committed_replay::drain_interruptible(db,&mut spool,false,&stop){Ok(n)=>inc(&mut report,"replayedFeeds",n),Err(_)=>pg=None}}
+  let mut replay_failed=pg.is_none()&&spool.stats()?.pending_count>0;
+  if let Some(db)=pg.as_mut(){match committed_replay::drain_interruptible(db,&mut spool,false,&stop){Ok(n)=>inc(&mut report,"replayedFeeds",n),Err(_)=>{replay_failed=true;pg=None;}}}
   for e in endpoints{
    if shutdown::requested(&stop){successful=false;break}
    if e["enabled"]==false{continue}
@@ -106,13 +120,16 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
        ensure(&mut pg,&connect);
        let index=match pg.as_mut(){Some(db)=>cache.load(db,&request,at,false,false),None=>cache.offline(&request)};
        match index{
-        Err(_)=>fail(&mut poll,"persistence_error","static.index_unavailable"),
+        Err(_)=>{static_mismatch=true;fail(&mut poll,"persistence_error","static.index_unavailable")},
         Ok((index,_))=>{
          let normalized=normalize_one(&feed,&captured,&index)?;
          poll["feedHeaderTimestamp"]=feed["headerTimestamp"].clone();poll["entityTotal"]=feed["entityTotal"].clone();
          for k in ["matchedMadrid","nonMadrid","unmatched","invalid"]{
           let field=format!("{k}Count");poll[&field]=normalized[&field].clone();inc(&mut report,k,normalized[&field].as_u64().unwrap_or(0));
          }
+         matched+=normalized["matchedMadridCount"].as_u64().unwrap_or(0);
+         matchable+=normalized["matchedMadridCount"].as_u64().unwrap_or(0)+normalized["unmatchedCount"].as_u64().unwrap_or(0);
+         invalid+=normalized["invalidCount"].as_u64().unwrap_or(0);entities+=feed["entityTotal"].as_u64().unwrap_or(0);
          batch=Some(normalized);
         }
        }
@@ -128,13 +145,35 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
    if !durable{successful=false}
    inc(&mut report,"evidenceInserted",inserted);inc(&mut report,"evidenceRepeated",repeated);
   }
-  if successful&&polls>0{inc(&mut report,"successfulCycles",1);failures=0;}else{failures+=1;}
+  if successful&&polls>0{inc(&mut report,"successfulCycles",1);failures=0;last_success=Instant::now();}else{failures+=1;}
   let heartbeat_at=if successful&&polls>0&&!shutdown::requested(&stop){
    if let (Some(url),Some(client))=(heartbeat,heartbeat_client.as_ref()){
-    match client.get(url).send(){Ok(response) if response.status().is_success()=>{heartbeat_delivered+=1;Some(now())},_=>{heartbeat_failed+=1;None}}
+    match client.get(url).send(){Ok(response) if response.status().is_success()=>{heartbeat_delivered+=1;last_heartbeat=Instant::now();Some(now())},_=>{heartbeat_failed+=1;None}}
    }else{None}
   }else{None};
   let stats=spool.stats()?;
+  let shed=stats.dropped_count>previous_dropped;previous_dropped=stats.dropped_count;
+  let matching_rate=if matchable==0{1.0}else{matched as f64/matchable as f64};
+  let malformed_rate=if entities==0{0.0}else{invalid as f64/entities as f64};
+  let observation=|key:&str,active:bool,limit:u64,title:&str,body:String|json!({"incidentKey":key,"active":active,"threshold":limit,"title":title,"body":body});
+  let mut matching=observation("ingest.matching_collapse",matching_rate<minimum,threshold,"Madrid matching rate collapsed",format!("Current matching rate: {matching_rate:.3}."));
+  matching["recoveryObserved"]=json!(matching_rate>recovery_minimum);matching["recoveryThreshold"]=json!(recovery_threshold);
+  if heartbeat.is_some()&&successful&&polls>0&&!shutdown::requested(&stop){
+   let active=heartbeat_at.is_none();
+   let body=if active{"Ingestion persisted durably but the external heartbeat failed."}else{"External heartbeat delivery succeeded again."};
+   incidents.observe_runtime(pg.as_mut(),&observation("heartbeat.failure",active,threshold,"Heartbeat delivery failed",body.into()))?;
+  }
+  for o in [
+   observation("ingest.repeated_failure",!successful,threshold,"Repeated ingestion failure",format!("{failures} consecutive cycle(s) have failed.")),
+   matching,
+   observation("ingest.malformed_spike",malformed_rate>malformed_maximum,threshold,"Malformed realtime entity spike",format!("Current malformed rate: {malformed_rate:.3}.")),
+   observation("spool.growth",stats.size_bytes as f64/spool_capacity as f64>spool_warning,threshold,"SQLite spool growth",format!("Current spool size: {} bytes.",stats.size_bytes)),
+   observation("spool.shedding",shed,1,"SQLite spool shed operations",format!("Dropped operation count: {}.",stats.dropped_count)),
+   observation("spool.replay_failure",replay_failed,threshold,"SQLite replay failure","Ordered PostgreSQL replay did not complete.".into()),
+   observation("static.version_mismatch",static_mismatch,threshold,"Realtime/static version mismatch","No usable active/previous static matching index was available.".into()),
+   observation("ingest.stale",last_success.elapsed()>stale,threshold,"Successful ingestion is stale",format!("No successful durable cycle within {}ms.",stale.as_millis())),
+   observation("heartbeat.stale",heartbeat.is_some()&&last_heartbeat.elapsed()>stale,threshold,"External heartbeat is stale",format!("No successful heartbeat within {}ms.",stale.as_millis())),
+  ]{incidents.observe_runtime(pg.as_mut(),&o)?;}
   if let Some(db)=pg.as_mut(){
    let durable=successful.then(now);let postgres=if stats.pending_count==0{durable.clone()}else{None};
    let code=(!successful).then_some("cycle.failed");
@@ -151,6 +190,12 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
 
 fn env_bool(key:&str,default:bool)->Result<bool>{
  match std::env::var(key).as_deref(){Ok("true")=>Ok(true),Ok("false")=>Ok(false),Ok("")|Err(_)=>Ok(default),_=>Err(format!("invalid {key}").into())}
+}
+fn env_ratio(key:&str,default:f64)->Result<f64>{
+ let raw=std::env::var(key).ok().filter(|v|!v.trim().is_empty());
+ let ratio=match raw{Some(v)=>v.parse::<f64>().map_err(|_|format!("invalid {key}"))?,None=>default};
+ if !(0.0..=1.0).contains(&ratio){return Err(format!("invalid {key}").into())}
+ Ok(ratio)
 }
 pub fn serve(once:bool)->Result<Value>{
  use crate::db_connection::{RuntimeDb,env_integer};
@@ -179,7 +224,14 @@ pub fn serve(once:bool)->Result<Value>{
   "maxResponseBytes":env_integer("GTFS_RT_MAX_RESPONSE_BYTES",33554432,1,268435456)?,
   "spoolMaxBytes":env_integer("SQLITE_SPOOL_MAX_BYTES",1073741824,1,10737418240)?,
   "spoolMaxBacklogMs":env_integer("SQLITE_SPOOL_MAX_BACKLOG_MS",172800000,1,172800000)?,
-  "heartbeatUrl":std::env::var("HEARTBEAT_URL").ok().filter(|s|!s.trim().is_empty())
+  "heartbeatUrl":std::env::var("HEARTBEAT_URL").ok().filter(|s|!s.trim().is_empty()),
+  "failureThreshold":env_integer("INGEST_ALERT_FAILURE_THRESHOLD",3,1,100)?,
+  "staleAfterMs":env_integer("INGEST_STALE_AFTER_MS",120000,1,86400000)?,
+  "matchingRateMinimum":env_ratio("INGEST_MATCHING_RATE_MINIMUM",0.02)?,
+  "matchingRateRecoveryMinimum":env_ratio("INGEST_MATCHING_RATE_RECOVERY_MINIMUM",0.05)?,
+  "matchingRecoveryThreshold":env_integer("INGEST_MATCHING_RECOVERY_THRESHOLD",3,1,100)?,
+  "malformedRateMaximum":env_ratio("INGEST_MALFORMED_RATE_MAXIMUM",0.25)?,
+  "spoolWarningRatio":env_ratio("SQLITE_SPOOL_WARNING_RATIO",0.75)?
  });
  let cycles=if once{Some(1)}else if std::env::var_os("ATODOTREN_AUDIT_CYCLES").is_some(){Some(env_integer("ATODOTREN_AUDIT_CYCLES",60,1,1000)?)}else{None};
  run_mode(&config,Path::new(&path),cycles,||db.connect(),true)
