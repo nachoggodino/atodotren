@@ -21,6 +21,8 @@ jobs:
         with:
           node-version: 24.24.0
           cache: npm
+      - name: Verify Docker cgroup capability fields before building
+        run: docker info --format '{{.MemoryLimit}} {{.SwapLimit}} {{.CPUCfsQuota}}' | grep -qx 'true true true'
       - run: npm ci
       - run: npm run build --silent
       - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
@@ -56,3 +58,4 @@ jobs:
         with:
           name: pi-audit-ci-results
           path: pi-audit-bundle/pi-audit-results.*/
+          if-no-files-found: warn

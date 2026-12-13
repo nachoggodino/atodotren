@@ -6,7 +6,7 @@ cd "$(dirname "$(realpath "$0")")"
 [[ $(id -u) != 0 && $(uname -m) == aarch64 ]] || { echo 'Run as normal ARM64 user'; exit 1; }
 use_sudo=$(printenv PI_AUDIT_USE_SUDO || true)
 d(){ if [[ "$use_sudo" == 1 ]]; then sudo -n docker "$@"; else docker "$@"; fi; }
-d info --format '{{.MemoryLimit}} {{.SwapLimit}} {{.CpuCfsQuota}}' | grep -qx 'true true true' || { echo 'Docker access and CPU/memory/swap limits required; do not change host configuration'; exit 1; }
+d info --format '{{.MemoryLimit}} {{.SwapLimit}} {{.CPUCfsQuota}}' | grep -qx 'true true true' || { echo 'Docker access and CPU/memory/swap limits required; do not change host configuration'; exit 1; }
 read -r commit < candidate.txt
 [[ $commit =~ ^[0-9a-f]{40}$ ]]
 sha256sum -c pi-audit.sha256
