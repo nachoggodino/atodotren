@@ -25,6 +25,7 @@ mod incidents;
 mod smtp;
 mod doctor;
 mod runtime_profile;
+mod health;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -42,6 +43,10 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     if a.get(1).map(String::as_str)==Some("doctor"){
         if a.len()!=2{return Err("usage: doctor".into())}
         serde_json::to_writer(std::io::stdout().lock(),&doctor::serve()?)?;return Ok(());
+    }
+    if a.get(1).map(String::as_str)==Some("healthcheck"){
+        let result=match a.as_slice(){[_,_,service]=>health::check(service)?,_=>return Err("usage: healthcheck ingest|maintain".into())};
+        serde_json::to_writer(std::io::stdout().lock(),&result)?;return Ok(());
     }
     if a.get(1).map(String::as_str)==Some("config-check"){
         let result=match a.as_slice(){[_,_,service] if service=="ingest"=>poll_loop::serve(false,true)?,[_,_,service] if service=="maintain"=>maintenance::serve(false,true)?,_=>return Err("usage: config-check ingest|maintain".into())};

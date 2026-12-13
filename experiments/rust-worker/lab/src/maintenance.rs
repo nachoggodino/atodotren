@@ -122,6 +122,7 @@ pub fn serve(once:bool,check_only:bool)->Result<Value>{
  let pilot=match std::env::var("MAINTENANCE_PILOT_RETENTION").as_deref(){Ok("true")=>true,Ok("false")|Err(_)=>false,_=>return Err("invalid MAINTENANCE_PILOT_RETENTION".into())};
  let mut schedule=Schedule::new(&after,&before,pilot)?;
  if check_only{return Ok(json!({"ok":true,"profile":profile.name(),"service":"maintenance","intervalMs":interval,"pilotRetention":pilot}))}
+ let progress=crate::health::Progress::start("maintain")?;
  let stop=shutdown::install()?;
  let mut pg=None;let mut cache=Checkpoints::default();
  let mut report=json!({"cyclesAttempted":0,"operationFailures":0,"finalizationAttempts":0,"stoppedBySignal":false});
@@ -149,6 +150,9 @@ pub fn serve(once:bool,check_only:bool)->Result<Value>{
    report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);
    events.push(json!({"kind":"connect","success":false}));
   }
+  // Only successful core maintenance work counts as progress. A blocked
+  // daily finalization is reported independently in the operation events.
+  if events.len()>=3&&events.iter().take(3).all(|e|e["success"]==true){if let Some(progress)=&progress{progress.mark();}}
   // Events are streamed, not accumulated over the lifetime of the daemon.
   eprintln!("{}",json!({"event":"maintenance.cycle","report":report,"operations":events}));
   if once{break}

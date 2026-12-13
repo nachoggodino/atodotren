@@ -25,6 +25,7 @@ function docker(args,{allowFailure=false}={}){
 function create(command,env,extra=[]){
  const name='atodotren-native-package-'+randomUUID();
  const id=docker(['create','--name',name,'--network','host','--mount','type=volume,source='+volume+',target=/spool',
+  ...((extra.length>0)?['--health-cmd','/usr/local/bin/atodotren-native healthcheck '+command[0]]:[]),
   ...extra,...Object.entries(env).flatMap(([k,v])=>['--env',k+'='+v]),image,...command]);
  assert.match(id,/^[a-f0-9]{64}$/);containers.add(id);return id;
 }

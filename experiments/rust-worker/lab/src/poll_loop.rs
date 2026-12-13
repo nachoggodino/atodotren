@@ -56,6 +56,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  }
  // Fail closed on a malformed or non-local DB configuration. Reconnects
  // during the run use the same validated local connection contract.
+ let progress=if service{crate::health::Progress::start("ingest")?}else{None};
  let mut pg=if service{None}else{Some(connect()?)};
  let mut cache=StaticCache::default();
  let spool_capacity=f["spoolMaxBytes"].as_u64().unwrap_or(64*1024*1024);
@@ -181,6 +182,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
    let args=[failures.to_string(),stats.pending_count.to_string(),stats.size_bytes.to_string(),stats.dropped_count.to_string()];
    if db.execute(HEALTH,&[&durable,&postgres,&args[0],&code,&args[1],&args[2],&args[3],&heartbeat_at]).is_err(){pg=None;}
   }
+  if successful&&polls>0{if let Some(progress)=&progress{progress.mark();}}
   if service{eprintln!("{}",json!({"event":"ingest.cycle","report":report,"spoolPending":stats.pending_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}));}
   if cycles.is_none_or(|n|cycle+1<n){shutdown::wait(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()),&stop);}
  }
@@ -239,6 +241,7 @@ pub fn serve(once:bool,check_only:bool)->Result<Value>{
  if let Some(url)=config["heartbeatUrl"].as_str(){if !profile.heartbeat(&reqwest::Url::parse(url).map_err(|_|"invalid heartbeat URL")?){return Err("heartbeat outside allowed profile".into())}}
  let cycles=if once{Some(1)}else if std::env::var_os("ATODOTREN_AUDIT_CYCLES").is_some(){Some(env_integer("ATODOTREN_AUDIT_CYCLES",60,1,1000)?)}else{None};
  let smtp=crate::smtp::Smtp::from_env(profile)?;
+ if config["matchingRateMinimum"].as_f64().unwrap()>=config["matchingRateRecoveryMinimum"].as_f64().unwrap(){return Err("invalid matching recovery minimum".into())}
  if check_only{return Ok(json!({"ok":true,"profile":profile.name(),"service":"worker","enabledFeeds":endpoints.len(),"smtpConfigured":smtp.is_some(),"heartbeatConfigured":config["heartbeatUrl"].is_string()}))}
  run_mode(&config,Path::new(&path),cycles,||db.connect(),true,smtp.as_ref(),profile)
 }
