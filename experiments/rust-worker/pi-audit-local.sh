@@ -22,12 +22,7 @@ disk=$(df -Pk "$HOME" | awk 'NR==2{print $4}')
 [[ $disk -ge 12582912 ]] || { echo 'Require >= 12 GiB free in HOME filesystem'; exit 1; }
 docker_root=$(d info --format '{{.DockerRootDir}}')
 # df of the actual Docker filesystem, not the live checkout or /tmp.
-if [[ "$use_sudo" == 1 ]]; then
- # Do not require additional sudo rights: use filesystem nearest accessible path.
- docker_disk=$(df -Pk "$docker_root" 2>/dev/null | awk 'NR==2{print $4}' || true)
-else
- docker_disk=$(df -Pk "$docker_root" 2>/dev/null | awk 'NR==2{print $4}' || true)
-fi
+docker_disk=$(df -Pk "$docker_root" 2>/dev/null | awk 'NR==2{print $4}' || true)
 if [[ -z "$docker_disk" || "$docker_disk" -lt 12582912 ]]; then
  echo 'Cannot verify >= 12 GiB free on Docker storage filesystem'; exit 1
 fi
@@ -116,6 +111,9 @@ run_builder typescript "$node_builder" bash -ec '
  cp experiments/rust-worker/soak.mjs /payload/experiments/rust-worker/
  cp experiments/rust-worker/lab/target/release/atodotren-rust-lab /payload/experiments/rust-worker/lab/target/release/
 '
+# The image runs with an arbitrary non-root host UID; make only the
+# isolated payload readable/traversable. The parent host work directory stays 0700.
+chmod -R a+rX "$payload"
 # Image assembly contains no compilation. Reuse the same audit Dockerfile.
 image="atodotren-pi-audit:$commit"
 d build --label "org.opencontainers.image.revision=$commit" -t "$image" -f "$src/experiments/rust-worker/Dockerfile.pi-audit" "$work/context"

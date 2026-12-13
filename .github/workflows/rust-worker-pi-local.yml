@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Validate shell syntax
+        run: bash -n experiments/rust-worker/pi-audit-local.sh && bash -n experiments/rust-worker/pi-audit.sh
       - name: Build from Git and run isolated resource audit
         run: PI_AUDIT_CYCLES=20 bash experiments/rust-worker/pi-audit-local.sh "$GITHUB_SHA"
       - name: Show build diagnostics without exporting environment
