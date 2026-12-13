@@ -1,3 +1,4 @@
+import { incidentsBenchmark } from './incidents.mjs';
 import assert from 'node:assert/strict';
 import { spawn,spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
@@ -173,7 +174,8 @@ async function report(){
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.live_vehicle_state")).rows[0].count)>0);
   const lifecycle=await outageAndSignal(pool,dir,workload);
   const service=await serviceCandidate(pool,dir,workload);
-  const metrics={...result,lifecycle,service,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
+  const incidents=await incidentsBenchmark(pool,output);
+  const metrics={...result,lifecycle,service,incidents:incidents.result.observations.length,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
   const md=['# Native local HTTP polling loop','',JSON.stringify(metrics,null,2)].join('\n')+'\n';
   writeFileSync(join(output,'report.json'),JSON.stringify(metrics,null,2));writeFileSync(join(output,'report.md'),md);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);

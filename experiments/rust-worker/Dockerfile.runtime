@@ -1,8 +1,7 @@
 # Audit-only image. The binary is built on a native Ubuntu 24.04 runner.
 # Production Compose and existing Node images are deliberately untouched.
 FROM ubuntu:24.04
-RUN groupadd -g 1000 atodotren && useradd -u 1000 -g 1000 -M -s /usr/sbin/nologin atodotren \
-    && install -d -o 1000 -g 1000 /spool /app
+RUN install -d -o 1000 -g 1000 /spool /app
 COPY --chmod=0555 atodotren-native /usr/local/bin/atodotren-native
 USER 1000:1000
 WORKDIR /app

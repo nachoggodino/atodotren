@@ -5,6 +5,7 @@ on:
     paths:
       - 'experiments/rust-worker/lab/**'
       - 'experiments/rust-worker/poll-loop*'
+      - 'experiments/rust-worker/incidents.mjs'
       - '.github/workflows/rust-worker-loop.yml'
 permissions:
   contents: read
