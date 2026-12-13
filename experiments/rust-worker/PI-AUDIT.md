@@ -14,6 +14,14 @@ The experimental native packaging CI exports the architecture-specific runtime i
 
 The native binary and the Docker image do not yet support production targets. The current soak harness additionally needs Node 24, built TS packages, Docker and a fresh disposable PostgreSQL on loopback. Run this on a separate host or approved hardware audit window, using a distinct checkout. Never source the live .env. The shell harness generates local test URLs and removes only its own temporary database container. Do not run it if doing so could cause OOM or degraded production ingesta.
 
+## Gate 2b: local build without GitHub Actions artifacts
+
+Use an independent clean Git checkout of the exact experimental commit. Run `bash experiments/rust-worker/pi-audit-local.sh <full-commit-sha>` as the normal user. If authorized for Docker access only, prefix with `PI_AUDIT_USE_SUDO=1`; do not change group membership or socket permissions.
+
+The launcher archives the pinned Git commit into a fresh private directory under HOME, uses the local Docker socket, and compiles Rust and TypeScript **sequentially**, each limited to one CPU, 2 GiB RAM, zero additional swap, and one Cargo job. It requires 4 GiB available memory before compilation and checks active swapping, 12 GiB of disk in HOME and Docker storage, temperature and memory during the build. Dependency downloads use public registries; no Actions artifacts, GitHub token, live environment, or production mounts. Image assembly reuses the tested audit Dockerfile; Docker daemon overhead and image transfer are outside the builder CPU/RAM limits. Image tag includes the exact Git commit, image ID is checked, and public builder image IDs and versions are recorded. Cargo and npm use lockfiles; builder tags may change.
+
+The existing isolated comparison starts only after the local image smoke check. Default is 60 cycles; `PI_AUDIT_CYCLES=20` permits a smaller smoke run. Stop on any safety limit or build failure, do not increase resource caps automatically. The launcher retains build logs, host monitor and test results in its own directory, and removes only its disposable containers.
+
 ## Gate 3: release and rollback (not approved yet)
 
 Before switching any live service: finish peak-load parity; compare representative production feed replay (sanitized, immutable captured fixtures); verify Neon TLS/roles and SMTP TLS/authentication without exposing secrets; prove shutdown during active SQL and HTTP, and validate both services with the production healthcheck contract. Verify exact SQL output and resource budgets, not only row counts.

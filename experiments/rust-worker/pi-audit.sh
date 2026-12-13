@@ -1,12 +1,18 @@
 #!/usr/bin/env bash
-# Use only the disposable prebuilt bundle. No production mounts, Compose,
+# Use a disposable verified prebuilt bundle or locally built audit image. No production mounts, Compose,
 # credentials, published ports, or external network in the test containers.
 set -Eeuo pipefail
 cd "$(dirname "$(realpath "$0")")"
 [[ $(id -u) != 0 && $(uname -m) == aarch64 ]] || { echo 'Run as normal ARM64 user'; exit 1; }
 use_sudo=$(printenv PI_AUDIT_USE_SUDO || true)
-d(){ if [[ "$use_sudo" == 1 ]]; then sudo -n docker "$@"; else docker "$@"; fi; }
+d(){ if [[ "$use_sudo" == 1 ]]; then sudo -n docker --host unix:///var/run/docker.sock "$@"; else docker --host unix:///var/run/docker.sock "$@"; fi; }
 d info --format '{{.MemoryLimit}} {{.SwapLimit}} {{.CPUCfsQuota}}' | grep -qx 'true true true' || { echo 'Docker access and CPU/memory/swap limits required; do not change host configuration'; exit 1; }
+local_image=false
+case "$#" in
+  0) ;;
+  1) [[ "$1" == --local-image ]] || exit 2; local_image=true ;;
+  *) exit 2 ;;
+esac
 read -r commit < candidate.txt
 [[ $commit =~ ^[0-9a-f]{40}$ ]]
 sha256sum -c pi-audit.sha256
@@ -19,7 +25,13 @@ cycles=$(printenv PI_AUDIT_CYCLES || echo 60)
 [[ $cycles =~ ^(20|60)$ ]] || { echo 'Choose 20 or 60 cycles'; exit 1; }
 image="atodotren-pi-audit:$commit"
 pgimage=postgres:18.7-bookworm
-d load -i pi-audit.tar.gz
+if [[ "$local_image" == false ]]; then
+ d load -i pi-audit.tar.gz
+else
+ read -r expected_image < local-image.txt
+ [[ "$expected_image" =~ ^sha256:[0-9a-f]{64}$ ]]
+ [[ $(d image inspect "$image" --format "{{.Id}}") == "$expected_image" ]]
+fi
 [[ $(d image inspect "$image" --format '{{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}') == "arm64 $commit" ]]
 d image inspect "$pgimage" >/dev/null 2>&1 || d pull "$pgimage"
 out=$(mktemp -d "$PWD/pi-audit-results.XXXXXXXX")
