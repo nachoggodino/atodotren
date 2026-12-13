@@ -5,6 +5,8 @@ on:
     branches: [experiment/rust-worker]
     paths:
       - '.github/workflows/rust-worker-real-feed.yml'
+      - 'experiments/rust-worker/worker-core.mjs'
+      - 'experiments/rust-worker/capture-public-feeds.mjs'
 permissions:
   contents: read
 concurrency:
@@ -20,6 +22,11 @@ jobs:
         with:
           node-version: 24.24.0
           cache: npm
+      - name: Validate replay harness syntax before building or capturing feeds
+        run: |
+          node --check experiments/rust-worker/worker-core.mjs
+          node --check experiments/rust-worker/capture-public-feeds.mjs
+          bash -n experiments/rust-worker/worker-core.sh
       - run: npm ci
       - run: npm run build --silent
       - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml

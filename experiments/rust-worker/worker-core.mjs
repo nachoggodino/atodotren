@@ -105,10 +105,7 @@ async function report(){
   }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
 
-const firstDifference=(a,b,path='
-  const path=process.argv[3],f=JSON.parse(readFileSync(path,'utf8')),start=performance.now(),result=await runTs(f,path,process.argv[4]);console.log(JSON.stringify({workMs:performance.now()-start,result}));
-}else if(process.argv[2]==='real')await realReport(process.argv[3]);else await report();
-)=>{
+const firstDifference=(a,b,path='$')=>{
  if(Object.is(a,b))return null;
  if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return path;
  if(Array.isArray(a)!==Array.isArray(b))return path;
@@ -155,6 +152,7 @@ async function realReport(corpus){
   // No raw vehicle identifiers/positions or payloads are exported. Compare
   // full normalized batch digests and complete persisted row projections.
   const parts={};
+  assert.deepEqual(Object.keys(rust.result).sort(),Object.keys(ts.result).sort(),'worker core result keys');
   for(const k of Object.keys(ts.result)){
    const a=ts.result[k],b=rust.result[k];
    parts[k]={ts:digest(a),rust:digest(b),equal:digest(a)===digest(b),...(Array.isArray(a)?{tsCount:a.length,rustCount:b?.length}:{} )};
@@ -175,4 +173,4 @@ async function realReport(corpus){
 
 if(process.argv[2]==='child'){
   const path=process.argv[3],f=JSON.parse(readFileSync(path,'utf8')),start=performance.now(),result=await runTs(f,path,process.argv[4]);console.log(JSON.stringify({workMs:performance.now()-start,result}));
-}else await report();
+}else if(process.argv[2]==='real')await realReport(process.argv[3]);else await report();
