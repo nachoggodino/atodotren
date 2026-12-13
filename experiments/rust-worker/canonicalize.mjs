@@ -108,7 +108,7 @@ async function report(){
    const state=await snapshot(pool);
    assert.deepEqual(state,expected,name+' durable materialization');
    verify(native.result.reports,state);
-   for(const [v,s] of [['ts',tsResult],['rust',native]]){const {result,...m}=s;data.push({name,v,...m});}
+   for(const [v,s] of [['ts',tsResult],['rust',native]]){const m={...s};delete m.result;data.push({name,v,...m});}
    console.log('CANONICALIZE PARITY OK '+name);
   };
   await run('create',[{serviceDate:date,limit:12},{serviceDate:date,limit:100},{serviceDate:date,limit:100},{serviceDate:date,limit:100}],(r,state)=>{

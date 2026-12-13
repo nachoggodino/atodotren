@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
+import { writeFileSync,readFileSync,appendFileSync } from 'node:fs';
 import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { workerPool } from '../../tests/helpers/resource-audit-workload.mjs';

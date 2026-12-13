@@ -20,6 +20,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig*.json'
+      - 'eslint.config.mjs'
       - '.github/workflows/rust-worker-regression.yml'
   pull_request:
     branches: [main]
@@ -41,6 +42,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'tsconfig*.json'
+      - 'eslint.config.mjs'
       - '.github/workflows/rust-worker-regression.yml'
   workflow_dispatch:
 permissions:
@@ -73,6 +75,7 @@ jobs:
         id: build
         run: |
           npm ci
+          npm run lint
           npm run build
           cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Rust unit tests

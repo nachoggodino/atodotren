@@ -22,7 +22,7 @@ async function ts(f){
     for(req of f.requests){
       try{
         const i=await cache.load(req.descriptors,req.routes,req.stops,req.inferenceDates,req.now);
-        const candidates=i.candidates.map(({serviceCalendar,serviceDates,...c})=>({...c,fixtureId:JSON.stringify([c.feedVersionId,c.tripId]),...(serviceDates===undefined?{}:{serviceDates:[...serviceDates]})}));
+        const candidates=i.candidates.map((candidate)=>{const c={...candidate};delete c.serviceCalendar;delete c.serviceDates;const serviceDates=candidate.serviceDates;return {...c,fixtureId:JSON.stringify([c.feedVersionId,c.tripId]),...(serviceDates===undefined?{}:{serviceDates:[...serviceDates]})};});
         out.push({index:sortIndex({versionIdentity:i.versionIdentity,candidates,alertRoutes:Object.fromEntries(i.alertRoutes??[]),alertStops:Object.fromEntries(i.alertStops??[]),incompleteLookupKeys:[...(i.incompleteLookupKeys??[])]}),fallback:cache.usedFallback});
       }catch(e){if(!req.expectError)throw e;out.push({error:true});}
     }

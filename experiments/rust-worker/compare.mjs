@@ -26,7 +26,7 @@ function generate(scale) {
     lines.push(row('Q',trip,route,start,'20261211','-'));
   }
   lines.push(row('C',id++,'active','incomplete','10-incomplete',1,date,'s'));
-  lines.push(row('C',id++,'active','undated','10-undated',2,'-','s'));
+  lines.push(row('C',id,'active','undated','10-undated',2,'-','s'));
   lines.push(row('Q','incomplete','10-incomplete',1,date,'s'));
   lines.push(row('Q','undated','10-undated',2,date,'s'));
   lines.push(row('Q','national','-', '-',date,'-'));

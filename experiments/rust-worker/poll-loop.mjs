@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { createServer as tcpServer,connect } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
-import { mkdtemp,rm,readFile,readdir,mkdir,writeFile } from 'node:fs/promises';
+import { mkdtemp,rm,readFile,readdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
@@ -200,9 +200,9 @@ async function archiveCandidate(pool,dir,workload){
   try{
    const tasks=await readdir('/proc/'+parent+'/task');
    const pids=new Set();
-   for(const t of tasks){try{for(const n of (await readFile('/proc/'+parent+'/task/'+t+'/children','utf8')).trim().split(/\s+/))if(/^\d+$/.test(n))pids.add(Number(n));}catch{}}
-   for(const n of pids){try{if((await readFile('/proc/'+n+'/cmdline','utf8')).includes('archive-producer'))return n;}catch{}}
-  }catch{}
+   for(const t of tasks){try{for(const n of (await readFile('/proc/'+parent+'/task/'+t+'/children','utf8')).trim().split(/\s+/))if(/^\d+$/.test(n))pids.add(Number(n));}catch{/* Process may have exited between discovery and inspection. */}}
+   for(const n of pids){try{if((await readFile('/proc/'+n+'/cmdline','utf8')).includes('archive-producer'))return n;}catch{/* Process may have exited between discovery and inspection. */}}
+  }catch{/* Process may have exited between discovery and inspection. */}
   return null;
  }
  try{
@@ -259,7 +259,7 @@ async function archiveCandidate(pool,dir,workload){
   console.log('NATIVE ARCHIVE LIVE SERVICE OK '+JSON.stringify({edge:result.report.archive,blocked:a,quota:full.report.archive}));
   return {edge:result.report.archive,blocked:a,quota:full.report.archive};
  }finally{
-  if(pid)try{process.kill(pid,'SIGCONT')}catch{}
+  if(pid)try{process.kill(pid,'SIGCONT')}catch{/* Process may have exited between discovery and inspection. */}
   if(child&&child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
  }

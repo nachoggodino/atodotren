@@ -60,7 +60,7 @@ function proc(pid,pss){
   const rss=Number(status.match(/^VmRSS:\s+(\d+)/m)?.[1]??0)/1024;
   if(!rss)return null;
   let proportional=null;
-  if(pss){try{const match=readFileSync('/proc/'+pid+'/smaps_rollup','utf8').match(/^Pss:\s+(\d+)/m);if(match)proportional=Number(match[1])/1024;}catch{}}
+  if(pss){try{const match=readFileSync('/proc/'+pid+'/smaps_rollup','utf8').match(/^Pss:\s+(\d+)/m);if(match)proportional=Number(match[1])/1024;}catch{/* Optional process sample or non-JSON log line. */}}
   return {rssMiB:rss,pssMiB:proportional,cpuMs:(Number(f[11])+Number(f[12]))*1000/clockTicks};
  }catch{return null;}
 }
@@ -82,9 +82,9 @@ function treeSample(pid,pss,cpuSeen){
       visited.add(child);todo.push(child);
       const m=proc(child,pss);if(m){metrics.push(m);cpuSeen.set(child,Math.max(cpuSeen.get(child)??0,m.cpuMs));}
      }
-    }catch{}
+    }catch{/* Optional process sample or non-JSON log line. */}
    }
-  }catch{}
+  }catch{/* Optional process sample or non-JSON log line. */}
  }
  return {rssMiB:metrics.reduce((a,x)=>a+x.rssMiB,0),pssMiB:metrics.every(x=>x.pssMiB!==null)?metrics.reduce((a,x)=>a+x.pssMiB,0):null,
   cpuMs:[...cpuSeen.values()].reduce((a,b)=>a+b,0),descendants:metrics.length-1};
@@ -98,7 +98,7 @@ function launch(command,args,env){
  };
  child.stdout.on('data',d=>stdout+=d);
  child.stderr.on('data',d=>{stderr=(stderr+d).slice(-16000);partial+=d.toString();let i;
-  while((i=partial.indexOf('\n'))!==-1){const line=partial.slice(0,i);partial=partial.slice(i+1);try{const e=JSON.parse(line);if(e.event==='maintenance.operation')observe(e);else if(e.event==='maintenance.cycle')for(const op of e.operations??[])observe(op);}catch{}}
+  while((i=partial.indexOf('\n'))!==-1){const line=partial.slice(0,i);partial=partial.slice(i+1);try{const e=JSON.parse(line);if(e.event==='maintenance.operation')observe(e);else if(e.event==='maintenance.cycle')for(const op of e.operations??[])observe(op);}catch{/* Optional process sample or non-JSON log line. */}}
   if(partial.length>65536)partial='';
  });
  const done=new Promise((res,rej)=>{

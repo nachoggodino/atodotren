@@ -22,7 +22,7 @@ function runTs(f,path){
       case 'ack':spool.acknowledge(c.sequence);results.push(null);break;
       case 'purge':results.push(spool.purgeExpired(c.now));break;
       case 'reopen':spool.close();spool=new OutageSpool(path,f.maxBytes,f.maxBacklogMs);results.push(null);break;
-      case 'stats':{const {sizeBytes,...s}=spool.stats();results.push(s);break;}
+      case 'stats':{const s={...spool.stats()};delete s.sizeBytes;results.push(s);break;}
       default:throw Error('unknown');
     }
   }}finally{spool.close();}
