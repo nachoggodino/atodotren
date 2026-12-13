@@ -5,9 +5,13 @@ use serde_json::{Value,json};
 use std::path::Path;
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 pub fn drain(pg:&mut Client,spool:&mut Spool,stop_after_commit:bool)->Result<u64>{
+ drain_interruptible(pg,spool,stop_after_commit,&std::sync::atomic::AtomicBool::new(false))
+}
+pub fn drain_interruptible(pg:&mut Client,spool:&mut Spool,stop_after_commit:bool,stop:&std::sync::atomic::AtomicBool)->Result<u64>{
  spool.purge_expired(chrono::Utc::now().timestamp_millis())?;
  let mut replayed=0;
- while let Some((seq,env))=spool.peek()?{
+ while !crate::shutdown::requested(stop){
+  let Some((seq,env))=spool.peek()? else{break};
   let mut tx=pg.transaction()?;
   persist_batch(&mut tx,&env["poll"],env.get("batch"))?;
   tx.commit()?;

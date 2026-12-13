@@ -1,6 +1,6 @@
 //! Finite maintenance runner for integration tests. No production connection
 //! is permitted by its entrypoint. The scheduler uses Madrid civil time.
-use crate::{analytics,canonicalize,closure,replay::Checkpoints};
+use crate::{analytics,canonicalize,closure,replay::Checkpoints,shutdown};
 use postgres::Client;
 use serde_json::{Value,json};
 use chrono::{DateTime,Utc,Timelike};
@@ -87,10 +87,18 @@ pub fn run(f:&Value)->Result<Value>{
  let mut schedule=settings(f)?;
  let instants=f["instants"].as_array().ok_or("instants")?;
  if instants.is_empty()||instants.len()>1000{return Err("invalid cycle count".into())}
- let mut pg=crate::evidence_writer::connect_local()?;let mut cache=Checkpoints::default();
+ let stop=shutdown::install()?;
+ let mut pg=Some(crate::evidence_writer::connect_local()?);let mut cache=Checkpoints::default();
  let mut report=json!({"cyclesAttempted":0,"operationFailures":0,"finalizationAttempts":0,"stoppedBySignal":false});
  let mut events=vec![];
- for instant in instants{cycle(&mut pg,&mut cache,parse(instant)?,&mut schedule,&mut report,&mut events);}
+ for instant in instants{
+  if shutdown::requested(&stop){break}
+  if pg.as_ref().is_some_and(Client::is_closed){pg=None;}
+  if pg.is_none(){pg=crate::evidence_writer::connect_local().ok();}
+  if let Some(db)=pg.as_mut(){cycle(db,&mut cache,parse(instant)?,&mut schedule,&mut report,&mut events);}
+  else{report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);events.push(json!({"kind":"connect","success":false}));}
+ }
+ report["stoppedBySignal"]=json!(shutdown::requested(&stop));
  Ok(json!({"report":report,"events":events}))
 }
 #[cfg(test)]

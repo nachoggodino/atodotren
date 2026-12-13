@@ -1,10 +1,10 @@
 //! Experimental finite HTTP polling loop. The entrypoint intentionally
 //! restricts both PostgreSQL and HTTP to local test fixtures.
-use crate::{acquire,decoder,evidence_writer,normalizer::{normalize_one,checksum},persist::persist_batch,spool::Spool,static_index::StaticCache,worker_core::identities,committed_replay};
+use crate::{acquire,decoder,evidence_writer,normalizer::{normalize_one,checksum},persist::persist_batch,spool::Spool,static_index::StaticCache,worker_core::identities,committed_replay,shutdown};
 use chrono::{DateTime,Utc,SecondsFormat};
 use postgres::Client;
 use serde_json::{Value,json};
-use std::{path::Path,sync::atomic::AtomicBool,time::{Duration,Instant}};
+use std::{path::Path,time::{Duration,Instant}};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 const HEALTH:&str="UPDATE operations.ingest_health SET
  last_durable_cycle_at=COALESCE($1::text::timestamptz,last_durable_cycle_at),
@@ -16,11 +16,14 @@ fn now()->String{Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)}
 fn inc(v:&mut Value,k:&str,n:u64){v[k]=json!(v[k].as_u64().unwrap_or(0)+n)}
 fn ensure(pg:&mut Option<Client>){if pg.is_none(){*pg=evidence_writer::connect_local().ok();}}
 fn persist(pg:&mut Option<Client>,spool:&mut Spool,poll:&Value,batch:Option<&Value>)->Result<(bool,bool,u64,u64)>{
+ // Never let a fresh capture overtake an older unacknowledged envelope.
+ if spool.stats()?.pending_count==0 {
  ensure(pg);
  if let Some(client)=pg.as_mut(){
   let attempt=(||->Result<Value>{let mut tx=client.transaction()?;let result=persist_batch(&mut tx,poll,batch)?;tx.commit()?;Ok(result)})();
   if let Ok(result)=attempt{return Ok((true,true,result["evidenceInserted"].as_u64().unwrap_or(0),result["evidenceRepeated"].as_u64().unwrap_or(0)))}
   *pg=None;
+ }
  }
  let mut envelope=json!({"poll":poll});if let Some(batch)=batch{envelope["batch"]=batch.clone();}
  let queued=spool.enqueue(envelope)?;
@@ -52,16 +55,18 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
  let mut cache=StaticCache::default();
  let mut spool=Spool::open(path,64*1024*1024,48*3600*1000)?;
  let http=acquire::client(Duration::from_millis(timeout))?;
- let stop=AtomicBool::new(false);
+ let stop=shutdown::install()?;
  let mut report=json!({"cyclesAttempted":0,"successfulCycles":0,"postgresPersistedFeeds":0,"spooledFeeds":0,"replayedFeeds":0,"evidenceInserted":0,"evidenceRepeated":0,"matchedMadrid":0,"nonMadrid":0,"unmatched":0,"invalid":0,"responseBytes":0,"stoppedBySignal":false});
  let mut last_alert:Option<Instant>=None;
  let mut failures=0u64;
  for cycle in 0..cycles{
+  if shutdown::requested(&stop){break}
   let cycle_start=Instant::now();let mut successful=true;let mut polls=0;
   inc(&mut report,"cyclesAttempted",1);
   ensure(&mut pg);
-  if let Some(db)=pg.as_mut(){match committed_replay::drain(db,&mut spool,false){Ok(n)=>inc(&mut report,"replayedFeeds",n),Err(_)=>pg=None}}
+  if let Some(db)=pg.as_mut(){match committed_replay::drain_interruptible(db,&mut spool,false,&stop){Ok(n)=>inc(&mut report,"replayedFeeds",n),Err(_)=>pg=None}}
   for e in endpoints{
+   if shutdown::requested(&stop){successful=false;break}
    if e["enabled"]==false{continue}
    let kind=e["kind"].as_str().unwrap();
    if kind=="service_alerts"{
@@ -122,8 +127,9 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
    let args=[failures.to_string(),stats.pending_count.to_string(),stats.size_bytes.to_string(),stats.dropped_count.to_string()];
    if db.execute(HEALTH,&[&durable,&postgres,&args[0],&code,&args[1],&args[2],&args[3]]).is_err(){pg=None;}
   }
-  if cycle+1<cycles{std::thread::sleep(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()));}
+  if cycle+1<cycles{shutdown::wait(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()),&stop);}
  }
+ report["stoppedBySignal"]=json!(shutdown::requested(&stop));
  let stats=spool.stats()?;
  Ok(json!({"report":report,"spoolPending":stats.pending_count,"spoolDropped":stats.dropped_count}))
 }

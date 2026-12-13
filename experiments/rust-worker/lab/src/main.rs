@@ -20,6 +20,7 @@ mod canonicalize;
 mod analytics;
 mod maintenance;
 mod db_connection;
+mod shutdown;
 
 use serde_json::Value;
 use serde::Serialize;

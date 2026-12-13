@@ -55,12 +55,15 @@ pub fn persist_evidence(tx:&mut impl GenericClient,ops:&[Value])->Result<(u64,u6
     flush(tx,&pending)?;Ok((inserted,repeated))
 }
 pub fn connect_local()->Result<Client>{
-    let config:postgres::Config=std::env::var("TEST_WORKER_DATABASE_URL")?.parse()?;
+    let mut config:postgres::Config=std::env::var("TEST_WORKER_DATABASE_URL")?.parse()?;
     if config.get_dbname()!=Some("atodotren_audit") || config.get_user()!=Some("atodotren_worker") ||
        config.get_hosts().len()!=1 || config.get_hostaddrs().iter().any(|a|!a.is_loopback()) || !matches!(&config.get_hosts()[0],Host::Tcp(h) if h=="127.0.0.1"){
         return Err("refusing non-disposable database".into())
     }
-    Ok(config.connect(NoTls)?)
+    config.connect_timeout(std::time::Duration::from_secs(3));
+    let mut pg=config.connect(NoTls)?;
+    pg.query_one("SELECT set_config('statement_timeout','5000',false)",&[])?;
+    Ok(pg)
 }
 const SNAPSHOT:&str="SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.stop_evidence e";
 const STATE:&str="SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY evidence_key),'[]'::jsonb)::text FROM ingest.evidence_state e";
