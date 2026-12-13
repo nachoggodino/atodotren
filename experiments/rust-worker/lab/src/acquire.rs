@@ -57,7 +57,7 @@ pub fn fetch(client:&Client,url:&str,max:usize,stop:&AtomicBool,mut retry_delay:
   };
   if let Some(code)=failure{
    if attempt==1&&!canceled(stop){drop(response);wait(retry_delay(),stop);continue}
-   return Err(err(code,None,attempt,start))
+   return Err(err(if canceled(stop){"network_error"}else{code},None,attempt,start))
   }
   return Ok(Acquired{body,status,attempts:attempt,duration_ms:elapsed(start)})
  }

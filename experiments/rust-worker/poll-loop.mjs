@@ -92,6 +92,33 @@ async function outageAndSignal(pool,dir,workload){
  }
 }
 
+async function activeHttpShutdown(pool,dir){
+ let requested,received=0;
+ const entered=new Promise(resolve=>requested=resolve);
+ const server=createServer((req,res)=>{
+  received++;res.writeHead(200,{'Content-Type':'application/x-protobuf'});res.write(Buffer.from([0]));requested();
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ let running;
+ try{
+  const before=Number((await pool.query('SELECT count(*) FROM ingest.poll_run')).rows[0].count);
+  running=await startNative({cycles:100,cycleIntervalMs:10000,alertIntervalMs:10000,requestTimeoutMs:2000,maxResponseBytes:33554432,endpoints:[{kind:'trip_updates',enabled:true,url:'http://127.0.0.1:'+server.address().port+'/slow'}]},join(dir,'active-http.sqlite'),'active-http');
+  await Promise.race([entered,running.result.then(()=>{throw Error('poll exited before request')})]);
+  const began=performance.now();assert.ok(running.child.kill('SIGTERM'));
+  const r=await running.result;running=undefined;
+  const shutdownMs=performance.now()-began,q=r.result.report;
+  assert.equal(q.stoppedBySignal,true);assert.equal(q.cyclesAttempted,1);assert.equal(q.successfulCycles,0);
+  assert.equal(q.postgresPersistedFeeds,1);assert.equal(received,1);assert.equal(r.result.spoolPending,0);
+  assert.equal(Number((await pool.query('SELECT count(*) FROM ingest.poll_run')).rows[0].count),before+1);
+  assert.ok(shutdownMs<4000,JSON.stringify({shutdownMs}));
+  console.log('ACTIVE HTTP SHUTDOWN DURABLE FAILED POLL OK '+JSON.stringify({shutdownMs,report:q}));
+  return {shutdownMs,report:q};
+ }finally{
+  if(running){running.child.kill('SIGKILL');await running.result.catch(()=>{});}
+  server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+ }
+}
+
 async function serviceCandidate(pool,dir,workload){
  const server=createServer((req,res)=>{res.writeHead(200,{'Content-Type':'application/x-protobuf'}).end(workload.feeds[0].trip_updates);});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -180,8 +207,9 @@ async function report(){
   console.log('POLL LOOP INCIDENT OBSERVATIONS OK');
   const lifecycle=await outageAndSignal(pool,dir,workload);
   const service=await serviceCandidate(pool,dir,workload);
+  const activeHttp=await activeHttpShutdown(pool,dir);
   const incidents=await incidentsBenchmark(pool,output);
-  const metrics={...result,lifecycle,service,incidents:incidents.result.observations.length,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
+  const metrics={...result,lifecycle,service,activeHttp,incidents:incidents.result.observations.length,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
   const md=['# Native local HTTP polling loop','',JSON.stringify(metrics,null,2)].join('\n')+'\n';
   writeFileSync(join(output,'report.json'),JSON.stringify(metrics,null,2));writeFileSync(join(output,'report.md'),md);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);

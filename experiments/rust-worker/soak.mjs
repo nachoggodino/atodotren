@@ -190,7 +190,13 @@ async function audit(){
    j.lifecycle_status,j.trip_relationship) ORDER BY j.source_trip_id,j.start_time,s.stop_sequence),'[]'::jsonb)::text AS value
    FROM core.journey_stop s JOIN core.journey j ON j.service_date=s.service_date AND j.id=s.journey_id`)).rows[0].value;
   const semanticDigest=createHash('sha256').update(semantic).digest('hex');
-  for(const kind of ['canonicalize','close-journeys','aggregate']){assert.equal(maintenance.operations[kind]?.attempts,m.cyclesAttempted,kind+' operation event count');assert.equal(maintenance.operations[kind].failures,0);}
+  for(const kind of ['canonicalize','close-journeys','aggregate']){
+   const operation=maintenance.operations[kind];assert.ok(operation);
+   // SIGTERM may finish the current transaction and skip remaining operations
+   // in the last attempted cycle. Earlier cycles must have complete events.
+   assert.ok(operation.attempts>=m.cyclesAttempted-1&&operation.attempts<=m.cyclesAttempted,kind+' operation event count');
+   assert.equal(operation.failures,0);
+  }
   const report={runtime,cycles,trains,interval,maintenanceInterval,serviceDate:date,semanticDigest,workerReport:q,maintenanceReport:m,maintenanceOperations:maintenance.operations,rows,
    resources:{worker:summarize(samples,'worker'),maintenance:summarize(samples,'maintenance'),combined:summarize(samples,'total')},elapsedMs:performance.now()-start};
   writeFileSync(join(output,runtime+'.json'),JSON.stringify(report,null,2));writeFileSync(join(output,runtime+'-samples.json'),JSON.stringify(samples));
