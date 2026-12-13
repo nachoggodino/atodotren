@@ -21,19 +21,13 @@ async function snapshot(db){
  return out;
 }
 async function ts(f){
- const pool=workerPool(),client=await pool.connect(),reports=[],cache=new CanonicalCheckpointCache();
- const proxy={query:(...args)=>client.query(...args),connect:async()=>({release(){},query:async(sql,args)=>{
-  if(sql.startsWith('BEGIN'))return client.query('SAVEPOINT canonical');
-  if(sql==='COMMIT')return client.query('RELEASE SAVEPOINT canonical');
-  if(sql==='ROLLBACK'){await client.query('ROLLBACK TO SAVEPOINT canonical');return client.query('RELEASE SAVEPOINT canonical');}
-  return client.query(sql,args);
- }})};
+ // Independent disposable oracle DB: actual per-journey transactions and
+ // commits, exactly as TS maintenance runs them. No savepoint surrogate.
+ const pool=workerPool('atodotren_audit_upgrade'),reports=[],cache=new CanonicalCheckpointCache();
  try{
-  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
-  for(const opts of f.options)reports.push(project(await canonicalizeJourneys({pool:proxy,checkpointCache:cache,...opts})));
-  const state=await snapshot(client);
-  await client.query('ROLLBACK');return {reports,state};
- }finally{client.release();await pool.end();}
+  for(const opts of f.options)reports.push(project(await canonicalizeJourneys({pool,checkpointCache:cache,...opts})));
+  return {reports};
+ }finally{await pool.end();}
 }
 function sample(v,file,tag){
  const time=join(output,tag+'.time'),args=v==='rust'?[binary,'canonicalize',file,'1']:[process.execPath,process.argv[1],'child',file];
@@ -60,21 +54,26 @@ async function store(pool,bytes){
 async function report(){
  mkdirSync(output,{recursive:true});
  const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-canonicalize-')),data=[];
+ let oracleAdmin,oraclePool;
  try{
-  await importFixture(pool,dir);
+  // The helper and shell guard require the local disposable audit instance.
+  await admin.query('CREATE DATABASE atodotren_audit_upgrade');
+  oracleAdmin=await prepareDatabase('atodotren_audit_upgrade');oraclePool=workerPool('atodotren_audit_upgrade');
+  await importFixture(pool,dir);await importFixture(oraclePool,dir);
   const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date;
   const workload=prepareFeeds({date,scenario:'running',trains:120,count:4});
-  await store(pool,workload.feeds[0].trip_updates);
-  await store(pool,workload.feeds[1].trip_updates);
+  const storeBoth=async bytes=>{const a=await store(pool,bytes),b=await store(oraclePool,bytes);assert.deepEqual(a,b,'identical normalized evidence input');return a;};
+  await storeBoth(workload.feeds[0].trip_updates);
+  await storeBoth(workload.feeds[1].trip_updates);
   const run=async(name,options,verify)=>{
    const file=join(output,name+'.json');writeFileSync(file,JSON.stringify({options}));
-   const before=await snapshot(pool);
+   assert.deepEqual(await snapshot(pool),await snapshot(oraclePool),'identical pre-operation state');
    const tsResult=sample('ts',file,name+'-ts');
-   assert.deepEqual(await snapshot(pool),before,'TS oracle rollback');
+   const expected=await snapshot(oraclePool);
    const native=sample('rust',file,name+'-rust');
    assert.deepEqual(native.result.reports,tsResult.result.reports,name+' reports');
    const state=await snapshot(pool);
-   assert.deepEqual(state,tsResult.result.state,name+' durable materialization');
+   assert.deepEqual(state,expected,name+' durable materialization');
    verify(native.result.reports,state);
    for(const [v,s] of [['ts',tsResult],['rust',native]]){const {result,...m}=s;data.push({name,v,...m});}
    console.log('CANONICALIZE PARITY OK '+name);
@@ -84,14 +83,14 @@ async function report(){
    assert.equal(state.journeys.length,120);assert.ok(state.stops.length>=360);
    assert.ok(state.journeys.every(j=>j.evidence_version!==null&&j.lifecycle_status==='open'));
   });
-  const third=await store(pool,workload.feeds[2].trip_updates);
+  const third=await storeBoth(workload.feeds[2].trip_updates);
   assert.ok(third.length>0);
   // One late cancellation with no vehicle presence, exercising final state and all stops.
   const source=decodeFeed(workload.feeds[3].trip_updates,'trip_updates');
   const target=source.entities[0].trip;
   const stamp=source.headerTimestamp+30;
   const canceled=pb.FeedMessage.encode({header:{gtfsRealtimeVersion:'2.0',timestamp:stamp},entity:[{id:'cancel-fixture',tripUpdate:{trip:{tripId:target.tripId,routeId:target.routeId,startDate:target.startDate,startTime:target.startTime,scheduleRelationship:3},timestamp:stamp}}]}).finish();
-  await store(pool,canceled);
+  await storeBoth(canceled);
   await run('update',[{serviceDate:date,limit:100},{serviceDate:date,limit:100},{serviceDate:date,limit:100}],(r,state)=>{
    assert.equal(r.reduce((n,x)=>n+x.journeysCreated,0),0);
    assert.ok(r.reduce((n,x)=>n+x.journeysUpdated,0)>0);
@@ -100,11 +99,11 @@ async function report(){
    const j=state.journeys.find(j=>j.lifecycle_status==='canceled');
    assert.ok(state.stops.filter(s=>s.source_trip_id===j.source_trip_id).every(s=>s.evidence_status==='canceled'&&s.finalized_at!==null));
   });
-  const lines=['# Native canonicalization: real committed state parity','','TypeScript reference uses a rollback-only transaction. Rust uses real per-journey commits. Generated IDs and wall-clock audit timestamps are excluded. Timings are exploratory, one execution per variant.','','| Case | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---|---|---:|---:|---:|'];
+  const lines=['# Native canonicalization: real committed state parity','','Both runtimes use real per-journey commits on independently migrated disposable databases. Identical normalized inputs, reports and durable states are asserted. Generated IDs and wall-clock audit timestamps are excluded. Timings are exploratory, one execution per variant.','','| Case | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---|---|---:|---:|---:|'];
   for(const m of data)lines.push('| '+[m.name,m.v,m.cpuMs.toFixed(0),m.rssMiB.toFixed(2),m.workMs.toFixed(2)].join(' | ')+' |');
   const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
- }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
+ }finally{if(oraclePool)await oraclePool.end();if(oracleAdmin)await oracleAdmin.end();await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
 if(process.argv[2]==='child'){
  const f=JSON.parse(readFileSync(process.argv[3],'utf8')),start=performance.now(),result=await ts(f);console.log(JSON.stringify({workMs:performance.now()-start,result}));
