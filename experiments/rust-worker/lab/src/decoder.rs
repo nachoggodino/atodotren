@@ -127,7 +127,7 @@ fn decode_vehicle(id:&str,u:&Vehicle)->Result<Value,Value>{
    let mut e=invalid(Some(id),"entity.position_incomplete",json!({}));put(&mut e,"tripId",valid(&t.id));return Err(e)
   }
   put(&mut v,"latitude",p.latitude.map(f64::from));put(&mut v,"longitude",p.longitude.map(f64::from));
-  put(&mut v,"bearing",p.bearing.map(f64::from));put(&mut v,"speed",p.speed.map(f64::from));
+  put(&mut v,"bearing",Some(f64::from(p.bearing.unwrap_or(0.0))));put(&mut v,"speed",Some(f64::from(p.speed.unwrap_or(0.0))));
  }
  put(&mut v,"currentStopSequence",u.sequence);put(&mut v,"stopId",valid(&u.stop_id));Ok(v)
 }
