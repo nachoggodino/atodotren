@@ -19,6 +19,7 @@ mod poll_loop;
 mod canonicalize;
 mod analytics;
 mod maintenance;
+mod db_connection;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -62,6 +63,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         "static-index"=>{assert_eq!(repeat,1);result=static_index::run(&fixture)?;},
         "persist"=>{assert_eq!(repeat,1);result=persist::run(&fixture)?;},
         "committed-replay"=>{assert_eq!(repeat,1);result=committed_replay::run(&fixture,std::path::Path::new(&a[4]))?;},
+        "db-tls"=>{assert_eq!(repeat,1);result=db_connection::run(&fixture)?;},
         "maintenance-schedule"=>{assert_eq!(repeat,1);result=maintenance::run_schedule(&fixture)?;},
         "maintenance"=>{assert_eq!(repeat,1);result=maintenance::run(&fixture)?;},
         "analytics"=>{assert_eq!(repeat,1);result=analytics::run(&fixture)?;},
