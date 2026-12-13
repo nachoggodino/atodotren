@@ -22,6 +22,7 @@ mod maintenance;
 mod db_connection;
 mod shutdown;
 mod incidents;
+mod smtp;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -74,6 +75,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         "persist"=>{assert_eq!(repeat,1);result=persist::run(&fixture)?;},
         "committed-replay"=>{assert_eq!(repeat,1);result=committed_replay::run(&fixture,std::path::Path::new(&a[4]))?;},
         "db-tls"=>{assert_eq!(repeat,1);result=db_connection::run(&fixture)?;},
+        "smtp"=>{assert_eq!(repeat,1);result=smtp::run(&fixture)?;},
         "incidents"=>{assert_eq!(repeat,1);result=incidents::run(&fixture)?;},
         "maintenance-schedule"=>{assert_eq!(repeat,1);result=maintenance::run_schedule(&fixture)?;},
         "maintenance"=>{assert_eq!(repeat,1);result=maintenance::run(&fixture)?;},

@@ -63,10 +63,12 @@ fn send(delivered:&mut BTreeSet<usize>,eligible:impl IntoIterator<Item=usize>,re
 }
 fn closed(s:&mut State)->&'static str{*s=State::default();"recovered"}
 impl Tracker{
- pub fn observe_runtime(&mut self,db:Option<&mut postgres::Client>,observation:&Value)->Result<&'static str>{
+ pub fn observe_runtime(&mut self,db:Option<&mut postgres::Client>,observation:&Value,smtp:Option<&crate::smtp::Smtp>)->Result<&'static str>{
+  let channels=usize::from(smtp.is_some());
+  let send=|_:usize,recovery:bool|smtp.is_some_and(|s|s.deliver(observation,recovery));
   match db{
-   Some(db)=>self.observe(&mut PgStore{db,fault:None},observation,0,|_,_|false),
-   None=>self.observe(&mut OfflineStore,observation,0,|_,_|false)
+   Some(db)=>self.observe(&mut PgStore{db,fault:None},observation,channels,send),
+   None=>self.observe(&mut OfflineStore,observation,channels,send)
   }
  }
  fn observe(&mut self,store:&mut impl Store,o:&Value,channels:usize,mut deliver:impl FnMut(usize,bool)->bool)->Result<&'static str>{

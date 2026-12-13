@@ -41,8 +41,8 @@ fn bound(v:&Value,key:&str,max:u64)->Result<u64>{
  if n==0||n>max{return Err(format!("invalid {key}").into())}
  Ok(n)
 }
-pub fn run(f:&Value,path:&Path)->Result<Value>{run_mode(f,path,Some(bound(f,"cycles",1000)?),evidence_writer::connect_local,false)}
-fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Client>,service:bool)->Result<Value>{
+pub fn run(f:&Value,path:&Path)->Result<Value>{run_mode(f,path,Some(bound(f,"cycles",1000)?),evidence_writer::connect_local,false,None)}
+fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Client>,service:bool,smtp:Option<&crate::smtp::Smtp>)->Result<Value>{
  let interval=bound(f,"cycleIntervalMs",3_600_000)?;
  let alert_interval=bound(f,"alertIntervalMs",3_600_000)?;
  let timeout=bound(f,"requestTimeoutMs",60_000)?;
@@ -161,7 +161,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
   if heartbeat.is_some()&&successful&&polls>0&&!shutdown::requested(&stop){
    let active=heartbeat_at.is_none();
    let body=if active{"Ingestion persisted durably but the external heartbeat failed."}else{"External heartbeat delivery succeeded again."};
-   incidents.observe_runtime(pg.as_mut(),&observation("heartbeat.failure",active,threshold,"Heartbeat delivery failed",body.into()))?;
+   incidents.observe_runtime(pg.as_mut(),&observation("heartbeat.failure",active,threshold,"Heartbeat delivery failed",body.into()),smtp)?;
   }
   for o in [
    observation("ingest.repeated_failure",!successful,threshold,"Repeated ingestion failure",format!("{failures} consecutive cycle(s) have failed.")),
@@ -173,7 +173,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
    observation("static.version_mismatch",static_mismatch,threshold,"Realtime/static version mismatch","No usable active/previous static matching index was available.".into()),
    observation("ingest.stale",last_success.elapsed()>stale,threshold,"Successful ingestion is stale",format!("No successful durable cycle within {}ms.",stale.as_millis())),
    observation("heartbeat.stale",heartbeat.is_some()&&last_heartbeat.elapsed()>stale,threshold,"External heartbeat is stale",format!("No successful heartbeat within {}ms.",stale.as_millis())),
-  ]{incidents.observe_runtime(pg.as_mut(),&o)?;}
+  ]{incidents.observe_runtime(pg.as_mut(),&o,smtp)?;}
   if let Some(db)=pg.as_mut(){
    let durable=successful.then(now);let postgres=if stats.pending_count==0{durable.clone()}else{None};
    let code=(!successful).then_some("cycle.failed");
@@ -211,7 +211,7 @@ pub fn serve(once:bool)->Result<Value>{
  }
  if endpoints.is_empty(){return Err("no enabled feed".into())}
  // Do not silently discard configured operational transports.
- for key in ["SMTP_HOST","TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID"]{
+ for key in ["TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID"]{
   if std::env::var(key).is_ok_and(|v|!v.trim().is_empty()){return Err(format!("{key} not yet supported by native candidate").into())}
  }
  let path=std::env::var("SQLITE_SPOOL_PATH").map_err(|_|"SQLITE_SPOOL_PATH required in audit mode")?;
@@ -234,5 +234,6 @@ pub fn serve(once:bool)->Result<Value>{
   "spoolWarningRatio":env_ratio("SQLITE_SPOOL_WARNING_RATIO",0.75)?
  });
  let cycles=if once{Some(1)}else if std::env::var_os("ATODOTREN_AUDIT_CYCLES").is_some(){Some(env_integer("ATODOTREN_AUDIT_CYCLES",60,1,1000)?)}else{None};
- run_mode(&config,Path::new(&path),cycles,||db.connect(),true)
+ let smtp=crate::smtp::Smtp::from_env()?;
+ run_mode(&config,Path::new(&path),cycles,||db.connect(),true,smtp.as_ref())
 }
