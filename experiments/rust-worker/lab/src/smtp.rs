@@ -25,11 +25,18 @@ impl Smtp{
  }
  pub fn from_env()->Result<Option<Self>>{
   let env=|key:&str|std::env::var(key).ok().filter(|v|!v.trim().is_empty());
-  let Some(host)=env("SMTP_HOST")else{return Ok(None)};
+  let user=env("SMTP_USER");
+  // Password whitespace is significant; match TS config instead of trimming it.
+  let password=std::env::var("SMTP_PASSWORD").ok().filter(|v|!v.is_empty());
+  if user.is_some()!=password.is_some(){return Err("SMTP_USER and SMTP_PASSWORD must be configured together".into())}
+  let Some(host)=env("SMTP_HOST")else{
+   if user.is_some()||env("SMTP_FROM").is_some()||env("SMTP_TO").is_some(){return Err("incomplete SMTP configuration: SMTP_HOST required".into())}
+   return Ok(None)
+  };
   let port=crate::db_connection::env_integer("SMTP_PORT",587,1,65535)? as u16;
   let secure=match env("SMTP_SECURE").as_deref(){None|Some("false")=>false,Some("true")=>true,_=>return Err("invalid SMTP_SECURE".into())};
   let plaintext=match env("ATODOTREN_AUDIT_SMTP_PLAINTEXT").as_deref(){None|Some("false")=>false,Some("true")=>true,_=>return Err("invalid SMTP audit flag".into())};
-  Ok(Some(Self::new(host.trim(),port,secure,env("SMTP_USER"),env("SMTP_PASSWORD"),&env("SMTP_FROM").ok_or("SMTP_FROM required")?,&env("SMTP_TO").ok_or("SMTP_TO required")?,plaintext)?))
+  Ok(Some(Self::new(host.trim(),port,secure,user,password,&env("SMTP_FROM").ok_or("SMTP_FROM required")?,&env("SMTP_TO").ok_or("SMTP_TO required")?,plaintext)?))
  }
  pub fn deliver(&self,observation:&Value,recovery:bool)->bool{
   let Some(title)=observation["title"].as_str()else{return false};

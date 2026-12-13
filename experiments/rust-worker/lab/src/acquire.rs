@@ -7,7 +7,8 @@ pub struct Acquired{pub body:Vec<u8>,pub status:u16,pub attempts:u32,pub duratio
 #[derive(Debug)]
 pub struct Failure{pub code:&'static str,pub status:Option<u16>,pub attempts:u32,pub duration_ms:u64}
 pub fn client(timeout:Duration)->Result<Client>{
- Ok(Client::builder().timeout(timeout).connect_timeout(timeout).redirect(reqwest::redirect::Policy::custom(|attempt| {
+ // Audit requests must never inherit a host HTTP(S)_PROXY environment.
+ Ok(Client::builder().no_proxy().timeout(timeout).connect_timeout(timeout).redirect(reqwest::redirect::Policy::custom(|attempt| {
   if attempt.previous().len()>=20 {attempt.error("too many redirects")}
   else if attempt.url().scheme()!="http"||attempt.url().host_str()!=Some("127.0.0.1"){attempt.error("fixture redirect outside loopback")}
   else{attempt.follow()}

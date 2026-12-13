@@ -56,14 +56,14 @@ pub fn run_schedule(f:&Value)->Result<Value>{
  }
  Ok(json!(decisions))
 }
-fn cycle(pg:&mut Client,cache:&mut Checkpoints,now:DateTime<Utc>,schedule:&mut Schedule,report:&mut Value,events:&mut Vec<Value>){
+fn cycle(pg:&mut Client,cache:&mut Checkpoints,clock:impl Fn()->DateTime<Utc>,schedule:&mut Schedule,report:&mut Value,events:&mut Vec<Value>){
  report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);
  attempt("canonicalize",report,events,||{
   let r=canonicalize::canonicalize(pg,cache,&json!({"limit":100}))?;
   if !errors_empty(&r["errors"]){return Err("canonicalize errors".into())}Ok(r)
  });
  attempt("close-journeys",report,events,||{
-  let mut tx=pg.transaction()?;
+  let now=clock();let mut tx=pg.transaction()?;
   let r=closure::close(&mut tx,&json!({"limit":100,"now":now.to_rfc3339()}))?;
   if !errors_empty(&r["errors"]){return Err("closure errors".into())}
   tx.commit()?;Ok(r)
@@ -72,7 +72,8 @@ fn cycle(pg:&mut Client,cache:&mut Checkpoints,now:DateTime<Utc>,schedule:&mut S
   let r=analytics::aggregate(pg,&json!({"limit":20}))?;
   if r["failed"]!=0{return Err("aggregate errors".into())}Ok(r)
  });
- let due=schedule.due(now);
+ // Same wall-clock sampling as TS: after the potentially long operations.
+ let now=clock();let due=schedule.due(now);
  let finalized=if due.finalize{
   report["finalizationAttempts"]=json!(report["finalizationAttempts"].as_u64().unwrap()+1);
   attempt("finalize",report,events,||{
@@ -97,7 +98,7 @@ pub fn run(f:&Value)->Result<Value>{
   if shutdown::requested(&stop){break}
   if pg.as_ref().is_some_and(Client::is_closed){pg=None;}
   if pg.is_none(){pg=crate::evidence_writer::connect_local().ok();}
-  if let Some(db)=pg.as_mut(){cycle(db,&mut cache,parse(instant)?,&mut schedule,&mut report,&mut events);}
+  if let Some(db)=pg.as_mut(){let now=parse(instant)?;cycle(db,&mut cache,||now,&mut schedule,&mut report,&mut events);}
   else{report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);events.push(json!({"kind":"connect","success":false}));}
  }
  report["stoppedBySignal"]=json!(shutdown::requested(&stop));
@@ -129,16 +130,19 @@ pub fn serve(once:bool)->Result<Value>{
   if pg.is_none(){
    pg=match db.connect(){
     Ok(mut client)=>{
-     let versioned:bool=client.query_one("SELECT to_regclass('ingest.journey_evidence_version') IS NOT NULL",&[])?.get(0);
-     if !versioned{return Err("native maintenance requires versioned evidence schema".into())}
-     Some(client)
+     // Transient network/query failure must not permanently stop the daemon.
+     // A successfully queried incompatible schema remains a fatal startup error.
+     match client.query_one("SELECT to_regclass('ingest.journey_evidence_version') IS NOT NULL",&[]){
+      Ok(row)=>{if !row.get::<_,bool>(0){return Err("native maintenance requires versioned evidence schema".into())}Some(client)},
+      Err(_)=>None
+     }
     },
     Err(_)=>None
    };
   }
   let mut events=Vec::with_capacity(5);
   if let Some(client)=pg.as_mut(){
-   cycle(client,&mut cache,Utc::now(),&mut schedule,&mut report,&mut events);
+   cycle(client,&mut cache,Utc::now,&mut schedule,&mut report,&mut events);
   }else{
    report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);
    report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);
