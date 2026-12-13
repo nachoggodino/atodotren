@@ -37,10 +37,16 @@ jobs:
             ldd rust-package-report/context/atodotren-native
           } | tee rust-package-report/report.txt
           cat rust-package-report/report.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Export verified runtime for isolated hardware audit
+        run: |
+          docker save atodotren-native:audit | gzip -1 > rust-package-report/native-runtime.tar.gz
+          (cd rust-package-report && sha256sum native-runtime.tar.gz > native-runtime.sha256)
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: native-package-${{ matrix.runner }}
           path: |
             rust-package-report/report.txt
+            rust-package-report/native-runtime.tar.gz
+            rust-package-report/native-runtime.sha256
             experiments/rust-worker/lab/Cargo.lock

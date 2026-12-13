@@ -23,3 +23,6 @@ This is an experimental branch, not a deployable service. Existing production Ty
 - Avoid changing the database schema just to port runtimes. Never extrapolate peak RSS reductions from isolated process runs to the combined worker and maintenance service.
 
 CI uses synthetic deterministic fixtures and disposable local PostgreSQL only. Process CPU includes startup/serialization; streamed variants include digest overhead and retain only per-feed hashes. Actual Pi savings are not established by these tests.
+
+## Hardware handoff
+See [PI-AUDIT.md](PI-AUDIT.md) for a read-only Pi inventory and release/rollback gates. The packaging workflow exports a checksum-verified audit image so Rust need not be compiled on the Pi.
