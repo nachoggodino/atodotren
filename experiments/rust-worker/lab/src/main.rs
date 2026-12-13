@@ -9,6 +9,7 @@ mod decoder;
 mod matching;
 mod normalizer;
 mod persist;
+mod static_index;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -48,6 +49,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         "decode"=>for _ in 0..repeat {result=decoder::run(&fixture,&a[2])?;std::hint::black_box(&result);},
         "pipeline"=>for _ in 0..repeat {result=pipeline::run(&fixture,&a[2])?; std::hint::black_box(&result);},
         "reduce"=>for _ in 0..repeat {result=reduce::run(&fixture); std::hint::black_box(&result);},
+        "static-index"=>{assert_eq!(repeat,1);result=static_index::run(&fixture)?;},
         "persist"=>{assert_eq!(repeat,1);result=persist::run(&fixture)?;},
         "replay"=>{assert_eq!(repeat,1);result=replay::run(&fixture)?;},
         "evidence"=>{assert_eq!(repeat,1);result=evidence_writer::run(&fixture)?;},
