@@ -1,12 +1,6 @@
 name: Experimental native HTTP polling loop
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/poll-loop*'
-      - 'experiments/rust-worker/incidents.mjs'
-      - '.github/workflows/rust-worker-loop.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

@@ -1,11 +1,6 @@
 name: Experimental native integrated worker core
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/worker-core*'
-      - '.github/workflows/rust-worker-core.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

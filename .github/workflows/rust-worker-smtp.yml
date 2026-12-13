@@ -1,12 +1,6 @@
 name: Experimental native SMTP transport
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/smtp.mjs'
-      - 'experiments/rust-worker/smtp-tls.mjs'
-      - '.github/workflows/rust-worker-smtp.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

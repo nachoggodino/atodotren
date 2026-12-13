@@ -1,11 +1,6 @@
 name: Experimental native spool compatibility
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/spool.mjs'
-      - '.github/workflows/rust-worker-spool.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

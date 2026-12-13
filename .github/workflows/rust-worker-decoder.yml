@@ -1,11 +1,6 @@
 name: Experimental native GTFS decoder
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/decoder.mjs'
-      - '.github/workflows/rust-worker-decoder.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

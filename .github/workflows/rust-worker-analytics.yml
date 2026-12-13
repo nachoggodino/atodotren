@@ -1,11 +1,6 @@
 name: Experimental native analytics and retention
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/analytics*'
-      - '.github/workflows/rust-worker-analytics.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

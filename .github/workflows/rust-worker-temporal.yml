@@ -1,11 +1,6 @@
 name: Experimental native temporal matching
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/temporal.mjs'
-      - '.github/workflows/rust-worker-temporal.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

@@ -1,11 +1,6 @@
 name: Experimental native HTTP acquisition
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/acquisition.mjs'
-      - '.github/workflows/rust-worker-http.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

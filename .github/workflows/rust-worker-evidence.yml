@@ -1,14 +1,6 @@
 name: Experimental native evidence writer
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/evidence*'
-      - 'experiments/rust-worker/replay.mjs'
-      - 'experiments/rust-worker/canonical-stops.mjs'
-      - 'experiments/rust-worker/closure.mjs'
-      - '.github/workflows/rust-worker-evidence.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

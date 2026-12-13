@@ -1,11 +1,6 @@
 name: Experimental native static cache
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/static-index*'
-      - '.github/workflows/rust-worker-static.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
