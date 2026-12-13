@@ -9,3 +9,5 @@ USER 1000:1000
 WORKDIR /app
 ENTRYPOINT ["/usr/local/bin/atodotren-native"]
 CMD ["--version"]
+HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
+  CMD ["/usr/local/bin/atodotren-native", "doctor"]

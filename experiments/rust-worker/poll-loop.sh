@@ -43,4 +43,8 @@ export TEST_WEB_DATABASE_URL="postgresql://atodotren_web:$password@127.0.0.1:$po
 export TZ=UTC
 npm run build --silent
 npm run test:compile --silent
-node experiments/rust-worker/poll-loop.mjs
+case "$#" in
+  0) node experiments/rust-worker/poll-loop.mjs ;;
+  1) [[ "$1" == --package ]] || exit 2; ATODOTREN_RUNTIME_PACKAGE_CI=true node experiments/rust-worker/runtime-package.mjs ;;
+  *) exit 2 ;;
+esac
