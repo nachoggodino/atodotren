@@ -38,7 +38,7 @@ async function scheduleParity(){
   {now:'2026-10-25T03:30:00Z',finalizeSuccess:true,retentionSuccess:true},
  ];
  const expected=cycles.map(()=>({finalize:false,retain:false}));let i=0;
- const oracle=await runMaintenance({cycles:cycles.length,intervalMs:1,finalizeAfter:'04:30',finalizeBefore:'06:30',pilotRetention:true,
+ const oracle=await runMaintenance({cycles:cycles.length,intervalMs:10000,finalizeAfter:'04:30',finalizeBefore:'06:30',pilotRetention:true,
   now:()=>new Date(cycles[i].now),sleep:async()=>{i++},
   pool:{query:async()=>{expected[i].retain=true;if(!cycles[i].retentionSuccess)throw Error('fixture');return {rows:[{report:{}}]}}},
   canonicalize:async()=>({errors:{}}),closeJourneys:async()=>({errors:{}}),aggregate:async()=>({failed:0}),

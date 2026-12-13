@@ -31,7 +31,7 @@ fn selection(pg:&mut Client,explicit:Option<String>,sql:&str,args:&[&(dyn ToSql+
  if let Some(d)=explicit{return Ok(vec![d])}
  Ok(pg.query(sql,args)?.into_iter().map(|r|r.get(0)).collect())
 }
-fn error_text(e:&dyn std::error::Error)->String{
+fn error_text(e:&(dyn std::error::Error+'static))->String{
  if let Some(pg)=e.downcast_ref::<postgres::Error>(){if let Some(db)=pg.as_db_error(){return db.message().to_owned()}}
  e.to_string()
 }
