@@ -78,13 +78,13 @@ impl Spool {
             return Ok(Enqueue{stored:true,duplicate:true,dropped_vehicle_positions:0,dropped_other:0});
         }
         let mut dropped=0;
-        let mut payload=serde_json::to_string(&envelope)?;
+        let mut payload=crate::payload_codec::spool_envelope_json(&envelope);
         if self.size_bytes()?+payload.len() as u64+4096>self.max_bytes && envelope.get("batch").is_some(){
             if let Some(ops)=envelope["batch"]["operations"].as_array_mut(){
                 let old=ops.len();ops.retain(|op|op["kind"]!="vehicle_state");dropped=(old-ops.len()) as i64;
             }
             envelope["batch"]["filteredEntities"]=json!([]);
-            payload=serde_json::to_string(&envelope)?;
+            payload=crate::payload_codec::spool_envelope_json(&envelope);
         }
         let incoming_dropped=dropped;
         dropped+=self.remove_vehicle_only(payload.len() as u64+4096,at)?;

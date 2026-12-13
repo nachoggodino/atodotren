@@ -122,7 +122,7 @@ async function verifyCommittedReplay(pool,date,dir){
   }
   async function snapshot(){
     const result={};
-    for(const k of ['evidence','state','polls','payloads'])result[k]=JSON.parse(Object.values((await pool.query(snapshots[k])).rows[0])[0]);
+    for(const k of Object.keys(snapshots))result[k]=JSON.parse(Object.values((await pool.query(snapshots[k])).rows[0])[0]);
     return result;
   }
   const first=drain(true);
@@ -144,6 +144,8 @@ async function verifyCommittedReplay(pool,date,dir){
     assert.equal(r.status,0,r.error?.message??r.stderr);
     const [queued,stats]=JSON.parse(r.stdout).result;
     assert.equal(queued.stored,true);assert.equal(stats.pendingCount,1);assert.equal(stats.droppedCount,0);
+    const check=new OutageSpool(spoolPath,64*1024*1024);
+    try{assert.equal(JSON.stringify(check.peek().envelope.batch.filteredEntities),JSON.stringify(envelope.batch.filteredEntities),'native spool must preserve TypeScript filtered-payload property order');}finally{check.close();}
   }
   function replayTs(){
     const env={PATH:process.env.PATH,TZ:'UTC',NODE_ENV:'test',LOG_LEVEL:'error',DATABASE_URL:localAuditUrl('TEST_WORKER_DATABASE_URL'),DATABASE_SSL_MODE:'disable',SQLITE_SPOOL_PATH:spoolPath,SQLITE_SPOOL_MAX_BYTES:String(64*1024*1024),SQLITE_SPOOL_MAX_BACKLOG_MS:String(48*3600*1000)};
@@ -162,7 +164,20 @@ async function verifyCommittedReplay(pool,date,dir){
   assert.ok(recovered.evidence.length>nativeCommitted.evidence.length);
   assert.deepEqual(drain(false),{replayed:0,pending:0,dropped:0});
   assert.deepEqual(await snapshot(),recovered);
-  console.log('NATIVE SQLITE → TYPESCRIPT ROLLBACK WITH COMMITTED AND UNCOMMITTED RECORDS OK');
+  // Vehicle and alert payloads have distinct nested property order contracts.
+  const night=prepareFeeds({date,scenario:'night-alerts',count:1});
+  for(const [kind,bytes] of [['vehicle_positions',workload.feeds[0].vehicle_positions],['service_alerts',night.feeds[0].service_alerts]]){
+    const e=await envelope(pool,kind,bytes,date);
+    assert.ok(e.batch.filteredEntities.length>0,kind);
+    const before=await snapshot();
+    enqueueNative(e);
+    assert.deepEqual(drain(true),{replayed:0,pending:1,dropped:0});
+    const after=await snapshot();
+    assert.equal(after.polls.length,before.polls.length+1);
+    assert.equal(after.payloads.length,before.payloads.length+1);
+    replayTs();assert.deepEqual(await snapshot(),after,kind+' rollback must not insert duplicate filtered payloads');
+  }
+  console.log('NATIVE SQLITE → TYPESCRIPT ROLLBACK WITH COMMITTED AND UNCOMMITTED RECORDS OK (ALL FEED TYPES)');
 }
 async function report(){
   mkdirSync(output,{recursive:true});

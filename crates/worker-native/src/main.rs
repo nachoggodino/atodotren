@@ -6,6 +6,7 @@ mod decoder;
 mod matching;
 mod normalizer;
 mod persist;
+mod payload_codec;
 mod static_index;
 mod worker_core;
 mod stop_writer;

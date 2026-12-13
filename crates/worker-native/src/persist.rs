@@ -1,6 +1,6 @@
 //! Native port of persistBatch with the original SQL conflict rules.
 //! The lab driver permits only the disposable local audit database.
-use crate::{evidence_writer,normalizer::{canonical,checksum}};
+use crate::{evidence_writer,normalizer::{canonical,checksum},payload_codec::filtered_payload_json};
 use postgres::{GenericClient,types::ToSql};
 use serde_json::{Value,json};
 use flate2::{write::GzEncoder,Compression};
@@ -17,26 +17,12 @@ fn bind(tx:&mut impl GenericClient,sql:&str,v:&Value,keys:&[&str])->Result<u64>{
  let refs=params.iter().map(|v|v as &(dyn ToSql+Sync)).collect::<Vec<_>>();
  Ok(tx.execute(sql,&refs)?)
 }
-fn ordered(v:&Value,keys:&[&str],child:impl Fn(&str,&Value)->String)->String{
- format!("{{{}}}",keys.iter().filter_map(|k|v.get(*k).map(|val|format!("{}:{}",canonical(&json!(k)),child(k,val)))).collect::<Vec<_>>().join(","))
-}
-fn plain(v:&Value,keys:&[&str])->String{ordered(v,keys,|_,v|canonical(v))}
-fn array(v:&Value,child:impl Fn(&Value)->String)->String{format!("[{}]",v.as_array().unwrap().iter().map(child).collect::<Vec<_>>().join(","))}
-fn trip(v:&Value)->String{plain(v,&["tripId","routeId","startDate","startTime","scheduleRelationship"])}
-fn filtered(kind:&str,v:&Value)->String{
- match kind{
-  "trip_updates"=>ordered(v,&["entityId","trip","stopUpdates","timestamp"],|k,v|match k{"trip"=>trip(v),"stopUpdates"=>array(v,|x|plain(x,&["stopSequence","stopId","arrivalTime","arrivalDelay","relationship"])),_=>canonical(v)}),
-  "vehicle_positions"=>ordered(v,&["entityId","trip","vehicleId","timestamp","latitude","longitude","currentStopSequence","stopId","currentStatus"],|k,v|if k=="trip"{trip(v)}else{canonical(v)}),
-  "service_alerts"=>ordered(v,&["entityId","activePeriods","cause","effect","headerText","descriptionText","url","targets"],|k,v|match k{"activePeriods"=>array(v,|x|plain(x,&["start","end"])),"targets"=>array(v,|x|plain(x,&["order","feedVersionId","routeId","lineId","stopId","stationId","tripId"])),_=>canonical(v)}),
-  _=>unreachable!()
- }
-}
 fn insert_payload(tx:&mut impl GenericClient,b:&Value)->Result<()>{
  let entities=b["filteredEntities"].as_array().ok_or("filteredEntities")?;
  if entities.is_empty(){return Ok(())}
  let kind=b["feedKind"].as_str().ok_or("kind")?;
  if !["trip_updates","vehicle_positions","service_alerts"].contains(&kind){return Err("unknown feed".into())}
- let payload=format!("{{\"version\":1,\"feedKind\":{},\"headerTimestamp\":{},\"entities\":{}}}",canonical(&b["feedKind"]),canonical(&b["headerTimestamp"]),array(&b["filteredEntities"],|v|filtered(kind,v)));
+ let payload=filtered_payload_json(b);
  let content=checksum(&json!(payload));
  let id=checksum(&json!([b["feedKind"],b["capturedAt"],content]));
  let mut encoder=GzEncoder::new(Vec::new(),Compression::new(6));encoder.write_all(payload.as_bytes())?;
