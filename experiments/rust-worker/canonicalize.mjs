@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
+import { mkdtemp,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve,join } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
+import { decodeFeed,normalizeFeed,loadStaticMatchIndex,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
+import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
+import { canonicalizeJourneys,CanonicalCheckpointCache } from '../../packages/canonical-journeys/dist/index.js';
+const output=resolve('rust-canonical-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const fields=['journeysCreated','journeysUpdated','journeysClosed','journeyStopsMaterialized','statuses','discrepancyCount','ignoredStaleEvidence','ignoredDuplicateEvidence','unresolvedInput','ambiguousInput','errors'];
+const project=r=>Object.fromEntries(fields.map(k=>[k,r[k]]));
+async function snapshot(db){
+ const out={};
+ for(const [k,sql] of [
+  ['journeys',"SELECT COALESCE(jsonb_agg(to_jsonb(j)-'id'-'created_at'-'updated_at' ORDER BY service_date,feed_version_id,source_trip_id,start_time),'[]'::jsonb)::text AS snapshot FROM core.journey j"],
+  ['stops',"SELECT COALESCE(jsonb_agg(to_jsonb(s)-'journey_id'-'updated_at' ORDER BY s.service_date,j.feed_version_id,j.source_trip_id,j.start_time,s.stop_sequence),'[]'::jsonb)::text AS snapshot FROM core.journey_stop s JOIN core.journey j ON j.service_date=s.service_date AND j.id=s.journey_id"]
+ ])out[k]=JSON.parse((await db.query(sql)).rows[0].snapshot);
+ return out;
+}
+async function ts(f){
+ const pool=workerPool(),client=await pool.connect(),reports=[],cache=new CanonicalCheckpointCache();
+ const proxy={query:(...args)=>client.query(...args),connect:async()=>({release(){},query:async(sql,args)=>{
+  if(sql.startsWith('BEGIN'))return client.query('SAVEPOINT canonical');
+  if(sql==='COMMIT')return client.query('RELEASE SAVEPOINT canonical');
+  if(sql==='ROLLBACK'){await client.query('ROLLBACK TO SAVEPOINT canonical');return client.query('RELEASE SAVEPOINT canonical');}
+  return client.query(sql,args);
+ }})};
+ try{
+  await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
+  for(const opts of f.options)reports.push(project(await canonicalizeJourneys({pool:proxy,checkpointCache:cache,...opts})));
+  const state=await snapshot(client);
+  await client.query('ROLLBACK');return {reports,state};
+ }finally{client.release();await pool.end();}
+}
+function sample(v,file,tag){
+ const time=join(output,tag+'.time'),args=v==='rust'?[binary,'canonicalize',file,'1']:[process.execPath,process.argv[1],'child',file];
+ const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
+ assert.equal(r.status,0,r.error?.message??r.stderr);
+ const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
+ return {result,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
+}
+async function store(pool,bytes){
+ const feed=decodeFeed(bytes,'trip_updates'),capturedAt=new Date(feed.headerTimestamp*1000);
+ const date=capturedAt.toISOString().slice(0,10);
+ const idx=await loadStaticMatchIndex(pool,feed.entities.map(e=>e.trip),[],[],[date]);
+ const ops=normalizeFeed(feed,capturedAt,idx).operations.filter(x=>x.kind==='stop_evidence');
+ const client=await pool.connect();
+ try{
+  await client.query('BEGIN');
+  await client.query('SELECT ingest.ensure_realtime_partitions($1::date)',[date]);
+  let pending=[];
+  for(const op of ops)if(await acceptEvidence(client,op)){pending.push(op);if(pending.length===EVIDENCE_BATCH_SIZE){await insertEvidenceBatch(client,pending);pending=[];}}
+  await insertEvidenceBatch(client,pending);await client.query('COMMIT');
+ }finally{client.release();}
+ return ops;
+}
+async function report(){
+ mkdirSync(output,{recursive:true});
+ const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-canonicalize-')),data=[];
+ try{
+  await importFixture(pool,dir);
+  const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date;
+  const workload=prepareFeeds({date,scenario:'running',trains:120,count:4});
+  await store(pool,workload.feeds[0].trip_updates);
+  await store(pool,workload.feeds[1].trip_updates);
+  const run=async(name,options,verify)=>{
+   const file=join(output,name+'.json');writeFileSync(file,JSON.stringify({options}));
+   const before=await snapshot(pool);
+   const tsResult=sample('ts',file,name+'-ts');
+   assert.deepEqual(await snapshot(pool),before,'TS oracle rollback');
+   const native=sample('rust',file,name+'-rust');
+   assert.deepEqual(native.result.reports,tsResult.result.reports,name+' reports');
+   const state=await snapshot(pool);
+   assert.deepEqual(state,tsResult.result.state,name+' durable materialization');
+   verify(native.result.reports,state);
+   for(const [v,s] of [['ts',tsResult],['rust',native]]){const {result,...m}=s;data.push({name,v,...m});}
+   console.log('CANONICALIZE PARITY OK '+name);
+  };
+  await run('create',[{serviceDate:date,limit:12},{serviceDate:date,limit:100},{serviceDate:date,limit:100},{serviceDate:date,limit:100}],(r,state)=>{
+   assert.deepEqual(r.map(x=>x.journeysCreated),[12,100,8,0]);
+   assert.equal(state.journeys.length,120);assert.ok(state.stops.length>=360);
+   assert.ok(state.journeys.every(j=>j.evidence_version!==null&&j.lifecycle_status==='open'));
+  });
+  const third=await store(pool,workload.feeds[2].trip_updates);
+  assert.ok(third.length>0);
+  // One late cancellation with no vehicle presence, exercising final state and all stops.
+  const source=decodeFeed(workload.feeds[3].trip_updates,'trip_updates');
+  const target=source.entities[0].trip;
+  const stamp=source.headerTimestamp+30;
+  const canceled=pb.FeedMessage.encode({header:{gtfsRealtimeVersion:'2.0',timestamp:stamp},entity:[{id:'cancel-fixture',tripUpdate:{trip:{tripId:target.tripId,routeId:target.routeId,startDate:target.startDate,startTime:target.startTime,scheduleRelationship:3},timestamp:stamp}}]}).finish();
+  await store(pool,canceled);
+  await run('update',[{serviceDate:date,limit:100},{serviceDate:date,limit:100},{serviceDate:date,limit:100}],(r,state)=>{
+   assert.equal(r.reduce((n,x)=>n+x.journeysCreated,0),0);
+   assert.ok(r.reduce((n,x)=>n+x.journeysUpdated,0)>0);
+   assert.equal(r.at(-1).journeysUpdated,0);
+   assert.equal(state.journeys.filter(j=>j.lifecycle_status==='canceled').length,1);
+   const j=state.journeys.find(j=>j.lifecycle_status==='canceled');
+   assert.ok(state.stops.filter(s=>s.source_trip_id===j.source_trip_id).every(s=>s.evidence_status==='canceled'&&s.finalized_at!==null));
+  });
+  const lines=['# Native canonicalization: real committed state parity','','TypeScript reference uses a rollback-only transaction. Rust uses real per-journey commits. Generated IDs and wall-clock audit timestamps are excluded. Timings are exploratory, one execution per variant.','','| Case | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---|---|---:|---:|---:|'];
+  for(const m of data)lines.push('| '+[m.name,m.v,m.cpuMs.toFixed(0),m.rssMiB.toFixed(2),m.workMs.toFixed(2)].join(' | ')+' |');
+  const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
+  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
+ }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
+}
+if(process.argv[2]==='child'){
+ const f=JSON.parse(readFileSync(process.argv[3],'utf8')),start=performance.now(),result=await ts(f);console.log(JSON.stringify({workMs:performance.now()-start,result}));
+}else await report();

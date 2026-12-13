@@ -1,0 +1,35 @@
+name: Experimental native canonicalization
+on:
+  push:
+    branches: [experiment/rust-worker]
+    paths:
+      - 'experiments/rust-worker/lab/**'
+      - 'experiments/rust-worker/canonicalize*'
+      - '.github/workflows/rust-worker-canonicalize.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - run: cargo build --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - run: bash experiments/rust-worker/canonicalize.sh
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: native-canonical-${{ matrix.runner }}
+          path: |
+            rust-canonical-report/*report.*
+            rust-canonical-report/*.time
+          if-no-files-found: warn
