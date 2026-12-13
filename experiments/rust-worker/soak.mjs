@@ -7,7 +7,7 @@ import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
+import { prepareDatabase,workerPool,importFixture,prepareFeeds,stopsPerTrip } from '../../tests/helpers/resource-audit-workload.mjs';
 import { OutageSpool,runIngest } from '@atodotren/gtfs-realtime';
 import { runMaintenance } from '@atodotren/worker/maintenance';
 
@@ -120,7 +120,8 @@ async function audit(){
   assert.ok(m.cyclesAttempted>=2);assert.equal(m.operationFailures,0,JSON.stringify(m));
   assert.equal(m.stoppedBySignal,true);
   const rows=(await pool.query("SELECT (SELECT count(*)::int FROM ingest.poll_run) AS polls,(SELECT count(*)::int FROM ingest.stop_evidence) AS evidence,(SELECT count(*)::int FROM core.journey) AS journeys,(SELECT count(*)::int FROM core.journey_stop) AS stops")).rows[0];
-  assert.equal(rows.polls,cycles*3);assert.equal(rows.journeys,trains);assert.equal(rows.stops,trains*3);assert.ok(rows.evidence>=trains*3);
+  console.log('SOAK ROW COUNTS '+JSON.stringify({runtime,rows}));
+  assert.equal(rows.polls,cycles*3);assert.equal(rows.journeys,trains);assert.equal(rows.stops,trains*stopsPerTrip);assert.ok(rows.evidence>=trains*3);
   assert.ok(samples.length>=100);
   const report={runtime,cycles,trains,interval,maintenanceInterval,workerReport:q,maintenanceReport:m,rows,
    resources:{worker:summarize(samples,'worker'),maintenance:summarize(samples,'maintenance'),combined:summarize(samples,'total')},elapsedMs:performance.now()-start};
