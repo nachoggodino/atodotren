@@ -1,4 +1,4 @@
-# Audit-only image. The binary is built on a native Ubuntu 24.04 runner.
+# Native runtime image; the copied binary selects audit or production capabilities.
 # Production Compose and existing Node images are deliberately untouched.
 FROM ubuntu:24.04
 RUN install -d -o 1000 -g 1000 /spool /app && install -d -m 0700 -o 1000 -g 1000 /app/health

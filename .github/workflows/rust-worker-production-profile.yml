@@ -36,7 +36,7 @@ jobs:
           SMTP_PASSWORD: fixture
         run: |
           set -e
-          bin() { docker run --rm --network none --env NODE_ENV --env ATODOTREN_NATIVE_PRODUCTION --env ATODOTREN_NATIVE_EXPERIMENT --env DATABASE_URL --env DATABASE_SSL_MODE --env SQLITE_SPOOL_PATH --env HEARTBEAT_URL --env SMTP_HOST --env SMTP_FROM --env SMTP_TO --env SMTP_USER --env SMTP_PASSWORD --env ATODOTREN_AUDIT_SMTP_PLAINTEXT --env GTFS_RT_TRIP_UPDATES_URL --env ATODOTREN_AUDIT_CYCLES "atodotren-native:candidate-$GITHUB_SHA" "$@"; }
+          bin() { docker run --rm --network none --env NODE_ENV --env ATODOTREN_NATIVE_PRODUCTION --env ATODOTREN_NATIVE_EXPERIMENT --env DATABASE_URL --env DATABASE_SSL_MODE --env SQLITE_SPOOL_PATH --env HEARTBEAT_URL --env SMTP_HOST --env SMTP_FROM --env SMTP_TO --env SMTP_USER --env SMTP_PASSWORD --env ATODOTREN_AUDIT_SMTP_PLAINTEXT --env GTFS_RT_TRIP_UPDATES_URL --env ATODOTREN_AUDIT_CYCLES --env ARCHIVE_SPOOL_PATH "atodotren-native:candidate-$GITHUB_SHA" "$@"; }
           bin config-check ingest
           bin config-check maintain
           test ! -e /nonexistent-production-spool
@@ -46,6 +46,10 @@ jobs:
           if GTFS_RT_TRIP_UPDATES_URL=https://example.invalid/feed bin config-check ingest; then exit 1; fi
           if HEARTBEAT_URL=http://example.invalid/check bin config-check ingest; then exit 1; fi
           if ATODOTREN_AUDIT_CYCLES=1 bin config-check ingest; then exit 1; fi
+          if ARCHIVE_SPOOL_PATH=/archive bin config-check ingest; then exit 1; fi
+          if bin worker-core /unused-fixture 1 /unused-spool > /tmp/native-lab-rejected.txt 2>&1; then exit 1; fi
+          grep -F 'production candidate accepts only' /tmp/native-lab-rejected.txt
+          rm /tmp/native-lab-rejected.txt
           echo 'OFFLINE PRODUCTION PROFILE CONTRACT OK'
 
       - name: Verify that Compose overlay changes only the two runtime services

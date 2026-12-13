@@ -203,6 +203,10 @@ fn env_ratio(key:&str,default:f64)->Result<f64>{
 pub fn serve(once:bool,check_only:bool)->Result<Value>{
  use crate::db_connection::{RuntimeDb,env_integer};
  let profile=Profile::from_env()?;
+ // Never silently accept the historical archive overlay without a producer.
+ if std::env::var("ARCHIVE_SPOOL_PATH").is_ok_and(|v|!v.trim().is_empty()){
+  return Err("ARCHIVE_SPOOL_PATH requires a compatible native archive producer (not yet implemented)".into())
+ }
  let db=RuntimeDb::from_env("atodotren-worker-native")?;
  db.require_profile(profile)?;
  let mut endpoints=vec![];
