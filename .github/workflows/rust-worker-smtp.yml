@@ -5,6 +5,7 @@ on:
     paths:
       - 'experiments/rust-worker/lab/**'
       - 'experiments/rust-worker/smtp.mjs'
+      - 'experiments/rust-worker/smtp-tls.mjs'
       - '.github/workflows/rust-worker-smtp.yml'
 permissions:
   contents: read
@@ -26,11 +27,12 @@ jobs:
       - run: npm run build
       - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
       - run: node experiments/rust-worker/smtp.mjs
+      - run: node experiments/rust-worker/smtp-tls.mjs
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
           name: native-smtp-${{ matrix.runner }}
           path: |
-            rust-smtp-report/report.*
+            rust-smtp-report/report*.txt
             experiments/rust-worker/lab/Cargo.lock
           if-no-files-found: warn
