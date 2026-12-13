@@ -67,6 +67,27 @@ function report(){
     }
     console.log('PARITY OK '+name);
   }
+  // Force queued vehicle shedding by reopening an oversized but valid spool
+  // with a reduced capacity. Durable evidence must survive and drop counters
+  // must be retained across the runtime handoff.
+  const queuedVehicle=envelope(801,'vehicle_state',400000);
+  const protectedEvidence=envelope(802,'stop_evidence',128);
+  const incoming=envelope(803,'service_alert',128);
+  for(const v of ['ts','rust']){
+    const db=join(output,'queued-shed-'+v+'.sqlite');rmSync(db,{force:true});
+    const seeded=execute(v,f([enqueue(queuedVehicle),enqueue(protectedEvidence),stats]),db,'queued-seed-'+v).result;
+    assert.equal(seeded[2].pendingCount,2);
+    const result=execute(v,f([enqueue(incoming),stats,peek],256*1024),db,'queued-shed-'+v).result;
+    assert.deepEqual(result[0],{stored:true,duplicate:false,droppedVehiclePositions:1,droppedOther:0});
+    assert.equal(result[1].pendingCount,2);assert.equal(result[1].droppedCount,1);
+    assert.deepEqual(result[1].droppedByReason,{capacity_vehicle_shed:1});
+    assert.deepEqual(result[2].envelope,protectedEvidence);
+    const other=v==='ts'?'rust':'ts';
+    const reopened=execute(other,f([stats,peek,{op:'ack',sequence:2},peek,{op:'ack',sequence:3},stats]),db,'queued-reopen-'+other).result;
+    assert.equal(reopened[0].droppedCount,1);assert.deepEqual(reopened[1].envelope,protectedEvidence);
+    assert.deepEqual(reopened[3].envelope,incoming);assert.equal(reopened[5].pendingCount,0);assert.equal(reopened[5].droppedCount,1);
+  }
+  console.log('PARITY OK queued vehicle shedding and durable counters');
   // Alternate runtime ownership, preserving FIFO, payloads, and duplicate identity.
   const cross=join(output,'cross.sqlite');rmSync(cross,{force:true});
   const a=envelope(901),b=envelope(902,'vehicle_state'),c=envelope(903,'service_alert');

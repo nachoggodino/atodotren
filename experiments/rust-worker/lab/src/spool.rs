@@ -28,7 +28,10 @@ fn operations(v:&Value)->&[Value] {v["batch"]["operations"].as_array().map(Vec::
 impl Spool {
     pub fn open(path:&Path,max_bytes:u64,max_backlog:i64)->Result<Self>{
         if max_bytes==0||max_bytes>MAX_BYTES||max_backlog<=0||max_backlog>MAX_BACKLOG{return Err("invalid spool limits".into())}
-        if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){fs::create_dir_all(parent)?;}
+        if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){{
+            #[cfg(unix)] { use std::os::unix::fs::DirBuilderExt; fs::DirBuilder::new().recursive(true).mode(0o700).create(parent)?; }
+            #[cfg(not(unix))] fs::create_dir_all(parent)?;
+        }}
         let db=Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch(SCHEMA)?;
