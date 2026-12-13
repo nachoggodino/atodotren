@@ -35,11 +35,13 @@ fn error_text(e:&(dyn std::error::Error+'static))->String{
  if let Some(pg)=e.downcast_ref::<postgres::Error>(){if let Some(db)=pg.as_db_error(){return db.message().to_owned()}}
  e.to_string()
 }
-pub fn aggregate(pg:&mut Client,opts:&Value)->Result<Value>{
+pub fn aggregate(pg:&mut Client,opts:&Value)->Result<Value>{aggregate_interruptible(pg,opts,&std::sync::atomic::AtomicBool::new(false))}
+pub fn aggregate_interruptible(pg:&mut Client,opts:&Value,stop:&std::sync::atomic::AtomicBool)->Result<Value>{
  let algo=algorithm(opts)?;let limit=integer(opts,"limit",20,1,500)?;
  let dates=selection(pg,day(opts,"serviceDate")?,DIRTY,&[&limit])?;
- let(mut results,mut errors)=(vec![],vec![]);let(mut succeeded,mut noops)=(0,0);
+ let(mut results,mut errors)=(vec![],vec![]);let(mut succeeded,mut noops,mut attempted)=(0,0,0);
  for d in &dates{
+  if crate::shutdown::requested(stop){break}attempted+=1;
   match report(pg,"SELECT analytics.recompute_daily($1::text::date,$2)::text",&[&d,&algo]){
    Ok(r)=>{match r["status"].as_str().unwrap_or("unknown"){
     "noop"=>noops+=1,"succeeded"=>succeeded+=1,s=>errors.push(format!("{d}: aggregation {s}"))
@@ -47,9 +49,10 @@ pub fn aggregate(pg:&mut Client,opts:&Value)->Result<Value>{
    Err(e)=>errors.push(format!("{d}: {}",error_text(e.as_ref())))
   }
  }
- Ok(json!({"command":"aggregate","algorithmVersion":algo,"scopesAttempted":dates.len(),"succeeded":succeeded,"noops":noops,"failed":errors.len(),"results":results,"errors":errors}))
+ Ok(json!({"command":"aggregate","algorithmVersion":algo,"scopesAttempted":attempted,"succeeded":succeeded,"noops":noops,"failed":errors.len(),"results":results,"errors":errors}))
 }
-pub fn finalize(pg:&mut Client,opts:&Value)->Result<Value>{
+pub fn finalize(pg:&mut Client,opts:&Value)->Result<Value>{finalize_interruptible(pg,opts,&std::sync::atomic::AtomicBool::new(false))}
+pub fn finalize_interruptible(pg:&mut Client,opts:&Value,stop:&std::sync::atomic::AtomicBool)->Result<Value>{
  let algo=algorithm(opts)?;let limit=integer(opts,"limit",20,1,200)?;
  let grace=integer(opts,"graceSeconds",7200,0,86400)? as i32;
  let month_grace=integer(opts,"monthGraceHours",48,0,168)? as i32;
@@ -60,6 +63,7 @@ pub fn finalize(pg:&mut Client,opts:&Value)->Result<Value>{
  let dates=selection(pg,day(opts,"serviceDate")?,DATES,&[&algo,&now,&limit])?;
  let(mut days,mut months,mut summaries,mut errors)=(vec![],vec![],vec![],vec![]);
  for d in dates{
+  if crate::shutdown::requested(stop){break}
   let outcome=(||->Result<Value>{
    pg.query("SELECT operations.materialize_expected_service_day($1::text::date,$2,$3::text::timestamptz,$4)",&[&d,&algo,&now,&grace])?;
    pg.query("SELECT analytics.recompute_daily($1::text::date,$2)",&[&d,&algo])?;
@@ -72,7 +76,9 @@ pub fn finalize(pg:&mut Client,opts:&Value)->Result<Value>{
    days.push(r);
   },Err(e)=>errors.push(format!("{d}: {}",error_text(e.as_ref())))}
  }
- for d in selection(pg,day(opts,"month")?,MONTHS,&[&algo,&now,&limit])?{
+ let month_candidates=if crate::shutdown::requested(stop){vec![]}else{selection(pg,day(opts,"month")?,MONTHS,&[&algo,&now,&limit])?};
+ for d in month_candidates{
+  if crate::shutdown::requested(stop){break}
   match report(pg,"SELECT operations.seal_month($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&month_grace]){
    Ok(r)=>{let status=r["status"].as_str().unwrap_or("unknown");
     if ["failed","blocked","locked"].contains(&status){errors.push(format!("{d}: month sealing {status}"));}

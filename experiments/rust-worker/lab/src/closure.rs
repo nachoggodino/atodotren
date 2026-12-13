@@ -6,6 +6,9 @@ const ELIGIBLE:&str=include_str!("sql/close-eligible.sql");
 const STOPS:&str=include_str!("sql/close-stops.sql");
 const JOURNEY:&str=include_str!("sql/close-journey.sql");
 pub fn close(tx:&mut impl GenericClient,opts:&Value)->Result<Value>{
+ close_interruptible(tx,opts,&std::sync::atomic::AtomicBool::new(false))
+}
+pub fn close_interruptible(tx:&mut impl GenericClient,opts:&Value,stop:&std::sync::atomic::AtomicBool)->Result<Value>{
  let grace:i32=opts["graceSeconds"].as_i64().unwrap_or(7200).try_into()?;
  let limit:i64=opts["limit"].as_i64().unwrap_or(100);
  if !(0..=86400).contains(&grace)||limit<1{return Err("invalid closure bounds".into())}
@@ -18,6 +21,7 @@ pub fn close(tx:&mut impl GenericClient,opts:&Value)->Result<Value>{
  let journey_stmt=tx.prepare(JOURNEY)?;
  let mut closed=0;
  for j in eligible{
+  if crate::shutdown::requested(stop){break}
   let day:String=j.get(0);let id:String=j.get(1);
   for s in tx.query(&stop_stmt,&[&day,&id,&now])?{
    let status:String=s.get(0);

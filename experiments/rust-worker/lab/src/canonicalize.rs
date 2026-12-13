@@ -105,6 +105,9 @@ fn classify_error(e:&(dyn std::error::Error+'static))->&'static str{
  match state{"23503"|"23514"|"P0001"=>"lineage_or_constraint","42P01"|"3F000"=>"migration_missing",_=>"database"}
 }
 pub fn canonicalize(pg:&mut Client,cache:&mut Checkpoints,opts:&Value)->Result<Value>{
+ canonicalize_interruptible(pg,cache,opts,&std::sync::atomic::AtomicBool::new(false))
+}
+pub fn canonicalize_interruptible(pg:&mut Client,cache:&mut Checkpoints,opts:&Value,stop:&std::sync::atomic::AtomicBool)->Result<Value>{
  let limit=opts["limit"].as_u64().unwrap_or(100);
  if !(1..=10000).contains(&limit){return Err("invalid limit".into())}
  let mut report=new_report();
@@ -114,6 +117,7 @@ pub fn canonicalize(pg:&mut Client,cache:&mut Checkpoints,opts:&Value)->Result<V
  if keys.is_empty(){return Ok(report)}
  let statements=Statements::prepare(pg)?;
  for k in keys{
+  if crate::shutdown::requested(stop){break}
   let mut tx=pg.build_transaction().isolation_level(IsolationLevel::RepeatableRead).start()?;
   match process(&mut tx,&k,cache,&mut report,&statements){
    Ok(Some((key,version,topology,replay,cacheable)))=>{

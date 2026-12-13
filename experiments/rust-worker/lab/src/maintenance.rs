@@ -56,31 +56,35 @@ pub fn run_schedule(f:&Value)->Result<Value>{
  }
  Ok(json!(decisions))
 }
-fn cycle(pg:&mut Client,cache:&mut Checkpoints,clock:impl Fn()->DateTime<Utc>,schedule:&mut Schedule,report:&mut Value,events:&mut Vec<Value>){
+fn cycle(pg:&mut Client,cache:&mut Checkpoints,clock:impl Fn()->DateTime<Utc>,schedule:&mut Schedule,report:&mut Value,events:&mut Vec<Value>,stop:&std::sync::atomic::AtomicBool){
  report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);
  attempt("canonicalize",report,events,||{
-  let r=canonicalize::canonicalize(pg,cache,&json!({"limit":100}))?;
+  let r=canonicalize::canonicalize_interruptible(pg,cache,&json!({"limit":100}),stop)?;
   if !errors_empty(&r["errors"]){return Err("canonicalize errors".into())}Ok(r)
  });
+ if shutdown::requested(stop){return}
  attempt("close-journeys",report,events,||{
   let now=clock();let mut tx=pg.transaction()?;
-  let r=closure::close(&mut tx,&json!({"limit":100,"now":now.to_rfc3339()}))?;
+  let r=closure::close_interruptible(&mut tx,&json!({"limit":100,"now":now.to_rfc3339()}),stop)?;
   if !errors_empty(&r["errors"]){return Err("closure errors".into())}
   tx.commit()?;Ok(r)
  });
+ if shutdown::requested(stop){return}
  attempt("aggregate",report,events,||{
-  let r=analytics::aggregate(pg,&json!({"limit":20}))?;
+  let r=analytics::aggregate_interruptible(pg,&json!({"limit":20}),stop)?;
   if r["failed"]!=0{return Err("aggregate errors".into())}Ok(r)
  });
  // Same wall-clock sampling as TS: after the potentially long operations.
+ if shutdown::requested(stop){return}
  let now=clock();let due=schedule.due(now);
  let finalized=if due.finalize{
   report["finalizationAttempts"]=json!(report["finalizationAttempts"].as_u64().unwrap()+1);
   attempt("finalize",report,events,||{
-   let r=analytics::finalize(pg,&json!({"limit":7,"now":now.to_rfc3339(),"retentionMode":"none"}))?;
+   let r=analytics::finalize_interruptible(pg,&json!({"limit":7,"now":now.to_rfc3339(),"retentionMode":"none"}),stop)?;
    if !finalize_ok(&r){return Err("finalization incomplete".into())}Ok(r)
   })
  }else{false};
+ if shutdown::requested(stop){return}
  let retained=if due.retain{attempt("pilot-retention",report,events,||{
   analytics::pilot_retention(pg,&now.to_rfc3339())?;Ok(json!({}))
  })}else{false};
@@ -98,7 +102,7 @@ pub fn run(f:&Value)->Result<Value>{
   if shutdown::requested(&stop){break}
   if pg.as_ref().is_some_and(Client::is_closed){pg=None;}
   if pg.is_none(){pg=crate::evidence_writer::connect_local().ok();}
-  if let Some(db)=pg.as_mut(){let now=parse(instant)?;cycle(db,&mut cache,||now,&mut schedule,&mut report,&mut events);}
+  if let Some(db)=pg.as_mut(){let now=parse(instant)?;cycle(db,&mut cache,||now,&mut schedule,&mut report,&mut events,&stop);}
   else{report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);events.push(json!({"kind":"connect","success":false}));}
  }
  report["stoppedBySignal"]=json!(shutdown::requested(&stop));
@@ -144,7 +148,7 @@ pub fn serve(once:bool,check_only:bool)->Result<Value>{
   }
   let mut events=Vec::with_capacity(5);
   if let Some(client)=pg.as_mut(){
-   cycle(client,&mut cache,Utc::now,&mut schedule,&mut report,&mut events);
+   cycle(client,&mut cache,Utc::now,&mut schedule,&mut report,&mut events,&stop);
   }else{
    report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);
    report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);
@@ -152,7 +156,7 @@ pub fn serve(once:bool,check_only:bool)->Result<Value>{
   }
   // Only successful core maintenance work counts as progress. A blocked
   // daily finalization is reported independently in the operation events.
-  if events.len()>=3&&events.iter().take(3).all(|e|e["success"]==true){if let Some(progress)=&progress{progress.mark();}}
+  if !shutdown::requested(&stop)&&events.len()>=3&&events.iter().take(3).all(|e|e["success"]==true){if let Some(progress)=&progress{progress.mark();}}
   // Events are streamed, not accumulated over the lifetime of the daemon.
   eprintln!("{}",json!({"event":"maintenance.cycle","report":report,"operations":events}));
   if once{break}
