@@ -6,6 +6,7 @@ on:
       - 'experiments/rust-worker/lab/**'
       - 'experiments/rust-worker/evidence*'
       - 'experiments/rust-worker/replay.mjs'
+      - 'experiments/rust-worker/canonical-stops.mjs'
       - '.github/workflows/rust-worker-evidence.yml'
 permissions:
   contents: read

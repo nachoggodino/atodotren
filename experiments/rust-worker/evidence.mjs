@@ -7,6 +7,7 @@ import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
 import { decodeFeed,normalizeFeed,loadStaticMatchIndex } from '../../packages/gtfs-realtime/dist/index.js';
+import { canonicalStopsBenchmark } from './canonical-stops.mjs';
 import { replayBenchmark } from './replay.mjs';
 import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
 const output=resolve('rust-evidence-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
@@ -85,6 +86,7 @@ async function report(){
     writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
     if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
     await replayBenchmark(pool,replayOps);
+    await canonicalStopsBenchmark(pool);
   }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
 if(mode==='child'){
