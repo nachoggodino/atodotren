@@ -4,6 +4,9 @@ on:
     branches: [experiment/rust-worker]
     paths:
       - 'experiments/rust-worker/lab/**'
+      - 'experiments/rust-worker/build-native-candidate.sh'
+      - 'experiments/rust-worker/Dockerfile.runtime'
+      - 'experiments/rust-worker/compose.native-candidate.yaml'
       - '.github/workflows/rust-worker-production-profile.yml'
 permissions:
   contents: read
@@ -16,7 +19,8 @@ jobs:
       - run: cargo test --locked --manifest-path experiments/rust-worker/lab/Cargo.toml runtime_profile::tests
       - run: cargo test --locked --features production-candidate --manifest-path experiments/rust-worker/lab/Cargo.toml profile_tests
       - run: cargo test --locked --features production-candidate --manifest-path experiments/rust-worker/lab/Cargo.toml runtime_profile::tests
-      - run: cargo build --locked --release --features production-candidate --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - name: Build the same image locally from Git that the Pi will build
+        run: bash experiments/rust-worker/build-native-candidate.sh "$GITHUB_SHA"
       - name: Validate production config offline (placeholder credentials only)
         env:
           NODE_ENV: production
@@ -32,14 +36,53 @@ jobs:
           SMTP_PASSWORD: fixture
         run: |
           set -e
-          bin=experiments/rust-worker/lab/target/release/atodotren-rust-lab
-          "$bin" config-check ingest
-          "$bin" config-check maintain
+          bin() { docker run --rm --network none --env NODE_ENV --env ATODOTREN_NATIVE_PRODUCTION --env ATODOTREN_NATIVE_EXPERIMENT --env DATABASE_URL --env DATABASE_SSL_MODE --env SQLITE_SPOOL_PATH --env HEARTBEAT_URL --env SMTP_HOST --env SMTP_FROM --env SMTP_TO --env SMTP_USER --env SMTP_PASSWORD --env ATODOTREN_AUDIT_SMTP_PLAINTEXT --env GTFS_RT_TRIP_UPDATES_URL --env ATODOTREN_AUDIT_CYCLES "atodotren-native:candidate-$GITHUB_SHA" "$@"; }
+          bin config-check ingest
+          bin config-check maintain
           test ! -e /nonexistent-production-spool
-          if ATODOTREN_NATIVE_EXPERIMENT=true "$bin" config-check ingest; then exit 1; fi
-          if DATABASE_SSL_MODE=disable "$bin" config-check maintain; then exit 1; fi
-          if ATODOTREN_AUDIT_SMTP_PLAINTEXT=true "$bin" config-check ingest; then exit 1; fi
-          if GTFS_RT_TRIP_UPDATES_URL=https://example.invalid/feed "$bin" config-check ingest; then exit 1; fi
-          if HEARTBEAT_URL=http://example.invalid/check "$bin" config-check ingest; then exit 1; fi
-          if ATODOTREN_AUDIT_CYCLES=1 "$bin" config-check ingest; then exit 1; fi
+          if ATODOTREN_NATIVE_EXPERIMENT=true bin config-check ingest; then exit 1; fi
+          if DATABASE_SSL_MODE=disable bin config-check maintain; then exit 1; fi
+          if ATODOTREN_AUDIT_SMTP_PLAINTEXT=true bin config-check ingest; then exit 1; fi
+          if GTFS_RT_TRIP_UPDATES_URL=https://example.invalid/feed bin config-check ingest; then exit 1; fi
+          if HEARTBEAT_URL=http://example.invalid/check bin config-check ingest; then exit 1; fi
+          if ATODOTREN_AUDIT_CYCLES=1 bin config-check ingest; then exit 1; fi
           echo 'OFFLINE PRODUCTION PROFILE CONTRACT OK'
+
+      - name: Verify that Compose overlay changes only the two runtime services
+        env:
+          POSTGRES_DB: atodotren_audit
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local-fixture
+          ATODOTREN_WORKER_PASSWORD: local-fixture
+          ATODOTREN_TELEGRAM_PASSWORD: local-fixture
+          ATODOTREN_WEB_PASSWORD: local-fixture
+        run: |
+          export ATODOTREN_NATIVE_IMAGE="atodotren-native:candidate-$GITHUB_SHA"
+          docker compose -f compose.yaml config --format json > /tmp/atodotren-base.json
+          docker compose -f compose.yaml -f experiments/rust-worker/compose.native-candidate.yaml config --format json > /tmp/atodotren-native.json
+          python3 - <<'PY'
+          import json, os
+          a=json.load(open('/tmp/atodotren-base.json'))
+          b=json.load(open('/tmp/atodotren-native.json'))
+          assert a.keys()==b.keys()
+          assert a['services'].keys()==b['services'].keys()
+          for k in a:
+              if k!='services': assert a[k]==b[k], k
+          for name, old in a['services'].items():
+              new=b['services'][name]
+              if name not in ('worker','maintenance'):
+                  assert new==old, name
+                  continue
+              assert new['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
+              assert new['entrypoint']==['/usr/local/bin/atodotren-native']
+              assert new['command']==old['command']
+              for k in old:
+                  if k not in ('image','entrypoint','command','healthcheck','environment','stop_grace_period'):
+                      assert new[k]==old[k], (name,k)
+              for k,v in old['environment'].items():
+                  if k!='NODE_ENV': assert new['environment'][k]==v, (name,k)
+              assert new['environment']['ATODOTREN_NATIVE_PRODUCTION']=='true'
+              assert new['environment']['ATODOTREN_NATIVE_EXPERIMENT']=='false'
+          print('COMPOSE OVERLAY ISOLATION CONTRACT OK')
+          PY
+          rm /tmp/atodotren-base.json /tmp/atodotren-native.json

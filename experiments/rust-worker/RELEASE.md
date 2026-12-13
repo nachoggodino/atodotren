@@ -1,0 +1,36 @@
+# Native worker/maintenance release candidate
+
+**Not a deployment authorization.** Complete all gates and receive explicit operator approval before connecting to live Neon or switching services. No schema changes are required by the native candidate; existing migrations, spool schema, analytics functions, static feed and Telegram services remain shared.
+
+## Build from verified Git
+
+Use an independent clean checkout of the exact green SHA:
+
+    bash experiments/rust-worker/build-native-candidate.sh <approved-full-commit>
+
+No GitHub CLI or artifacts. If explicitly authorized, prefix ATODOTREN_BUILD_USE_SUDO=1 for noninteractive Docker access. The script archives only tracked source, builds with locked dependencies and a versioned Rust builder, and produces atodotren-native:candidate-<sha>. Record builder and runtime image IDs, architecture and revision label. Base tags are not immutable digests. No live mounts, environment files, deployment, or compilation resource limits.
+
+## Offline configuration and preflight
+
+The production-candidate Cargo feature and ATODOTREN_NATIVE_PRODUCTION=true with NODE_ENV=production are required. The audit profile and production profile are mutually exclusive. Production requires the direct Neon TLS endpoint (one .neon.tech host, not -pooler), atodotren_worker login, and DATABASE_SSL_MODE=require (public roots and hostname verification) or verify-full (explicit CA). Do not change the actual connection string automatically. Renfe acquisition requires HTTPS on gtfsrt.renfe.com:443, same-host redirects only. Optional heartbeat must use HTTPS without redirects. SMTP requires certificate-verified TLS, paired authentication and valid sender/recipients; no plaintext test flag. Telegram remains a separate TS service.
+
+Use the actual live Compose project and exact original file set, including the Neon override. Apply compose.native-candidate.yaml last, setting ATODOTREN_NATIVE_IMAGE to the verified image. Inspect only non-secret fields and image/volume IDs; never print raw Compose configuration or environment. The overlay changes only worker and maintenance; it inherits URLs and spool volume. One-off config-check ingest / config-check maintain commands do not connect or open spool, though Compose run inherits mounts. Run one-off containers only with approval and --no-deps. Doctor is read-only, but any actual live DB connection requires approval. Do not use doctor periodically.
+
+## Gates before cutover
+
+- Required CI on exact SHA green: RustSec, TLS, spool compatibility, real-commit canonicalization, extended soak with semantic digest, packaged restart/local healthcheck, active SQL/HTTP shutdown, production profile/image and Compose overlay.
+- Representative real-feed corpus replay with corresponding static data, isolated databases; synthetic fixtures alone are insufficient.
+- Confirm actual Neon direct endpoint/TLS/roles and SMTP/heartbeat contract without exposing credentials. No real notification tests without approval.
+- Verify no incompatible migration, healthy DB and active static feed, free disk. Cold startup without DB/static cache cannot normalize unknown live entities. Record original image IDs and pin unique rollback tags, exact Compose files, volume, poll freshness, spool stats, container health, baseline resources. Never copy a live SQLite database without consistent backup procedure.
+
+## Cutover (only after explicit operator GO)
+
+Define shell command arrays from the actual deployment, not guessed paths. The original Compose invocation retains all original files; the native invocation adds the overlay last. Stop old worker and maintenance gracefully and confirm both are stopped. Then run the native Compose invocation with up -d --no-deps --force-recreate worker maintenance. No automatic pull/build, no migrations, no changes to PostgreSQL, static import, Telegram or frontend. Preserve the spool volume, UID/GID 1000, and single-writer rule. Stop grace period is three minutes; SIGTERM is observed at safe transaction/feed boundaries. A blocked SQL/HTTP operation may still wait for timeout. Investigate any abnormal stop before replacement.
+
+## Verify and rollback
+
+Local healthchecks monitor successful durable ingest or completed core maintenance cycles, with zero extra DB requests. They are not a complete DB freshness check; monitor polls, matching, spool backlog/drops, canonical updates, finalization and daily/Telegram operations separately. Compare RSS/PSS/CPU with original live baseline once warm. On persistent errors or abnormal gaps, stop both native writers gracefully, verify stopped, and recreate only worker and maintenance with the original Compose file set (without the native overlay) plus image-only override selecting the pinned previous TS images. Preserve DB, schema, volume and evidence versions; never dual-write. Verify freshness and spool recovery. Keep old images until at least one full operational day and maintenance/finalization window has passed.
+
+## Limitations
+
+No production deployment occurred. Real replay, provider-level checks and cutover validation remain gates. Manual repair/admin/migrations/static import stay TS. Reconcile any main changes and separate R2 archive responsibilities before merge. Chrono/chrono-tz unmaintained advisories are tracked; replace only with DST/service-date regression coverage. No forced npm downgrade.
