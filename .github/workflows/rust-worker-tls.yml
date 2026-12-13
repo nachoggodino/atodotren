@@ -18,8 +18,8 @@ jobs:
           node-version: 24.24.0
           cache: npm
       - run: npm ci
-      - run: cargo test --manifest-path experiments/rust-worker/lab/Cargo.toml db_connection::tests
-      - run: cargo build --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - run: cargo test --manifest-path crates/worker-native/Cargo.toml db_connection::tests
+      - run: cargo build --release --manifest-path crates/worker-native/Cargo.toml
       - run: bash experiments/rust-worker/db-tls.sh
       - uses: actions/upload-artifact@v7.0.2
         if: always()

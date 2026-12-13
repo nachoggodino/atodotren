@@ -8,7 +8,7 @@ import { readFileSync,writeFileSync,mkdirSync,appendFileSync } from 'node:fs';
 import { join,resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 const dir=await mkdtemp(join(tmpdir(),'atodotren-smtp-tls-'));
-const output=resolve('rust-smtp-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-smtp-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 mkdirSync(output,{recursive:true});
 const ca=join(dir,'ca.pem'),key=join(dir,'server.key'),cert=join(dir,'server.pem'),csr=join(dir,'server.csr');
 const openssl=args=>execFileSync('openssl',args,{stdio:'ignore',timeout:30000});

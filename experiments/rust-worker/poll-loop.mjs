@@ -9,7 +9,7 @@ import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
-const output=resolve('rust-loop-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-loop-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 async function startNative(settings,spoolPath,tag,env=process.env){
  const file=join(output,tag+'.json');writeFileSync(file,JSON.stringify(settings));
  const child=spawn(binary,['poll-loop',file,'1',spoolPath],{env});

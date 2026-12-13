@@ -4,7 +4,7 @@ import { createServer } from 'node:net';
 import { spawn } from 'node:child_process';
 import { mkdirSync,writeFileSync,appendFileSync } from 'node:fs';
 import { resolve,join } from 'node:path';
-const output=resolve('rust-smtp-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-smtp-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 mkdirSync(output,{recursive:true});
 const messages=[],commands=[],sockets=new Set();let failNext=true;
 const server=createServer(socket=>{

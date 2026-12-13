@@ -71,7 +71,7 @@ p=Path(sys.argv[1])
 cases=[dict(mode='disable'),dict(mode='verify-full',ca=str(p/'ca.pem')),dict(mode='verify-full',ca=str(p/'wrong.pem')),dict(mode='verify-full',ca=str(p/'ca.pem'),host='127.0.0.1'),dict(mode='require'),dict(mode='verify-full')]
 Path('rust-tls-report/fixture.json').write_text(json.dumps(dict(cases=cases)))
 PY
-/usr/bin/time -f '%U %S %M %e' -o rust-tls-report/tls.time experiments/rust-worker/lab/target/release/atodotren-rust-lab db-tls rust-tls-report/fixture.json 1 > rust-tls-report/report.json
+/usr/bin/time -f '%U %S %M %e' -o rust-tls-report/tls.time crates/worker-native/target/release/atodotren-native db-tls rust-tls-report/fixture.json 1 > rust-tls-report/report.json
 python3 - <<'PY'
 import json
 r=json.load(open('rust-tls-report/report.json'))['result']

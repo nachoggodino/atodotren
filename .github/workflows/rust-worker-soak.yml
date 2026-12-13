@@ -1,14 +1,17 @@
 name: Experimental concurrent native resource soak
 on:
   push:
-    branches: [experiment/rust-worker]
+    branches: [experiment/rust-worker, main]
     paths:
-      - 'experiments/rust-worker/lab/**'
+      - 'crates/worker-native/**'
       - 'experiments/rust-worker/soak*'
       - '.github/workflows/rust-worker-soak.yml'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: native-soak-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   compare:
     strategy:
@@ -43,7 +46,7 @@ jobs:
           node-version: 24.24.0
           cache: npm
       - run: npm ci
-      - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Run both runtimes against isolated databases
         run: |
           bash experiments/rust-worker/soak.sh ts

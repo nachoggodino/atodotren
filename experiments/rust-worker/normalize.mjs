@@ -5,7 +5,7 @@ import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
 import { resolve,dirname,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { decodeFeed,normalizeFeed,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
-const output=resolve('rust-normalize-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-normalize-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const date='2026-12-10',timestamp=Date.parse(date+'T09:00:00Z')/1000;
 function fixture(dir,n,edge){
   mkdirSync(dir,{recursive:true});

@@ -15,7 +15,7 @@ import { canonicalizeJourneys,closeJourneys } from '@atodotren/canonical-journey
 import { aggregateDirty } from '@atodotren/worker/analytics';
 const metricKeys=['journeysCreated','journeysUpdated','journeysClosed','journeyStopsMaterialized','scopesAttempted','succeeded','noops','failed'];
 
-const output=resolve('rust-soak-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-soak-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const role=process.argv[2],runtime=process.argv[3];
 function numberEnv(key,defaultValue,min,max){
  const raw=process.env[key]??String(defaultValue);

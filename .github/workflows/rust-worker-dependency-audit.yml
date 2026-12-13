@@ -1,16 +1,19 @@
 name: Experimental dependency security audit
 on:
   push:
-    branches: [experiment/rust-worker]
+    branches: [experiment/rust-worker, main]
     paths:
       - 'package-lock.json'
       - 'package.json'
-      - 'experiments/rust-worker/lab/Cargo.lock'
-      - 'experiments/rust-worker/lab/Cargo.toml'
+      - 'crates/worker-native/Cargo.lock'
+      - 'crates/worker-native/Cargo.toml'
       - '.github/workflows/rust-worker-dependency-audit.yml'
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: native-dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   npm:
     runs-on: ubuntu-24.04
@@ -52,12 +55,12 @@ jobs:
       - name: Install RustSec audit tool
         run: cargo install cargo-audit --locked
       - name: Audit the committed Cargo lockfile
-        working-directory: experiments/rust-worker/lab
+        working-directory: crates/worker-native
         run: |
-          mkdir -p ../../../rust-dependency-report
+          mkdir -p ../../rust-dependency-report
           cargo audit --version
-          cargo audit --file Cargo.lock --json > ../../../rust-dependency-report/cargo-audit.json || status=$?
-          cat ../../../rust-dependency-report/cargo-audit.json
+          cargo audit --file Cargo.lock --json > ../../rust-dependency-report/cargo-audit.json || status=$?
+          cat ../../rust-dependency-report/cargo-audit.json
           exit "${status:-0}"
       - uses: actions/upload-artifact@v7.0.2
         if: always()

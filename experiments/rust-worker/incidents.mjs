@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join,resolve } from 'node:path';
 import { IncidentTracker,PostgresIncidentStore } from '../../packages/gtfs-realtime/dist/alerts.js';
-const binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const binary=resolve('crates/worker-native/target/release/atodotren-native');
 const snapshot="SELECT COALESCE(jsonb_agg(jsonb_build_object('key',incident_key,'open',is_open,'count',occurrence_count,'notified',last_notified_at IS NOT NULL,'details',details) ORDER BY incident_key),'[]'::jsonb)::text AS snapshot FROM operations.notification_incident WHERE incident_key LIKE 'native-fixture.%'";
 function fixture(){
  const observations=[];

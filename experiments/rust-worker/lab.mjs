@@ -8,7 +8,7 @@ import { Client } from 'pg';
 import { decodeFeed, normalizeFeed, protobufTypes, OutageSpool } from '../../packages/gtfs-realtime/dist/index.js';
 import { serviceInstantSeconds } from '../../packages/gtfs-realtime/dist/service-date.js';
 import { emptyStop, applyStopEvidence, applyCancellation } from '../../packages/canonical-journeys/dist/reducer.js';
-const output=resolve('rust-lab-report'), binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-lab-report'), binary=resolve('crates/worker-native/target/release/atodotren-native');
 const [mode,phase,path,repeatArg,variant,dbPath]=process.argv.slice(2);
 const date='2026-12-10', epoch=Date.parse(date+'T09:00:00Z');
 function stable(v){

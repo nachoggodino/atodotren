@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks';
 import { gunzipSync } from 'node:zlib';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds,localAuditUrl } from '../../tests/helpers/resource-audit-workload.mjs';
 import { decodeFeed,normalizeFeed,loadStaticMatchIndex,persistBatch,checksum,OutageSpool,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
-const output=resolve('rust-persist-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-persist-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const [mode,path]=process.argv.slice(2);
 const snapshots={
   evidence:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.stop_evidence e",

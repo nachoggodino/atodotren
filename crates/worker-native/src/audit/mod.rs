@@ -1,5 +1,9 @@
 //! Differential and resource-audit CLI; not linked into the production executable.
-use crate::{analytics,acquire,canonicalize,closure,committed_replay,db_connection,decoder,durable,evidence_writer,incidents,maintenance,matching,normalizer,persist,pipeline,poll_loop,reduce,reduce_typed,replay,smtp,spool,static_index,stop_writer,worker_core};
+use crate::{analytics,acquire,canonicalize,closure,committed_replay,db_connection,decoder,evidence_writer,incidents,maintenance,matching,normalizer,persist,poll_loop,reduce_typed,replay,smtp,spool,static_index,stop_writer,worker_core};
+mod durable;
+mod pipeline;
+mod reduce;
+
 use serde_json::Value;
 use serde::Serialize;
 fn rss_mib()->f64 {

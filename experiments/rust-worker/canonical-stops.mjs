@@ -7,7 +7,7 @@ import { workerPool } from '../../tests/helpers/resource-audit-workload.mjs';
 import { canonicalizeJourneys } from '../../packages/canonical-journeys/dist/index.js';
 import { replayEvidencePages } from '../../packages/canonical-journeys/dist/checkpoint.js';
 import { persistCanonicalStops } from '../../packages/canonical-journeys/dist/stop-writer.js';
-const output=resolve('rust-evidence-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-evidence-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const snapshot="SELECT COALESCE(jsonb_agg(to_jsonb(s)-'updated_at' ORDER BY service_date,journey_id,stop_sequence),'[]'::jsonb)::text AS snapshot FROM core.journey_stop s";
 async function runTs(f){
   const pool=workerPool(),client=await pool.connect(),changes=[];

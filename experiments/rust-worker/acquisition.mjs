@@ -6,7 +6,7 @@ import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
 import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { acquireFeed } from '../../packages/gtfs-realtime/dist/acquisition.js';
-const output=resolve('rust-http-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-http-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 async function ts(f){
  const out=[];
  for(const spec of f.requests){

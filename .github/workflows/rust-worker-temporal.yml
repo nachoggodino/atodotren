@@ -19,7 +19,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: cargo build --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - run: cargo build --release --manifest-path crates/worker-native/Cargo.toml
       - run: node experiments/rust-worker/temporal.mjs
       - uses: actions/upload-artifact@v7.0.2
         if: always()

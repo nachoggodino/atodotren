@@ -10,7 +10,7 @@ import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tes
 import { decodeFeed,normalizeFeed,loadStaticMatchIndex,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
 import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
 import { canonicalizeJourneys,CanonicalCheckpointCache } from '../../packages/canonical-journeys/dist/index.js';
-const output=resolve('rust-canonical-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-canonical-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 import { project,snapshot } from './canonical-parity.mjs';
 async function ts(f){
  // Independent disposable oracle DB: actual per-journey transactions and

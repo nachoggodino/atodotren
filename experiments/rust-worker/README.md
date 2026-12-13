@@ -1,3 +1,9 @@
+# Native worker research and regression harness
+
+The maintained Rust runtime has moved to [`crates/worker-native`](../../crates/worker-native). See the [release runbook](../../docs/NATIVE_WORKER.md) for deployment gates. This directory contains isolated tests, historical measurements and prototype diagnostics only.
+
+---
+
 # Rust worker experiment — phase 1
 
 Isolated research, not a deployment. No application, SQL, Docker, credentials,

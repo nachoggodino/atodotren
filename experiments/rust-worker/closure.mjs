@@ -5,7 +5,7 @@ import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { workerPool } from '../../tests/helpers/resource-audit-workload.mjs';
 import { closeJourneys } from '../../packages/canonical-journeys/dist/index.js';
-const output=resolve('rust-evidence-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-evidence-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 async function ts(f){
  const pool=workerPool(),client=await pool.connect(),reports=[];
  const proxy={query:(...args)=>client.query(...args),connect:async()=>({release(){},query:async(sql,args)=>{

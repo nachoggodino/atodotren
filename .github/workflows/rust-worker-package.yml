@@ -1,16 +1,20 @@
 name: Experimental native runtime packaging
 on:
   push:
-    branches: [experiment/rust-worker]
+    branches: [experiment/rust-worker, main]
     paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/Dockerfile.runtime'
+      - 'crates/worker-native/**'
+      - 'docker/worker-native/Dockerfile'
       - 'experiments/rust-worker/runtime-package.mjs'
       - 'experiments/rust-worker/poll-loop.sh'
       - 'docker/worker/Dockerfile'
       - '.github/workflows/rust-worker-package.yml'
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: native-package-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   package:
     strategy:
@@ -22,14 +26,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Check committed lockfile
-        run: sha256sum experiments/rust-worker/lab/Cargo.lock
-      - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+        run: sha256sum crates/worker-native/Cargo.lock
+      - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Build and verify native runtime image
         run: |
           mkdir -p rust-package-report/context
-          cp experiments/rust-worker/lab/target/release/atodotren-rust-lab rust-package-report/context/atodotren-native
+          cp crates/worker-native/target/release/atodotren-native rust-package-report/context/atodotren-native
           cp -a migrations rust-package-report/context/migrations
-          docker build -f experiments/rust-worker/Dockerfile.runtime -t atodotren-native:audit rust-package-report/context
+          docker build -f docker/worker-native/Dockerfile -t atodotren-native:audit rust-package-report/context
           docker run --rm --network none atodotren-native:audit --version
           docker run --rm --network none --entrypoint sh atodotren-native:audit -c 'test "$(id -u)" = 1000 && ! command -v node && test -w /spool'
           if docker run --rm --network none atodotren-native:audit doctor; then exit 1; fi
@@ -63,4 +67,4 @@ jobs:
             rust-package-report/report.txt
             rust-package-report/native-runtime.tar.gz
             rust-package-report/native-runtime.sha256
-            experiments/rust-worker/lab/Cargo.lock
+            crates/worker-native/Cargo.lock

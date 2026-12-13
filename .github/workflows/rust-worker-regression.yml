@@ -3,7 +3,7 @@ on:
   push:
     branches: [experiment/rust-worker, main]
     paths:
-      - 'experiments/rust-worker/lab/**'
+      - 'crates/worker-native/**'
       - 'experiments/rust-worker/*.mjs'
       - 'experiments/rust-worker/*.sh'
       - 'packages/gtfs-realtime/**'
@@ -24,7 +24,7 @@ on:
   pull_request:
     branches: [main]
     paths:
-      - 'experiments/rust-worker/lab/**'
+      - 'crates/worker-native/**'
       - 'experiments/rust-worker/*.mjs'
       - 'experiments/rust-worker/*.sh'
       - 'packages/gtfs-realtime/**'
@@ -62,15 +62,22 @@ jobs:
         with:
           node-version: 24.24.0
           cache: npm
+      - name: Check audit harness syntax and native source layout
+        run: |
+          test -f crates/worker-native/Cargo.toml
+          test ! -e experiments/rust-worker/lab
+          for file in experiments/rust-worker/*.mjs; do node --check "$file"; done
+          for file in experiments/rust-worker/*.sh; do bash -n "$file"; done
+          bash -n scripts/build-native-candidate.sh
       - name: Build both implementations once
         id: build
         run: |
           npm ci
           npm run build
-          cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+          cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Rust unit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: cargo test --locked --manifest-path experiments/rust-worker/lab/Cargo.toml
+        run: cargo test --locked --manifest-path crates/worker-native/Cargo.toml
       - name: Decoder
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node experiments/rust-worker/decoder.mjs
@@ -124,5 +131,5 @@ jobs:
             rust-*-report/*report.*
             rust-*-report/*.time
             rust-smtp-report/report*.txt
-            experiments/rust-worker/lab/Cargo.lock
+            crates/worker-native/Cargo.lock
           if-no-files-found: warn

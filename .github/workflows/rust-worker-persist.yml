@@ -18,7 +18,7 @@ jobs:
           node-version: 24.24.0
           cache: npm
       - run: npm ci
-      - run: cargo build --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - run: cargo build --release --manifest-path crates/worker-native/Cargo.toml
       - run: bash experiments/rust-worker/persist.sh
       - uses: actions/upload-artifact@v7.0.2
         if: always()

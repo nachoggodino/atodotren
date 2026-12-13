@@ -11,7 +11,7 @@ import { closureBenchmark } from './closure.mjs';
 import { canonicalStopsBenchmark } from './canonical-stops.mjs';
 import { replayBenchmark } from './replay.mjs';
 import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
-const output=resolve('rust-evidence-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-evidence-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const [mode,path]=process.argv.slice(2);
 const evidenceSql="SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text AS snapshot FROM ingest.stop_evidence e";
 const stateSql="SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY evidence_key),'[]'::jsonb)::text AS snapshot FROM ingest.evidence_state e";

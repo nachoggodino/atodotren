@@ -2,18 +2,18 @@ name: Experimental public Renfe feed replay
 on:
   workflow_dispatch:
   push:
-    branches: [experiment/rust-worker]
+    branches: [experiment/rust-worker, main]
     paths:
       - '.github/workflows/rust-worker-real-feed.yml'
       - 'experiments/rust-worker/worker-core.mjs'
       - 'experiments/rust-worker/capture-public-feeds.mjs'
       - 'experiments/rust-worker/canonical-parity.mjs'
-      - 'experiments/rust-worker/lab/src/worker_core.rs'
+      - 'crates/worker-native/**'
 permissions:
   contents: read
 concurrency:
-  group: native-real-feed-replay
-  cancel-in-progress: false
+  group: native-real-feed-replay-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   replay:
     runs-on: ubuntu-24.04-arm
@@ -32,7 +32,7 @@ jobs:
           bash -n experiments/rust-worker/worker-core.sh
       - run: npm ci
       - run: npm run build --silent
-      - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Capture the public timetable and three successive realtime samples
         run: node experiments/rust-worker/capture-public-feeds.mjs "$RUNNER_TEMP/renfe-corpus"
       - name: Compare both runtimes against the immutable corpus in disposable PostgreSQL

@@ -8,7 +8,7 @@ import { checksum } from '../../packages/gtfs-realtime/dist/index.js';
 import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
 import { replayEvidencePages,CanonicalCheckpointCache,topologySignature } from '../../packages/canonical-journeys/dist/checkpoint.js';
 import { metadataProvenance } from '../../packages/canonical-journeys/dist/evidence-replay.js';
-const output=resolve('rust-evidence-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-evidence-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 async function runTs(f,checkpoint=false){
   const pool=workerPool(),client=await pool.connect();
   try{

@@ -96,7 +96,7 @@ run_builder(){
  d rm -v "$cid" >/dev/null;cid=""
 }
 echo "Building Rust locally: one CPU, one Cargo job, 2 GiB RAM, zero additional swap"
-run_builder rust "$rust_builder" bash -ec 'rustc --version; cargo --version; cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml'
+run_builder rust "$rust_builder" bash -ec 'rustc --version; cargo --version; cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml'
 echo "Building TypeScript locally under the same resource caps"
 run_builder typescript "$node_builder" bash -ec '
  node --version; npm --version
@@ -104,12 +104,12 @@ run_builder typescript "$node_builder" bash -ec '
  npm run build --silent
  npm run test:compile --silent
  npm ci --omit=dev
- mkdir -p /payload/experiments/rust-worker/lab/target/release /payload/tests
+ mkdir -p /payload/crates/worker-native/target/release /payload/experiments/rust-worker /payload/tests
  cp package.json /payload/
  cp -a node_modules apps packages migrations /payload/
  cp -a tests/helpers tests/dist tests/fixtures /payload/tests/
  cp experiments/rust-worker/soak.mjs /payload/experiments/rust-worker/
- cp experiments/rust-worker/lab/target/release/atodotren-rust-lab /payload/experiments/rust-worker/lab/target/release/
+ cp crates/worker-native/target/release/atodotren-native /payload/crates/worker-native/target/release/
 '
 # The image runs with an arbitrary non-root host UID; make only the
 # isolated payload readable/traversable. The parent host work directory stays 0700.

@@ -5,7 +5,7 @@ import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { matchTrip,tripLookupKey,fallbackLookupKey } from '../../packages/gtfs-realtime/dist/matcher.js';
 import { serviceInstantSeconds } from '../../packages/gtfs-realtime/dist/service-date.js';
-const output=resolve('rust-temporal-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-temporal-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const date='2026-10-25',old='2026-10-24',instant=Date.parse(date+'T09:00:00Z')/1000;
 const trip=(i,fixtureId,versionPosition,serviceDates,firstTimeSeconds=36000)=>({fixtureId,versionPosition,tripId:'10T-'+i,routeId:'10R-'+i,feedVersionId:versionPosition==='active'?'11':'10',serviceId:'svc',lineId:'1',branchId:'1',servicePatternId:'1',serviceDates,firstTimeSeconds,stops:[{stopSequence:1,stopId:'A',arrivalSeconds:firstTimeSeconds},{stopSequence:2,stopId:'B',arrivalSeconds:firstTimeSeconds+120},{stopSequence:3,stopId:'A',arrivalSeconds:firstTimeSeconds+240}]});
 function fixture(n){

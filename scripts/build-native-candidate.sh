@@ -14,20 +14,20 @@ d info --format '{{.ServerVersion}}'
 work=$(mktemp -d "$HOME/atodotren-native-build.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/src" "$work/context"
-git -C "$root" archive "$commit" experiments/rust-worker/lab experiments/rust-worker/Dockerfile.runtime migrations | tar -xf - -C "$work/src"
+git -C "$root" archive "$commit" crates/worker-native docker/worker-native/Dockerfile migrations | tar -xf - -C "$work/src"
 builder=rust:1.100.1-bookworm
 d image inspect "$builder" >/dev/null 2>&1 || d pull "$builder"
 builder_id=$(d image inspect "$builder" --format '{{.Id}}')
 printf 'Builder %s %s\n' "$builder" "$builder_id"
-d run --rm --user "$(id -u):$(id -g)" --workdir /src/experiments/rust-worker/lab \
+d run --rm --user "$(id -u):$(id -g)" --workdir /src/crates/worker-native \
  --env HOME=/tmp --env CARGO_HOME=/tmp/cargo \
  --mount "type=bind,source=$work/src,target=/src" \
  "$builder_id" bash -ec 'rustc --version; cargo --version; cargo build --locked --release --features production-candidate'
-cp "$work/src/experiments/rust-worker/lab/target/release/atodotren-rust-lab" "$work/context/atodotren-native"
+cp "$work/src/crates/worker-native/target/release/atodotren-native" "$work/context/atodotren-native"
 cp -a "$work/src/migrations" "$work/context/migrations"
 chmod -R a+rX "$work/context"
 image="atodotren-native:candidate-$commit"
-d build --label "org.opencontainers.image.revision=$commit" --label "org.atodotren.profile=production-candidate" -t "$image" -f "$work/src/experiments/rust-worker/Dockerfile.runtime" "$work/context"
+d build --label "org.opencontainers.image.revision=$commit" --label "org.atodotren.profile=production-candidate" -t "$image" -f "$work/src/docker/worker-native/Dockerfile" "$work/context"
 d run --rm --network none "$image" --version
 d image inspect "$image" --format '{{.Id}} {{.Architecture}} {{index .Config.Labels "org.opencontainers.image.revision"}}'
 printf 'Candidate built (not deployed): %s\n' "$image"

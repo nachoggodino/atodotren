@@ -62,7 +62,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "atodotren-rust-lab"
+name = "atodotren-native"
 version = "0.1.0"
 dependencies = [
  "chrono",

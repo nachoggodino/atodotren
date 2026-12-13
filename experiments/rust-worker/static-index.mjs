@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks';
 import { prepareDatabase,workerPool,importFixture,shiftDate } from '../../tests/helpers/resource-audit-workload.mjs';
 import { StaticMatchCache } from '../../packages/gtfs-realtime/dist/static-cache.js';
 import { readStaticMatchVersion,loadStaticMatchIndex } from '../../packages/gtfs-realtime/dist/matcher.js';
-const output=resolve('rust-static-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-static-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 function sortIndex(i){
   i.candidates.sort((a,b)=>a.fixtureId.localeCompare(b.fixtureId));
   for(const c of i.candidates)if(c.serviceDates)c.serviceDates.sort();

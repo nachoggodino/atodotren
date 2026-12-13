@@ -1,10 +1,4 @@
-#[cfg(not(feature="production-candidate"))]
-mod pipeline;
-#[cfg(not(feature="production-candidate"))]
-mod reduce;
 mod reduce_typed;
-#[cfg(not(feature="production-candidate"))]
-mod durable;
 mod spool;
 mod evidence_writer;
 mod replay;
@@ -31,7 +25,7 @@ mod runtime_profile;
 mod health;
 
 #[cfg(not(feature="production-candidate"))]
-mod lab_cli;
+mod audit;
 
 use std::env;
 
@@ -57,7 +51,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         return Ok(());
     }
     #[cfg(not(feature="production-candidate"))]
-    { lab_cli::run(&a) }
+    { audit::run(&a) }
     #[cfg(feature="production-candidate")]
     { Err("production candidate accepts only ingest, maintain, doctor, healthcheck, config-check and --version".into()) }
 }

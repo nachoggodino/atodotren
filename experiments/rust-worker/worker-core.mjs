@@ -14,7 +14,7 @@ import { canonicalizeJourneys,CanonicalCheckpointCache } from '@atodotren/canoni
 import { project,snapshot } from './canonical-parity.mjs';
 import { StaticMatchCache } from '../../packages/gtfs-realtime/dist/static-cache.js';
 import { readStaticMatchVersion,loadStaticMatchIndex } from '../../packages/gtfs-realtime/dist/matcher.js';
-const output=resolve('rust-core-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-core-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const snapshots={
   evidence:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.stop_evidence e",
   state:"SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY evidence_key),'[]'::jsonb)::text FROM ingest.evidence_state e",

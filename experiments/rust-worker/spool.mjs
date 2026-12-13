@@ -4,7 +4,7 @@ import { readFileSync,writeFileSync,mkdirSync,rmSync,appendFileSync } from 'node
 import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { OutageSpool } from '../../packages/gtfs-realtime/dist/index.js';
-const output=resolve('rust-spool-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-spool-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const [mode,fixturePath,dbPath]=process.argv.slice(2);
 const epoch=Date.now();
 function envelope(i,kind='stop_evidence',size=0,age=0){

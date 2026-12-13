@@ -8,7 +8,7 @@ import { prepareDatabase,workerPool,importFixture,prepareFeeds,runAuditIngest,sh
 import { canonicalizeJourneys,closeJourneys } from '@atodotren/canonical-journeys';
 import { runMaintenance } from '@atodotren/worker/maintenance';
 import { aggregateDirty,finalizeAnalytics } from '@atodotren/worker/analytics';
-const output=resolve('rust-analytics-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const output=resolve('rust-analytics-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 function sample(operations,tag,command='analytics') {
  const file=join(output,tag+'.json'),time=join(output,tag+'.time');
  writeFileSync(file,JSON.stringify(command==='analytics'?{operations}:operations));

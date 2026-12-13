@@ -1,12 +1,5 @@
 name: Experimental local Pi build and resource audit
 on:
-  push:
-    branches: [experiment/rust-worker]
-    paths:
-      - 'experiments/rust-worker/pi-audit-local.sh'
-      - 'experiments/rust-worker/pi-audit.sh'
-      - 'experiments/rust-worker/Dockerfile.pi-audit'
-      - '.github/workflows/rust-worker-pi-local.yml'
   workflow_dispatch:
 permissions:
   contents: read

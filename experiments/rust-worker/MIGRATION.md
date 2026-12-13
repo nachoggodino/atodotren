@@ -1,6 +1,6 @@
 # Native worker / maintenance migration gates
 
-This is an experimental branch, not a deployable service. Existing production TypeScript, PostgreSQL schema and deployment remain unchanged.
+Historical migration and validation record. The native runtime is now in `crates/worker-native`, with an explicit production-candidate build and a separate [release runbook](../../docs/NATIVE_WORKER.md). Earlier sections record the scope and blockers at the time of those tests; see the latest validation entries and current CI for release status. Existing production TypeScript, PostgreSQL schema and deployment remain unchanged.
 
 ## Components and current scope
 - Worker: decoder, temporal matching, native static version cache, normalization, real-schema persistence, compressed payload compatibility, SQLite spool and committed replay. Differential tests compare generated evidence and database rows against TypeScript. The finite HTTP polling loop and continuous `ingest` command use loopback HTTP and a disposable local database. The audit includes TCP disconnect/replay, heartbeat and SIGTERM tests. Neither native service can target production yet.

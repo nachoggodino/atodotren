@@ -1,14 +1,5 @@
 name: Experimental Rust worker laboratory
 on:
-  push:
-    branches:
-      - experiment/rust-worker
-    paths:
-      - 'experiments/rust-worker/lab.mjs'
-      - 'experiments/rust-worker/lab/src/pipeline.rs'
-      - 'experiments/rust-worker/lab/src/reduce.rs'
-      - 'experiments/rust-worker/lab/src/reduce_typed.rs'
-      - 'experiments/rust-worker/lab/src/durable.rs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,7 +42,7 @@ jobs:
       - name: Build native research executable
         run: |
           rustc --version
-          cargo build --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+          cargo build --release --manifest-path crates/worker-native/Cargo.toml
       - name: Verify parity and measure resources
         run: node experiments/rust-worker/lab.mjs
       - uses: actions/upload-artifact@v7.0.2
@@ -62,5 +53,5 @@ jobs:
             rust-lab-report/report.json
             rust-lab-report/report.md
             rust-lab-report/**/*.time
-            experiments/rust-worker/lab/Cargo.lock
+            crates/worker-native/Cargo.lock
           if-no-files-found: warn
