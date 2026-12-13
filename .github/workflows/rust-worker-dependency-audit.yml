@@ -1,0 +1,66 @@
+name: Experimental dependency security audit
+on:
+  push:
+    branches: [experiment/rust-worker]
+    paths:
+      - 'package-lock.json'
+      - 'package.json'
+      - 'experiments/rust-worker/lab/Cargo.lock'
+      - 'experiments/rust-worker/lab/Cargo.toml'
+      - '.github/workflows/rust-worker-dependency-audit.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  npm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+      - name: Review locked production and full npm dependency graphs
+        run: |
+          mkdir -p rust-dependency-report
+          npm audit --omit=dev --json > rust-dependency-report/npm-production.json || true
+          npm audit --json > rust-dependency-report/npm-full.json || true
+          node --input-type=module <<'JS'
+          import fs from 'node:fs';
+          const results=[];
+          for (const scope of ['production','full']) {
+            const report=JSON.parse(fs.readFileSync('rust-dependency-report/npm-'+scope+'.json','utf8'));
+            if(report.error||!report.metadata?.vulnerabilities||!report.vulnerabilities) throw Error('npm audit failed: '+scope);
+            console.log('NPM AUDIT '+scope+' '+JSON.stringify(report.metadata.vulnerabilities));
+            for(const [name,v] of Object.entries(report.vulnerabilities)) {
+              console.log(JSON.stringify({scope,name,severity:v.severity,isDirect:v.isDirect,range:v.range,via:v.via.map(a=>typeof a==='string'?a:{title:a.title,url:a.url,severity:a.severity,range:a.range}),fixAvailable:v.fixAvailable}));
+            }
+            results.push({scope,counts:report.metadata.vulnerabilities});
+          }
+          if(results[0].counts.high||results[0].counts.critical)process.exitCode=1;
+          JS
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: npm-dependency-security
+          path: rust-dependency-report/
+  rust:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Install RustSec audit tool
+        run: cargo install cargo-audit --locked
+      - name: Audit the committed Cargo lockfile
+        working-directory: experiments/rust-worker/lab
+        run: |
+          mkdir -p ../../../rust-dependency-report
+          cargo audit --version
+          cargo audit --file Cargo.lock --json > ../../../rust-dependency-report/cargo-audit.json || status=$?
+          cat ../../../rust-dependency-report/cargo-audit.json
+          exit "${status:-0}"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: cargo-dependency-security
+          path: rust-dependency-report/
