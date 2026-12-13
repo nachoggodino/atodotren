@@ -13,6 +13,7 @@ pub fn close(tx:&mut impl GenericClient,opts:&Value)->Result<Value>{
  let day=opts["serviceDate"].as_str();
  let mut statuses=json!({"pending":0,"reported_only":0,"observed_presence":0,"skipped":0,"canceled":0,"missing_evidence":0});
  let eligible=tx.query(ELIGIBLE,&[&grace,&now,&day,&limit])?;
+ if eligible.is_empty(){return Ok(json!({"journeysClosed":0,"statuses":statuses,"errors":{}}))}
  let stop_stmt=tx.prepare(STOPS)?;
  let journey_stmt=tx.prepare(JOURNEY)?;
  let mut closed=0;

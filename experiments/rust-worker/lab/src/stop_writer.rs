@@ -9,10 +9,8 @@ fn instant(v:&Value)->Result<Value>{
  let ms=v.as_i64().ok_or("invalid canonical timestamp")?;
  Ok(json!(DateTime::<Utc>::from_timestamp_millis(ms).ok_or("timestamp out of range")?.to_rfc3339_opts(SecondsFormat::Millis,true)))
 }
-pub fn persist_stops(tx:&mut impl GenericClient,j:&Value)->Result<u64>{
- let stmt=tx.prepare(SQL)?;persist_prepared(tx,&stmt,j)
-}
-fn persist_prepared(tx:&mut impl GenericClient,stmt:&Statement,j:&Value)->Result<u64>{
+pub(crate) fn prepare(tx:&mut impl GenericClient)->Result<Statement>{Ok(tx.prepare(SQL)?)}
+pub(crate) fn persist_prepared(tx:&mut impl GenericClient,stmt:&Statement,j:&Value)->Result<u64>{
  let day=j["serviceDate"].as_str().ok_or("serviceDate")?;
  let id=j["journeyId"].as_str().ok_or("journeyId")?;
  let states=j["states"].as_array().ok_or("states")?;

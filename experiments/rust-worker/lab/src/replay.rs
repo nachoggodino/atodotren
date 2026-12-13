@@ -2,7 +2,7 @@
 use crate::{evidence_writer,reduce_typed::{State,Counts,Evidence,Classification}};
 use serde_json::{Value,json};
 use std::collections::{BTreeMap,VecDeque};
-use postgres::{IsolationLevel,GenericClient};
+use postgres::{IsolationLevel,GenericClient,Statement};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 const PAGE:&str="SELECT jsonb_build_object(
  'classification',evidence_classification,'stopSequence',stop_sequence,
@@ -94,8 +94,9 @@ fn run_mode(f:&Value,checkpoint:bool)->Result<Value>{
  let mut tx=pg.build_transaction().isolation_level(IsolationLevel::RepeatableRead).read_only(true).start()?;
  tx.batch_execute("LOCK TABLE ONLY ingest.stop_evidence IN ACCESS SHARE MODE")?;
  let mut out=Vec::new();let mut cache=Checkpoints::default();
+ let statements=ReplayStatements::prepare(&mut tx,checkpoint)?;
  for journey in f["journeys"].as_array().ok_or("journeys")?{
-  let (key,version,replay,pages)=load_replay(&mut tx,journey,&mut cache,checkpoint,false)?;
+  let (key,version,replay,pages)=load_replay_prepared(&mut tx,journey,&mut cache,&statements,false)?;
   let topology=&journey["stops"];
   out.push(replay.output(pages));
   if let Some(ver)=version{cache.remember(key,ver,topology.clone(),replay);}else{cache.forget(&key);}
@@ -130,8 +131,15 @@ mod tests{
  }
 }
 
-pub(crate) fn load_replay(tx:&mut impl GenericClient,journey:&Value,cache:&mut Checkpoints,checkpoint:bool,force_full:bool)->Result<(String,Option<Version>,Replay,u64)>{
- let stmt=tx.prepare(PAGE)?;
+// Prepared once for a batch on the same PostgreSQL connection. Statements
+// must never be reused after reconnecting to a different connection.
+pub(crate) struct ReplayStatements{page:Statement,version:Option<Statement>}
+impl ReplayStatements{
+ pub(crate) fn prepare(tx:&mut impl GenericClient,checkpoint:bool)->Result<Self>{
+  Ok(Self{page:tx.prepare(PAGE)?,version:if checkpoint{Some(tx.prepare(VERSION)?)}else{None}})
+ }
+}
+pub(crate) fn load_replay_prepared(tx:&mut impl GenericClient,journey:&Value,cache:&mut Checkpoints,statements:&ReplayStatements,force_full:bool)->Result<(String,Option<Version>,Replay,u64)>{
   let args=journey["args"].as_array().ok_or("args")?;
   let v=args[0].as_str().ok_or("feed version")?;
   let trip=args[1].as_str().ok_or("trip")?;
@@ -139,7 +147,7 @@ pub(crate) fn load_replay(tx:&mut impl GenericClient,journey:&Value,cache:&mut C
   let start=args[3].as_str();
   let topology=&journey["stops"];
   let key=json!([v,trip,day,start,"canonical-v1"]).to_string();
-  let version=if checkpoint{tx.query_opt(VERSION,&[&v,&trip,&day,&start])?.map(|r|Version{version:r.get(0),prefix:r.get(1),partition:r.get(2)})}else{None};
+  let version=if let Some(stmt)=&statements.version{tx.query_opt(stmt,&[&v,&trip,&day,&start])?.map(|r|Version{version:r.get(0),prefix:r.get(1),partition:r.get(2)})}else{None};
   let (mut replay,unchanged)=match version.as_ref().filter(|_|!force_full).and_then(|ver|cache.get(&key,ver,topology)){
    Some(x)=>x,None=>(Replay::empty(journey)?,false)
   };
@@ -147,7 +155,7 @@ pub(crate) fn load_replay(tx:&mut impl GenericClient,journey:&Value,cache:&mut C
   if !unchanged{loop{
    let capture=replay.cursor.as_ref().map(|c|c.0.as_str());
    let id=replay.cursor.as_ref().map(|c|c.1.as_str());
-   let rows=tx.query(&stmt,&[&v,&trip,&day,&start,&capture,&id])?;
+   let rows=tx.query(&statements.page,&[&v,&trip,&day,&start,&capture,&id])?;
    let n=rows.len();pages+=1;
    for row in rows{
     let row:Value=serde_json::from_str(&row.get::<_,String>(0))?;
