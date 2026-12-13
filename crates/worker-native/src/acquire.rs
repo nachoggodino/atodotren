@@ -23,31 +23,48 @@ fn wait(delay:Duration,stop:&AtomicBool){
  let start=Instant::now();
  while !canceled(stop)&&start.elapsed()<delay{std::thread::sleep(delay.saturating_sub(start.elapsed()).min(Duration::from_millis(50)));}
 }
-pub fn fetch(client:&Client,url:&str,max:usize,stop:&AtomicBool,mut retry_delay:impl FnMut()->Duration)->std::result::Result<Acquired,Failure>{
+/// One actual HTTP attempt, before decoding or filtering. Borrow the raw
+/// application response bytes; callers that persist asynchronously own a copy.
+pub struct Attempt<'a>{
+ pub observed_at:chrono::DateTime<chrono::Utc>,
+ pub number:u32,
+ pub status:Option<u16>,
+ pub error:Option<&'static str>,
+ pub body:Option<&'a [u8]>,
+}
+pub fn fetch(client:&Client,url:&str,max:usize,stop:&AtomicBool,retry_delay:impl FnMut()->Duration)->std::result::Result<Acquired,Failure>{
+ fetch_observed(client,url,max,stop,retry_delay,|_|{})
+}
+pub fn fetch_observed(client:&Client,url:&str,max:usize,stop:&AtomicBool,mut retry_delay:impl FnMut()->Duration,mut observe:impl FnMut(Attempt<'_>))->std::result::Result<Acquired,Failure>{
  let start=Instant::now();
  for attempt in 1..=2{
+  // No HTTP request was issued when already cancelled; do not fabricate one.
   if canceled(stop){return Err(err("network_error",None,attempt-1,start))}
+  let mut report_failure=|code,status|observe(Attempt{observed_at:chrono::Utc::now(),number:attempt,status,error:Some(code),body:None});
   let mut response=match client.get(url).header("accept","application/x-protobuf, application/octet-stream").send(){
    Ok(r)=>r,
    Err(e)=>{
+    let code=if e.is_timeout()&&!canceled(stop){"timeout"}else{"network_error"};
+    report_failure(code,None);
     if attempt==1&&!canceled(stop){wait(retry_delay(),stop);continue}
-    return Err(err(if e.is_timeout()&&!canceled(stop){"timeout"}else{"network_error"},None,attempt,start));
+    return Err(err(code,None,attempt,start));
    }
   };
   let status=response.status().as_u16();
-  if (400..500).contains(&status){return Err(err("http_4xx",Some(status),attempt,start))}
+  if (400..500).contains(&status){report_failure("http_4xx",Some(status));return Err(err("http_4xx",Some(status),attempt,start))}
   if status>=500{
+   report_failure("http_5xx",Some(status));
    if attempt==1&&!canceled(stop){drop(response);wait(retry_delay(),stop);continue}
    return Err(err("http_5xx",Some(status),attempt,start))
   }
-  if !response.status().is_success(){return Err(err("network_error",Some(status),attempt,start))}
-  if response.content_length().is_some_and(|n|n>max as u64){return Err(err("response_too_large",Some(status),attempt,start))}
+  if !response.status().is_success(){report_failure("network_error",Some(status));return Err(err("network_error",Some(status),attempt,start))}
+  if response.content_length().is_some_and(|n|n>max as u64){report_failure("response_too_large",Some(status));return Err(err("response_too_large",Some(status),attempt,start))}
   let mut body=Vec::new();let mut buf=[0u8;8192];
   let failure=loop{
    if canceled(stop){break Some("network_error")}
    match response.read(&mut buf){
     Ok(0)=>break None,
-    Ok(n)=>{if n>max.saturating_sub(body.len()){return Err(err("response_too_large",Some(status),attempt,start))}body.extend_from_slice(&buf[..n]);}
+    Ok(n)=>{if n>max.saturating_sub(body.len()){report_failure("response_too_large",Some(status));return Err(err("response_too_large",Some(status),attempt,start))}body.extend_from_slice(&buf[..n]);}
     Err(e)=>{
      let timed=e.kind()==std::io::ErrorKind::TimedOut||e.kind()==std::io::ErrorKind::WouldBlock||
       e.get_ref().and_then(|x|x.downcast_ref::<reqwest::Error>()).is_some_and(reqwest::Error::is_timeout);
@@ -56,15 +73,22 @@ pub fn fetch(client:&Client,url:&str,max:usize,stop:&AtomicBool,mut retry_delay:
    }
   };
   if let Some(code)=failure{
+   let code=if canceled(stop){"network_error"}else{code};
+   report_failure(code,Some(status));
    if attempt==1&&!canceled(stop){drop(response);wait(retry_delay(),stop);continue}
-   return Err(err(if canceled(stop){"network_error"}else{code},None,attempt,start))
+   // Preserve the established ingestion error/status contract.
+   return Err(err(code,None,attempt,start))
   }
-  return Ok(Acquired{body,status,attempts:attempt,duration_ms:elapsed(start)})
+  let duration_ms=elapsed(start);
+  observe(Attempt{observed_at:chrono::Utc::now(),number:attempt,status:Some(status),error:None,body:Some(&body)});
+  return Ok(Acquired{body,status,attempts:attempt,duration_ms})
  }
  unreachable!()
 }
 // Test runner rejects non-loopback hosts and permits no production requests.
-pub fn run(f:&Value)->Result<Value>{
+pub fn run(f:&Value)->Result<Value>{run_mode(f,false)}
+pub fn run_attempts(f:&Value)->Result<Value>{run_mode(f,true)}
+fn run_mode(f:&Value,observed:bool)->Result<Value>{
  let timeout=f["timeoutMs"].as_u64().ok_or("timeoutMs")?;
  let c=client(Duration::from_millis(timeout))?;
  let stop=AtomicBool::new(false);
@@ -75,10 +99,15 @@ pub fn run(f:&Value)->Result<Value>{
   if parsed.scheme()!="http"||parsed.host_str()!=Some("127.0.0.1"){return Err("only loopback fixture permitted".into())}
   let max=spec["maxBytes"].as_u64().ok_or("maxBytes")?.try_into()?;
   stop.store(spec["aborted"]==true,Ordering::Relaxed);
-  out.push(match fetch(&c,url,max,&stop,||Duration::ZERO){
+  let mut attempts=vec![];
+  let result=if observed{fetch_observed(&c,url,max,&stop,||Duration::ZERO,|a|{
+   attempts.push(json!({"attempt":a.number,"httpStatus":a.status,"error":a.error,"body":a.body,"observedAt":a.observed_at.to_rfc3339_opts(chrono::SecondsFormat::Millis,true)}));
+  })}else{fetch(&c,url,max,&stop,||Duration::ZERO)};
+  let outcome=match result{
    Ok(r)=>json!({"ok":true,"status":r.status,"attempts":r.attempts,"responseBytes":r.body.len(),"body":r.body}),
    Err(e)=>{let mut v=json!({"ok":false,"code":e.code,"attempts":e.attempts});if let Some(s)=e.status{v["status"]=json!(s);}v}
-  });
+  };
+  out.push(if observed{json!({"outcome":outcome,"attempts":attempts})}else{outcome});
  }
  Ok(json!(out))
 }

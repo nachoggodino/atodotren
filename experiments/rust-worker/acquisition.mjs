@@ -19,7 +19,7 @@ async function ts(f){
  return out;
 }
 async function sample(v,file,tag){
- const time=join(output,tag+'.time'),args=v==='rust'?[binary,'acquire',file,'1']:[process.execPath,process.argv[1],'child',file];
+ const time=join(output,tag+'.time'),args=v==='rust'||v==='rust-attempts'?[binary,v==='rust-attempts'?'acquire-attempts':'acquire',file,'1']:[process.execPath,process.argv[1],'child',file];
  const r=await new Promise((resolve,reject)=>{
   const child=spawn('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args]);
   const stdout=[],stderr=[];
@@ -70,6 +70,26 @@ async function report(){
    }
    console.log('HTTP ACQUISITION PARITY OK '+name);
   }
+  // This is the native archive observation boundary. Every actual request,
+  // including failed retries, is observed once without changing poll outcome.
+  counts.clear();
+  const file=join(output,'edge.json');
+  const {result:observed}=await sample('rust-attempts',file,'archive-attempts');
+  const expected=[
+   [[200,null,[1,2,3,4]]],[[404,'http_4xx',null]],[[503,'http_5xx',null],[503,'http_5xx',null]],
+   [[503,'http_5xx',null],[200,null,[1,2,3,4]]],
+   [[200,'response_too_large',null]],[[200,'response_too_large',null]],[[200,'response_too_large',null]],
+   [[200,null,[1,2,3,4]]],[[null,'timeout',null],[null,'timeout',null]],
+   [[null,'network_error',null],[200,null,[1,2,3,4]]]
+  ];
+  for(const [i,row] of observed.entries()){
+   assert.equal(row.attempts.length,row.outcome.attempts);
+   assert.deepEqual(row.attempts.map(a=>[a.httpStatus,a.error,a.body]),expected[i]);
+   assert.deepEqual(row.attempts.map(a=>a.attempt),Array.from({length:row.attempts.length},(_,n)=>n+1));
+   assert.ok(row.attempts.every(a=>Number.isFinite(Date.parse(a.observedAt))));
+   assert.equal(counts.get(new URL(requests[i].url).pathname),row.attempts.length);
+  }
+  console.log('ARCHIVE HTTP ATTEMPT OBSERVATION OK: success, retry, error, decoded HTTP compression and exact body');
   const lines=['# Native HTTP acquisition (loopback fixture)','','| Scenario | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---|---|---:|---:|---:|'];
   for(const name of ['edge','throughput'])for(const v of ['ts','rust']){const xs=data.filter(x=>x.name===name&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];lines.push('| '+[name,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');}
   const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);

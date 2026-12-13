@@ -1,0 +1,47 @@
+name: Native archive compatibility (PR 40)
+on:
+  push:
+    branches: [experiment/rust-worker]
+    paths:
+      - 'crates/worker-native/src/archive_spool.rs'
+      - 'crates/worker-native/src/audit/archive.rs'
+      - 'crates/worker-native/src/acquire.rs'
+      - 'crates/worker-native/Cargo.lock'
+      - 'experiments/rust-worker/archive-interop.mjs'
+      - '.github/workflows/rust-worker-archive.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-archive-interop-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: 1541e5a789c5a0a5224bdf6bffc2ed920d1b78dd
+          path: archive-reference
+          persist-credentials: false
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+          cache-dependency-path: archive-reference/package-lock.json
+      - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
+      - run: cargo test --locked --manifest-path crates/worker-native/Cargo.toml archive_spool::tests
+      - name: Build unchanged PR 40 reference
+        working-directory: archive-reference
+        run: |
+          npm ci
+          npm run build
+      - run: node experiments/rust-worker/archive-interop.mjs archive-reference

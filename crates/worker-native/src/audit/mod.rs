@@ -1,6 +1,7 @@
 //! Differential and resource-audit CLI; not linked into the production executable.
 use crate::{analytics,acquire,canonicalize,closure,committed_replay,db_connection,decoder,evidence_writer,incidents,maintenance,matching,normalizer,persist,poll_loop,reduce_typed,replay,smtp,spool,static_index,stop_writer,worker_core};
 mod durable;
+mod archive;
 mod pipeline;
 mod reduce;
 
@@ -54,6 +55,8 @@ pub fn run(a:&[String]) -> Result<(),Box<dyn std::error::Error>> {
         "analytics"=>{assert_eq!(repeat,1);result=analytics::run(&fixture)?;},
         "canonicalize"=>{assert_eq!(repeat,1);result=canonicalize::run(&fixture)?;},
         "poll-loop"=>{assert_eq!(repeat,1);result=poll_loop::run(&fixture,std::path::Path::new(&a[4]))?;},
+        "archive-spool"=>{assert_eq!(repeat,1);result=archive::run(&fixture,std::path::Path::new(&a[4]))?;},
+        "acquire-attempts"=>{assert_eq!(repeat,1);result=acquire::run_attempts(&fixture)?;},
         "acquire"=>{assert_eq!(repeat,1);result=acquire::run(&fixture)?;},
         "close-journeys"=>{assert_eq!(repeat,1);result=closure::run(&fixture)?;},
         "canonical-stops"=>{assert_eq!(repeat,1);result=stop_writer::run(&fixture)?;},

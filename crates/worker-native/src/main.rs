@@ -27,6 +27,8 @@ mod health;
 
 #[cfg(not(feature="production-candidate"))]
 mod audit;
+#[cfg(not(feature="production-candidate"))]
+mod archive_spool;
 
 use std::env;
 
