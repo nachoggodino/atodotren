@@ -5,6 +5,7 @@ mod durable;
 mod spool;
 mod evidence_writer;
 mod replay;
+mod decoder;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -38,6 +39,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     let started=Instant::now();
     let mut result=Value::Null;
     match a[1].as_str() {
+        "decode"=>for _ in 0..repeat {result=decoder::run(&fixture,&a[2])?;std::hint::black_box(&result);},
         "pipeline"=>for _ in 0..repeat {result=pipeline::run(&fixture,&a[2])?; std::hint::black_box(&result);},
         "reduce"=>for _ in 0..repeat {result=reduce::run(&fixture); std::hint::black_box(&result);},
         "replay"=>{assert_eq!(repeat,1);result=replay::run(&fixture)?;},
