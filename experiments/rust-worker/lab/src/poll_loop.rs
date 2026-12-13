@@ -181,5 +181,6 @@ pub fn serve(once:bool)->Result<Value>{
   "spoolMaxBacklogMs":env_integer("SQLITE_SPOOL_MAX_BACKLOG_MS",172800000,1,172800000)?,
   "heartbeatUrl":std::env::var("HEARTBEAT_URL").ok().filter(|s|!s.trim().is_empty())
  });
- run_mode(&config,Path::new(&path),once.then_some(1),||db.connect(),true)
+ let cycles=if once{Some(1)}else if std::env::var_os("ATODOTREN_AUDIT_CYCLES").is_some(){Some(env_integer("ATODOTREN_AUDIT_CYCLES",60,1,1000)?)}else{None};
+ run_mode(&config,Path::new(&path),cycles,||db.connect(),true)
 }

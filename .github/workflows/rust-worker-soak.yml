@@ -1,0 +1,38 @@
+name: Experimental concurrent native resource soak
+on:
+  push:
+    branches: [experiment/rust-worker]
+    paths:
+      - 'experiments/rust-worker/lab/**'
+      - 'experiments/rust-worker/soak*'
+      - '.github/workflows/rust-worker-soak.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - name: Run both runtimes against isolated databases
+        run: |
+          bash experiments/rust-worker/soak.sh ts
+          bash experiments/rust-worker/soak.sh rust
+          node experiments/rust-worker/soak.mjs report
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: native-soak-${{ matrix.runner }}
+          path: |
+            rust-soak-report/
+          if-no-files-found: warn

@@ -1,0 +1,148 @@
+// Concurrent worker + maintenance audit with isolated PostgreSQL per runtime.
+import assert from 'node:assert/strict';
+import { spawn,spawnSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
+import { mkdtemp,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join,resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
+import { OutageSpool,runIngest } from '@atodotren/gtfs-realtime';
+import { runMaintenance } from '@atodotren/worker/maintenance';
+
+const output=resolve('rust-soak-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const role=process.argv[2],runtime=process.argv[3];
+const cycles=60,trains=120,interval=1000,maintenanceInterval=2000;
+const clockTicks=Number(spawnSync('getconf',['CLK_TCK'],{encoding:'utf8'}).stdout.trim());
+assert.ok(clockTicks>0);
+async function tsChild(settings,kind){
+ const pool=workerPool(),controller=new AbortController();
+ process.on('SIGTERM',()=>controller.abort());process.on('SIGINT',()=>controller.abort());
+ try{
+  if(kind==='maintenance'){
+   const report=await runMaintenance({pool,intervalMs:settings.maintenanceInterval,finalizeAfter:settings.after,finalizeBefore:settings.before,pilotRetention:false,signal:controller.signal});
+   console.log(JSON.stringify(report));
+  }else{
+   const spool=new OutageSpool(settings.spool,64*1024*1024);
+   try{
+    const report=await runIngest({pool,spool,cycles:settings.cycles,signal:controller.signal,config:{
+     endpoints:settings.endpoints,requestTimeoutMs:5000,maxResponseBytes:33554432,cycleIntervalMs:settings.interval,alertIntervalMs:1,
+     failureThreshold:3,matchingRateMinimum:0.02,matchingRateRecoveryMinimum:0.05,matchingRecoveryThreshold:3,malformedRateMaximum:0.25,spoolWarningRatio:0.75,staleAfterMs:120000,
+    }});
+    console.log(JSON.stringify({report,spoolPending:spool.stats().pendingCount,spoolDropped:spool.stats().droppedCount}));
+   }finally{spool.close();}
+  }
+ }finally{await pool.end();}
+}
+function proc(pid,pss){
+ try{
+  const stat=readFileSync('/proc/'+pid+'/stat','utf8');const f=stat.slice(stat.lastIndexOf(')')+2).trim().split(/\s+/);
+  const status=readFileSync('/proc/'+pid+'/status','utf8');
+  const rss=Number(status.match(/^VmRSS:\s+(\d+)/m)?.[1]??0)/1024;
+  if(!rss)return null;
+  let proportional=null;
+  if(pss){try{const match=readFileSync('/proc/'+pid+'/smaps_rollup','utf8').match(/^Pss:\s+(\d+)/m);if(match)proportional=Number(match[1])/1024;}catch{}}
+  return {rssMiB:rss,pssMiB:proportional,cpuMs:(Number(f[11])+Number(f[12]))*1000/clockTicks};
+ }catch{return null;}
+}
+function launch(command,args,env){
+ const child=spawn(command,args,{env});let stdout='',stderr='',exited=false;
+ child.stdout.on('data',d=>stdout+=d);
+ child.stderr.on('data',d=>stderr=(stderr+d).slice(-16000));
+ const done=new Promise((res,rej)=>{
+  child.on('error',rej);child.on('close',(code,signal)=>{exited=true;if(code!==0){rej(Error(command+' '+code+' '+signal+' '+stderr));return}
+   try{res(JSON.parse(stdout))}catch(e){rej(Error('invalid child report '+stdout.slice(-2000)+' '+stderr,{cause:e}))}
+  });
+ });
+ done.catch(()=>{});
+ return {child,done,get exited(){return exited}};
+}
+function median(xs){if(!xs.length)return null;const sorted=[...xs].sort((a,b)=>a-b);return sorted[Math.floor(sorted.length/2)]}
+function summarize(samples,k){
+ const xs=samples.map(s=>s[k]).filter(Boolean);
+ const warm=samples.filter(s=>s.elapsedMs>=10000).map(s=>s[k]).filter(Boolean);
+ assert.ok(xs.length&&warm.length,'missing live resource samples: '+k);
+ return {sampleCount:xs.length,peakRssMiB:Math.max(...xs.map(x=>x.rssMiB)),warmMedianRssMiB:median(warm.map(x=>x.rssMiB)),warmMedianPssMiB:median(warm.map(x=>x.pssMiB).filter(x=>x!==null)),cpuMs:Math.max(...xs.map(x=>x.cpuMs))};
+}
+async function audit(){
+ assert.ok(['ts','rust'].includes(runtime));
+ mkdirSync(output,{recursive:true});
+ const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'native-soak-'));
+ let server,worker,maintenance,timer;
+ try{
+  await importFixture(pool,dir);
+  const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date;
+  const workload=prepareFeeds({date,scenario:'running',trains,count:cycles});
+  const counts={trip_updates:0,vehicle_positions:0,service_alerts:0};
+  server=createServer((req,res)=>{
+   const kind=req.url.slice(1);
+   if(!Object.hasOwn(counts,kind)){res.writeHead(404).end();return}
+   const i=counts[kind]++;
+   if(i>=cycles){res.writeHead(409).end();return}
+   res.writeHead(200,{'Content-Type':'application/x-protobuf'}).end(workload.feeds[i][kind]);
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  const local=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Madrid',hour:'2-digit',hourCycle:'h23'}).format(new Date());
+  const [after,before]=local==='00'?['12:00','12:01']:['00:00','00:01'];
+  const spool=join(dir,'worker.sqlite');
+  const endpoints=Object.keys(counts).map(kind=>({kind,enabled:true,url:'http://127.0.0.1:'+server.address().port+'/'+kind}));
+  const settings={cycles,interval,maintenanceInterval,after,before,spool,endpoints};
+  const file=join(dir,'settings.json');writeFileSync(file,JSON.stringify(settings));
+  const env={...process.env,ATODOTREN_NATIVE_EXPERIMENT:'true',DATABASE_URL:process.env.TEST_WORKER_DATABASE_URL,DATABASE_SSL_MODE:'disable',DATABASE_CA_CERT_PATH:'',
+   GTFS_RT_TRIP_UPDATES_ENABLED:'true',GTFS_RT_VEHICLE_POSITIONS_ENABLED:'true',GTFS_RT_SERVICE_ALERTS_ENABLED:'true',
+   GTFS_RT_TRIP_UPDATES_URL:endpoints[0].url,GTFS_RT_VEHICLE_POSITIONS_URL:endpoints[1].url,GTFS_RT_SERVICE_ALERTS_URL:endpoints[2].url,
+   GTFS_RT_CYCLE_INTERVAL_MS:String(interval),GTFS_RT_ALERT_INTERVAL_MS:'1',GTFS_RT_REQUEST_TIMEOUT_MS:'5000',SQLITE_SPOOL_PATH:spool,SQLITE_SPOOL_MAX_BYTES:'67108864',HEARTBEAT_URL:'',SMTP_HOST:'',TELEGRAM_BOT_TOKEN:'',TELEGRAM_CHAT_ID:'',
+   MAINTENANCE_INTERVAL_MS:String(maintenanceInterval),MAINTENANCE_FINALIZE_AFTER:after,MAINTENANCE_FINALIZE_BEFORE:before,MAINTENANCE_PILOT_RETENTION:'false'};
+  const start=performance.now(),samples=[];
+  worker=runtime==='rust'?launch(binary,['ingest'],{...env,ATODOTREN_AUDIT_CYCLES:String(cycles)}):launch(process.execPath,[process.argv[1],'child','worker',file],env);
+  maintenance=runtime==='rust'?launch(binary,['maintain'],env):launch(process.execPath,[process.argv[1],'child','maintenance',file],env);
+  timer=setInterval(()=>{
+   const elapsedMs=performance.now()-start,pss=samples.length%10===0;
+   const w=proc(worker.child.pid,pss),m=proc(maintenance.child.pid,pss);
+   const total=w&&m?{rssMiB:w.rssMiB+m.rssMiB,pssMiB:w.pssMiB!==null&&m.pssMiB!==null?w.pssMiB+m.pssMiB:null,cpuMs:w.cpuMs+m.cpuMs}:null;
+   samples.push({elapsedMs,worker:w,maintenance:m,total});
+  },100);
+  const deadline=setTimeout(()=>{worker.child.kill('SIGKILL');maintenance.child.kill('SIGKILL');},180000);deadline.unref();
+  let w,m;
+  try{
+   w=await worker.done;
+   assert.ok(!maintenance.exited,'maintenance exited before ingestion completed');
+   await sleep(maintenanceInterval+500);
+   maintenance.child.kill('SIGTERM');
+   m=await maintenance.done;
+  }finally{clearTimeout(deadline);clearInterval(timer);}
+  const q=w.report;
+  assert.equal(q.cyclesAttempted,cycles);assert.equal(q.successfulCycles,cycles);
+  assert.deepEqual(counts,{trip_updates:cycles,vehicle_positions:cycles,service_alerts:cycles});
+  assert.equal(q.postgresPersistedFeeds,cycles*3);assert.equal(q.matchedMadrid,cycles*trains*2);
+  assert.equal(q.unmatched,0);assert.equal(q.invalid,0);assert.equal(w.spoolPending,0);assert.equal(w.spoolDropped,0);
+  assert.ok(m.cyclesAttempted>=2);assert.equal(m.operationFailures,0,JSON.stringify(m));
+  assert.equal(m.stoppedBySignal,true);
+  const rows=(await pool.query("SELECT (SELECT count(*)::int FROM ingest.poll_run) AS polls,(SELECT count(*)::int FROM ingest.stop_evidence) AS evidence,(SELECT count(*)::int FROM core.journey) AS journeys,(SELECT count(*)::int FROM core.journey_stop) AS stops")).rows[0];
+  assert.equal(rows.polls,cycles*3);assert.equal(rows.journeys,trains);assert.equal(rows.stops,trains*3);assert.ok(rows.evidence>=trains*3);
+  assert.ok(samples.length>=100);
+  const report={runtime,cycles,trains,interval,maintenanceInterval,workerReport:q,maintenanceReport:m,rows,
+   resources:{worker:summarize(samples,'worker'),maintenance:summarize(samples,'maintenance'),combined:summarize(samples,'total')},elapsedMs:performance.now()-start};
+  writeFileSync(join(output,runtime+'.json'),JSON.stringify(report,null,2));writeFileSync(join(output,runtime+'-samples.json'),JSON.stringify(samples));
+  console.log('CONCURRENT SOAK OK '+JSON.stringify(report));
+ }finally{
+  if(timer)clearInterval(timer);
+  for(const p of [worker,maintenance])if(p&&!p.exited){p.child.kill('SIGKILL');await p.done.catch(()=>{});}
+  if(server){server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+  await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});
+ }
+}
+if(role==='child')await tsChild(JSON.parse(readFileSync(process.argv[4],'utf8')),runtime);
+else if(role==='report'){
+ const ts=JSON.parse(readFileSync(join(output,'ts.json'),'utf8')),rust=JSON.parse(readFileSync(join(output,'rust.json'),'utf8'));
+ assert.deepEqual(rust.rows,ts.rows,'committed row counts differ');
+ const rows=['# Concurrent worker + maintenance resource audit','','60 cycles, 120 trains, one second cadence, independent fresh local PostgreSQL instances. CPU values sampled from /proc are lower bounds; combined peak is measured at the same instant, not the sum of separate peaks. Warm median excludes first 10 seconds.','',
+ '| Scope | Metric | TS | Rust | Reduction |','|---|---|---:|---:|---:|'];
+ for(const scope of ['worker','maintenance','combined'])for(const [key,label] of [['peakRssMiB','Peak RSS MiB'],['warmMedianRssMiB','Warm median RSS MiB'],['warmMedianPssMiB','Warm median PSS MiB'],['cpuMs','Sampled CPU ms']]){
+  const a=ts.resources[scope][key],b=rust.resources[scope][key];
+  rows.push('| '+[scope,label,a?.toFixed(2)??'n/a',b?.toFixed(2)??'n/a',a&&b!==null?((1-b/a)*100).toFixed(1)+'%':'n/a'].join(' | ')+' |');
+ }
+ const md=rows.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);console.log(md);
+ if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
+}else await audit();
