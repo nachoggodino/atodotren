@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
 
-const image='atodotren-native:audit';
+const image='atodotren-native:audit',tsImage='atodotren-worker:rollback-audit';
 assert.equal(process.env.ATODOTREN_RUNTIME_PACKAGE_CI,'true','explicit CI test flag required');
 const dbUrl=process.env.TEST_WORKER_DATABASE_URL;
 const url=new URL(dbUrl);
@@ -22,11 +22,11 @@ function docker(args,{allowFailure=false}={}){
  if(!allowFailure)assert.equal(r.status,0,r.error?.message??r.stderr);
  return r.stdout?.trim()??'';
 }
-function create(command,env,extra=[]){
+function create(command,env,extra=[],runtimeImage=image){
  const name='atodotren-native-package-'+randomUUID();
  const id=docker(['create','--name',name,'--network','host','--mount','type=volume,source='+volume+',target=/spool',
   ...((extra.length>0)?['--health-cmd','/usr/local/bin/atodotren-native healthcheck '+command[0]]:[]),
-  ...extra,...Object.entries(env).flatMap(([k,v])=>['--env',k+'='+v]),image,...command]);
+  ...extra,...Object.entries(env).flatMap(([k,v])=>['--env',k+'='+v]),runtimeImage,...command]);
  assert.match(id,/^[a-f0-9]{64}$/);containers.add(id);return id;
 }
 function start(id){
@@ -41,8 +41,8 @@ function start(id){
  return {child,done,get stderr(){return stderr}};
 }
 function remove(id){docker(['rm','-f',id],{allowFailure:true});containers.delete(id);}
-async function once(command,env){
- const id=create(command,env);try{
+async function once(command,env,runtimeImage=image){
+ const id=create(command,env,[],runtimeImage);try{
   const {done}=start(id);
   const timeout=setTimeout(()=>docker(['kill',id],{allowFailure:true}),30000);timeout.unref();
   try{return await done;}finally{clearTimeout(timeout);}
@@ -64,13 +64,14 @@ const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmp
 let server;
 try{
  await importFixture(pool,dir);
- const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date;
- const workload=prepareFeeds({date,scenario:'running',trains:120,count:2});
+ // Keep synthetic journeys open across all three runtime handoffs.
+ const date=(await admin.query('SELECT (current_date+1)::text AS date')).rows[0].date;
+ const workload=prepareFeeds({date,scenario:'running',trains:120,count:4});
  let feeds=0;
- server=createServer((req,res)=>{feeds++;res.writeHead(200,{'Content-Type':'application/x-protobuf'}).end(workload.feeds[0].trip_updates);});
+ server=createServer((req,res)=>{const index=feeds++;if(index>=workload.feeds.length){res.writeHead(409).end();return}res.writeHead(200,{'Content-Type':'application/x-protobuf'}).end(workload.feeds[index].trip_updates);});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  docker(['volume','create',volume]);
- const env={ATODOTREN_NATIVE_EXPERIMENT:'true',DATABASE_URL:dbUrl,DATABASE_SSL_MODE:'disable',
+ const env={NODE_ENV:'production',LOG_LEVEL:'error',ATODOTREN_NATIVE_EXPERIMENT:'true',DATABASE_URL:dbUrl,DATABASE_SSL_MODE:'disable',
   GTFS_RT_TRIP_UPDATES_ENABLED:'true',GTFS_RT_TRIP_UPDATES_URL:'http://127.0.0.1:'+server.address().port+'/trips',
   GTFS_RT_VEHICLE_POSITIONS_ENABLED:'false',GTFS_RT_SERVICE_ALERTS_ENABLED:'false',
   GTFS_RT_CYCLE_INTERVAL_MS:'60000',SQLITE_SPOOL_PATH:'/spool/realtime.sqlite',SQLITE_SPOOL_MAX_BYTES:'67108864',
@@ -81,6 +82,13 @@ try{
  const doctor=await once(['doctor'],env);
  assert.equal(doctor.ok,true);
  assert.equal(doctor.checks.find(c=>c.name==='feeds.realtime').status,'deferred');
+ // Begin with the existing TypeScript image on the exact same named volume.
+ const tsBefore=await once(['ingest','--once'],env,tsImage);
+ assert.equal(tsBefore.successfulCycles,1);assert.equal(tsBefore.postgresPersistedFeeds,1);
+ assert.equal(tsBefore.spool.pendingCount,0);assert.equal(tsBefore.spool.droppedCount,0);assert.equal(feeds,1);
+ const tsMaintenance=await once(['maintain','--once'],env,tsImage);
+ assert.equal(tsMaintenance.operationFailures,0);assert.equal(tsMaintenance.cyclesAttempted,1);
+ assert.equal((await pool.query('SELECT count(*)::int AS n FROM core.journey')).rows[0].n,100);
  const workerId=create(['ingest'],env,['--health-interval','1s','--health-timeout','10s','--health-start-period','0s']);
  const worker=start(workerId);
  await healthy(workerId,worker,'ingest.cycle');
@@ -90,11 +98,11 @@ try{
  const shutdownWorkerMs=performance.now()-before;
  assert.equal(w.report.stoppedBySignal,true);assert.equal(w.report.cyclesAttempted,1);
  assert.equal(w.report.postgresPersistedFeeds,1);assert.equal(w.report.successfulCycles,1);
- assert.equal(w.spoolPending,0);assert.equal(feeds,1);
+ assert.equal(w.spoolPending,0);assert.equal(feeds,2);
  remove(workerId);
  // The new process reopens the same durable volume. No live dual writer.
  const restarted=await once(['ingest','--once'],env);
- assert.equal(restarted.report.successfulCycles,1);assert.equal(restarted.spoolPending,0);assert.equal(feeds,2);
+ assert.equal(restarted.report.successfulCycles,1);assert.equal(restarted.spoolPending,0);assert.equal(feeds,3);
  const maintenanceId=create(['maintain'],env,['--health-interval','1s','--health-timeout','10s','--health-start-period','0s']);
  const maintenance=start(maintenanceId);
  await healthy(maintenanceId,maintenance,'maintenance.cycle');
@@ -105,12 +113,27 @@ try{
  remove(maintenanceId);
  const drained=await once(['maintain','--once'],env);
  assert.equal(drained.operationFailures,0);
+ const dirtySql="SELECT count(*)::int AS n FROM ingest.journey_evidence_version v LEFT JOIN core.journey j ON j.service_date=v.service_date AND j.feed_version_id=v.feed_version_id AND j.source_trip_id=v.source_trip_id AND j.start_time IS NOT DISTINCT FROM v.start_time WHERE j.id IS NULL OR j.evidence_version IS DISTINCT FROM v.version";
+ const dirty=async()=> (await pool.query(dirtySql)).rows[0].n;
+ assert.equal(await dirty(),0,'native maintenance drained the original and new evidence');
+ // Roll back both service roles to the TypeScript image without recreating
+ // the database or volume, changing the schema, or overlapping writers.
+ const rollback=await once(['ingest','--once'],env,tsImage);
+ assert.equal(rollback.successfulCycles,1);assert.equal(rollback.postgresPersistedFeeds,1);
+ assert.equal(rollback.spool.pendingCount,0);assert.equal(rollback.spool.droppedCount,0);assert.equal(feeds,4);
+ assert.ok(await dirty()>0,'rollback feed must actually change versioned evidence');
+ for(let i=0;i<2;i++){
+  const report=await once(['maintain','--once'],env,tsImage);
+  assert.equal(report.operationFailures,0);assert.equal(report.cyclesAttempted,1);
+ }
+ assert.equal(await dirty(),0,'TypeScript maintenance drained evidence after rollback');
  const rows=(await pool.query("SELECT (SELECT count(*)::int FROM ingest.poll_run) AS polls,(SELECT count(*)::int FROM core.journey) AS journeys,(SELECT count(*)::int FROM core.journey_stop) AS stops")).rows[0];
- assert.deepEqual(rows,{polls:2,journeys:120,stops:1560});
+ assert.deepEqual(rows,{polls:4,journeys:120,stops:1560});
+ assert.equal((await pool.query("SELECT count(*)::int AS n FROM core.journey WHERE lifecycle_status<>'open'")).rows[0].n,0);
  const fresh=await once(['doctor'],env);
  assert.equal(fresh.checks.find(c=>c.name==='feeds.realtime').status,'pass');
  assert.ok(shutdownWorkerMs<10000&&shutdownMaintenanceMs<10000);
- console.log('PACKAGED NATIVE DOCTOR, HEALTHCHECK, PERSISTENT SPOOL, RESTART AND SIGTERM OK '+JSON.stringify({rows,shutdownWorkerMs,shutdownMaintenanceMs}));
+ console.log('PACKAGED TYPESCRIPT → RUST → TYPESCRIPT HANDOFF, DOCTOR, HEALTHCHECK, PERSISTENT SPOOL, RESTART AND SIGTERM OK '+JSON.stringify({rows,shutdownWorkerMs,shutdownMaintenanceMs}));
 }finally{
  for(const id of containers)remove(id);
  docker(['volume','rm',volume],{allowFailure:true});

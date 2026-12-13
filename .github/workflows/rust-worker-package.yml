@@ -7,6 +7,7 @@ on:
       - 'experiments/rust-worker/Dockerfile.runtime'
       - 'experiments/rust-worker/runtime-package.mjs'
       - 'experiments/rust-worker/poll-loop.sh'
+      - 'docker/worker/Dockerfile'
       - '.github/workflows/rust-worker-package.yml'
 permissions:
   contents: read
@@ -46,7 +47,9 @@ jobs:
           node-version: 24.24.0
           cache: npm
       - run: npm ci
-      - name: Verify the packaged services with a disposable DB, persistent volume and local feeds
+      - name: Build the unchanged TypeScript rollback image
+        run: docker build --target runtime -f docker/worker/Dockerfile -t atodotren-worker:rollback-audit .
+      - name: Verify packaged TS to Rust to TS handoff with disposable DB, persistent volume and local feeds
         run: bash experiments/rust-worker/poll-loop.sh --package
       - name: Export verified runtime for isolated hardware audit
         run: |
