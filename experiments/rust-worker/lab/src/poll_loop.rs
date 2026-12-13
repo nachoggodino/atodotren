@@ -15,14 +15,14 @@ const HEALTH:&str="UPDATE operations.ingest_health SET
  spool_dropped_count=$7::text::bigint,updated_at=clock_timestamp() WHERE singleton";
 fn now()->String{Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)}
 fn inc(v:&mut Value,k:&str,n:u64){v[k]=json!(v[k].as_u64().unwrap_or(0)+n)}
-fn ensure(pg:&mut Option<Client>){
+fn ensure(pg:&mut Option<Client>,connect:&impl Fn()->Result<Client>){
  if pg.as_ref().is_some_and(Client::is_closed){*pg=None;}
- if pg.is_none(){*pg=evidence_writer::connect_local().ok();}
+ if pg.is_none(){*pg=connect().ok();}
 }
-fn persist(pg:&mut Option<Client>,spool:&mut Spool,poll:&Value,batch:Option<&Value>)->Result<(bool,bool,u64,u64)>{
+fn persist(pg:&mut Option<Client>,spool:&mut Spool,poll:&Value,batch:Option<&Value>,connect:&impl Fn()->Result<Client>)->Result<(bool,bool,u64,u64)>{
  // Never let a fresh capture overtake an older unacknowledged envelope.
  if spool.stats()?.pending_count==0 {
- ensure(pg);
+ ensure(pg,connect);
  if let Some(client)=pg.as_mut(){
   let attempt=(||->Result<Value>{let mut tx=client.transaction()?;let result=persist_batch(&mut tx,poll,batch)?;tx.commit()?;Ok(result)})();
   if let Ok(result)=attempt{return Ok((true,true,result["evidenceInserted"].as_u64().unwrap_or(0),result["evidenceRepeated"].as_u64().unwrap_or(0)))}
@@ -41,8 +41,8 @@ fn bound(v:&Value,key:&str,max:u64)->Result<u64>{
  if n==0||n>max{return Err(format!("invalid {key}").into())}
  Ok(n)
 }
-pub fn run(f:&Value,path:&Path)->Result<Value>{
- let cycles=bound(f,"cycles",1000)?;
+pub fn run(f:&Value,path:&Path)->Result<Value>{run_mode(f,path,Some(bound(f,"cycles",1000)?),evidence_writer::connect_local,false)}
+fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Client>,service:bool)->Result<Value>{
  let interval=bound(f,"cycleIntervalMs",3_600_000)?;
  let alert_interval=bound(f,"alertIntervalMs",3_600_000)?;
  let timeout=bound(f,"requestTimeoutMs",60_000)?;
@@ -55,9 +55,9 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
  }
  // Fail closed on a malformed or non-local DB configuration. Reconnects
  // during the run use the same validated local connection contract.
- let mut pg=Some(evidence_writer::connect_local()?);
+ let mut pg=if service{None}else{Some(connect()?)};
  let mut cache=StaticCache::default();
- let mut spool=Spool::open(path,64*1024*1024,48*3600*1000)?;
+ let mut spool=Spool::open(path,f["spoolMaxBytes"].as_u64().unwrap_or(64*1024*1024),f["spoolMaxBacklogMs"].as_i64().unwrap_or(48*3600*1000))?;
  let http=acquire::client(Duration::from_millis(timeout))?;
  let heartbeat=f["heartbeatUrl"].as_str();
  if let Some(url)=heartbeat{let u=reqwest::Url::parse(url)?;if u.scheme()!="http"||u.host_str()!=Some("127.0.0.1"){return Err("only loopback heartbeat permitted".into())}}
@@ -67,11 +67,12 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
  let mut report=json!({"cyclesAttempted":0,"successfulCycles":0,"postgresPersistedFeeds":0,"spooledFeeds":0,"replayedFeeds":0,"evidenceInserted":0,"evidenceRepeated":0,"matchedMadrid":0,"nonMadrid":0,"unmatched":0,"invalid":0,"responseBytes":0,"stoppedBySignal":false});
  let mut last_alert:Option<Instant>=None;
  let mut failures=0u64;
- for cycle in 0..cycles{
+ for cycle in 0u64..{
+  if cycles.is_some_and(|n|cycle>=n){break}
   if shutdown::requested(&stop){break}
   let cycle_start=Instant::now();let mut successful=true;let mut polls=0;
   inc(&mut report,"cyclesAttempted",1);
-  ensure(&mut pg);
+  ensure(&mut pg,&connect);
   if let Some(db)=pg.as_mut(){match committed_replay::drain_interruptible(db,&mut spool,false,&stop){Ok(n)=>inc(&mut report,"replayedFeeds",n),Err(_)=>pg=None}}
   for e in endpoints{
    if shutdown::requested(&stop){successful=false;break}
@@ -102,7 +103,7 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
       Ok(feed)=>{
        let request=identities(&feed,&captured)?;
        let at=DateTime::parse_from_rfc3339(&captured)?.timestamp_millis();
-       ensure(&mut pg);
+       ensure(&mut pg,&connect);
        let index=match pg.as_mut(){Some(db)=>cache.load(db,&request,at,false,false),None=>cache.offline(&request)};
        match index{
         Err(_)=>fail(&mut poll,"persistence_error","static.index_unavailable"),
@@ -122,7 +123,7 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
    let completed=now();poll["completedAt"]=json!(completed);
    if poll["resultClass"]!="success"{successful=false;poll["capturedAt"]=json!(completed);}
    poll["idempotencyKey"]=json!(checksum(&poll));
-   let(durable,postgres,inserted,repeated)=persist(&mut pg,&mut spool,&poll,batch.as_ref())?;
+   let(durable,postgres,inserted,repeated)=persist(&mut pg,&mut spool,&poll,batch.as_ref(),&connect)?;
    if postgres{inc(&mut report,"postgresPersistedFeeds",1)}else if durable{inc(&mut report,"spooledFeeds",1)}
    if !durable{successful=false}
    inc(&mut report,"evidenceInserted",inserted);inc(&mut report,"evidenceRepeated",repeated);
@@ -140,9 +141,45 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
    let args=[failures.to_string(),stats.pending_count.to_string(),stats.size_bytes.to_string(),stats.dropped_count.to_string()];
    if db.execute(HEALTH,&[&durable,&postgres,&args[0],&code,&args[1],&args[2],&args[3],&heartbeat_at]).is_err(){pg=None;}
   }
-  if cycle+1<cycles{shutdown::wait(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()),&stop);}
+  if service{eprintln!("{}",json!({"event":"ingest.cycle","report":report,"spoolPending":stats.pending_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}));}
+  if cycles.is_none_or(|n|cycle+1<n){shutdown::wait(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()),&stop);}
  }
  report["stoppedBySignal"]=json!(shutdown::requested(&stop));
  let stats=spool.stats()?;
  Ok(json!({"report":report,"spoolPending":stats.pending_count,"spoolDropped":stats.dropped_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}))
+}
+
+fn env_bool(key:&str,default:bool)->Result<bool>{
+ match std::env::var(key).as_deref(){Ok("true")=>Ok(true),Ok("false")=>Ok(false),Ok("")|Err(_)=>Ok(default),_=>Err(format!("invalid {key}").into())}
+}
+pub fn serve(once:bool)->Result<Value>{
+ use crate::db_connection::{RuntimeDb,env_integer};
+ if std::env::var("ATODOTREN_NATIVE_EXPERIMENT").as_deref()!=Ok("true"){return Err("ATODOTREN_NATIVE_EXPERIMENT=true required".into())}
+ let db=RuntimeDb::from_env("atodotren-worker-native")?;
+ db.require_audit_target()?;
+ let mut endpoints=vec![];
+ for (kind,key) in [("trip_updates","GTFS_RT_TRIP_UPDATES"),("vehicle_positions","GTFS_RT_VEHICLE_POSITIONS"),("service_alerts","GTFS_RT_SERVICE_ALERTS")]{
+  let enabled=env_bool(&format!("{key}_ENABLED"),true)?;
+  if !enabled{continue}
+  let url=std::env::var(format!("{key}_URL")).map_err(|_|format!("{key}_URL required in audit mode"))?;
+  endpoints.push(json!({"kind":kind,"enabled":true,"url":url}));
+ }
+ if endpoints.is_empty(){return Err("no enabled feed".into())}
+ // Do not silently discard configured operational transports.
+ for key in ["SMTP_HOST","TELEGRAM_BOT_TOKEN","TELEGRAM_CHAT_ID"]{
+  if std::env::var(key).is_ok_and(|v|!v.trim().is_empty()){return Err(format!("{key} not yet supported by native candidate").into())}
+ }
+ let path=std::env::var("SQLITE_SPOOL_PATH").map_err(|_|"SQLITE_SPOOL_PATH required in audit mode")?;
+ if path.trim().is_empty(){return Err("empty SQLITE_SPOOL_PATH".into())}
+ let config=json!({
+  "endpoints":endpoints,
+  "cycleIntervalMs":env_integer("GTFS_RT_CYCLE_INTERVAL_MS",30000,1,3600000)?,
+  "alertIntervalMs":env_integer("GTFS_RT_ALERT_INTERVAL_MS",60000,1,3600000)?,
+  "requestTimeoutMs":env_integer("GTFS_RT_REQUEST_TIMEOUT_MS",10000,1,60000)?,
+  "maxResponseBytes":env_integer("GTFS_RT_MAX_RESPONSE_BYTES",33554432,1,268435456)?,
+  "spoolMaxBytes":env_integer("SQLITE_SPOOL_MAX_BYTES",1073741824,1,10737418240)?,
+  "spoolMaxBacklogMs":env_integer("SQLITE_SPOOL_MAX_BACKLOG_MS",172800000,1,172800000)?,
+  "heartbeatUrl":std::env::var("HEARTBEAT_URL").ok().filter(|s|!s.trim().is_empty())
+ });
+ run_mode(&config,Path::new(&path),once.then_some(1),||db.connect(),true)
 }

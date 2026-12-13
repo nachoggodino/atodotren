@@ -34,9 +34,9 @@ use std::{env,fs,time::Instant};
 
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let a:Vec<String>=env::args().collect();
-    if a.get(1).map(String::as_str)==Some("maintain"){
-        let once=match a.as_slice(){[_,_]=>false,[_,_,flag] if flag=="--once"=>true,_=>return Err("usage: maintain [--once]".into())};
-        let result=maintenance::serve(once)?;
+    if matches!(a.get(1).map(String::as_str),Some("maintain"|"ingest")){
+        let once=match a.as_slice(){[_,_]=>false,[_,_,flag] if flag=="--once"=>true,_=>return Err("usage: ingest|maintain [--once]".into())};
+        let result=if a[1]=="ingest"{poll_loop::serve(once)?}else{maintenance::serve(once)?};
         serde_json::to_writer(std::io::stdout().lock(),&result)?;
         return Ok(());
     }
