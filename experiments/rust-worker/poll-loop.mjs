@@ -99,8 +99,9 @@ async function report(){
   await pool.query('SELECT ingest.ensure_realtime_partitions($1::date)',[date]);
   const cycles=8,trains=120,workload=prepareFeeds({date,scenario:'running',trains,count:cycles});
   const counts={trip_updates:0,vehicle_positions:0,service_alerts:0};
-  let failures=0;
+  let failures=0,heartbeats=0;
   server=createServer((req,res)=>{
+   if(req.url==='/heartbeat'){heartbeats++;res.writeHead(heartbeats===2?503:204).end();return;}
    const kind=req.url.slice(1);
    if(!(kind in counts)){res.writeHead(404).end();return}
    // One retryable error then success, one permanent failed poll.
@@ -113,7 +114,7 @@ async function report(){
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const port=server.address().port;
   const file=join(output,'fixture.json'),time=join(output,'native.time');
-  writeFileSync(file,JSON.stringify({cycles,cycleIntervalMs:100,alertIntervalMs:180,requestTimeoutMs:2000,maxResponseBytes:33554432,endpoints:Object.keys(counts).map(kind=>({kind,enabled:true,url:'http://127.0.0.1:'+port+'/'+kind}))}));
+  writeFileSync(file,JSON.stringify({cycles,cycleIntervalMs:100,alertIntervalMs:180,requestTimeoutMs:2000,maxResponseBytes:33554432,heartbeatUrl:'http://127.0.0.1:'+port+'/heartbeat',endpoints:Object.keys(counts).map(kind=>({kind,enabled:true,url:'http://127.0.0.1:'+port+'/'+kind}))}));
   const r=await new Promise((resolve,reject)=>{
    const child=spawn('/usr/bin/time',['-f','%U %S %M %e','-o',time,binary,'poll-loop',file,'1',join(dir,'spool.sqlite')]);
    const stdout=[],stderr=[];child.stdout.on('data',d=>stdout.push(d));child.stderr.on('data',d=>stderr.push(d));child.on('error',reject);child.on('close',status=>resolve({status,stdout:Buffer.concat(stdout).toString(),stderr:Buffer.concat(stderr).toString()}));
@@ -121,6 +122,7 @@ async function report(){
   assert.equal(r.status,0,r.stderr);
   const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
   const q=result.report;
+  assert.equal(heartbeats,cycles-1);assert.equal(result.heartbeatFailed,1);assert.equal(result.heartbeatDelivered,cycles-2);
   assert.equal(q.cyclesAttempted,cycles);assert.equal(q.successfulCycles,cycles-1);
   assert.equal(counts.trip_updates,cycles);assert.equal(counts.vehicle_positions,cycles);
   assert.ok(counts.service_alerts>=1&&counts.service_alerts<=cycles);
@@ -129,8 +131,8 @@ async function report(){
   assert.equal(q.unmatched,0);assert.equal(q.invalid,0);assert.equal(result.spoolPending,0);assert.equal(result.spoolDropped,0);
   const poll=(await pool.query("SELECT result_class,count(*)::integer AS n FROM ingest.poll_run GROUP BY result_class ORDER BY result_class")).rows;
   assert.deepEqual(poll,[{result_class:'http_4xx',n:1},{result_class:'success',n:q.postgresPersistedFeeds-1}]);
-  const health=(await pool.query("SELECT consecutive_failures,last_durable_cycle_at IS NOT NULL AS durable,last_postgres_cycle_at IS NOT NULL AS postgres,spool_pending_count::integer FROM operations.ingest_health WHERE singleton")).rows[0];
-  assert.deepEqual(health,{consecutive_failures:0,durable:true,postgres:true,spool_pending_count:0});
+  const health=(await pool.query("SELECT consecutive_failures,last_durable_cycle_at IS NOT NULL AS durable,last_postgres_cycle_at IS NOT NULL AS postgres,last_heartbeat_at IS NOT NULL AS heartbeat,spool_pending_count::integer FROM operations.ingest_health WHERE singleton")).rows[0];
+  assert.deepEqual(health,{consecutive_failures:0,durable:true,postgres:true,heartbeat:true,spool_pending_count:0});
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.stop_evidence")).rows[0].count)>0);
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.live_vehicle_state")).rows[0].count)>0);
   const lifecycle=await outageAndSignal(pool,dir,workload);

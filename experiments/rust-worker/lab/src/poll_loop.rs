@@ -9,6 +9,7 @@ type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 const HEALTH:&str="UPDATE operations.ingest_health SET
  last_durable_cycle_at=COALESCE($1::text::timestamptz,last_durable_cycle_at),
  last_postgres_cycle_at=COALESCE($2::text::timestamptz,last_postgres_cycle_at),
+ last_heartbeat_at=COALESCE($8::text::timestamptz,last_heartbeat_at),
  consecutive_failures=$3::text::integer,last_failure_code=$4,
  spool_pending_count=$5::text::bigint,spool_bytes=$6::text::bigint,
  spool_dropped_count=$7::text::bigint,updated_at=clock_timestamp() WHERE singleton";
@@ -55,6 +56,10 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
  let mut cache=StaticCache::default();
  let mut spool=Spool::open(path,64*1024*1024,48*3600*1000)?;
  let http=acquire::client(Duration::from_millis(timeout))?;
+ let heartbeat=f["heartbeatUrl"].as_str();
+ if let Some(url)=heartbeat{let u=reqwest::Url::parse(url)?;if u.scheme()!="http"||u.host_str()!=Some("127.0.0.1"){return Err("only loopback heartbeat permitted".into())}}
+ let heartbeat_client=if heartbeat.is_some(){Some(acquire::client(Duration::from_secs(10))?)}else{None};
+ let(mut heartbeat_delivered,mut heartbeat_failed)=(0u64,0u64);
  let stop=shutdown::install()?;
  let mut report=json!({"cyclesAttempted":0,"successfulCycles":0,"postgresPersistedFeeds":0,"spooledFeeds":0,"replayedFeeds":0,"evidenceInserted":0,"evidenceRepeated":0,"matchedMadrid":0,"nonMadrid":0,"unmatched":0,"invalid":0,"responseBytes":0,"stoppedBySignal":false});
  let mut last_alert:Option<Instant>=None;
@@ -120,16 +125,21 @@ pub fn run(f:&Value,path:&Path)->Result<Value>{
    inc(&mut report,"evidenceInserted",inserted);inc(&mut report,"evidenceRepeated",repeated);
   }
   if successful&&polls>0{inc(&mut report,"successfulCycles",1);failures=0;}else{failures+=1;}
+  let heartbeat_at=if successful&&polls>0&&!shutdown::requested(&stop){
+   if let (Some(url),Some(client))=(heartbeat,heartbeat_client.as_ref()){
+    match client.get(url).send(){Ok(response) if response.status().is_success()=>{heartbeat_delivered+=1;Some(now())},_=>{heartbeat_failed+=1;None}}
+   }else{None}
+  }else{None};
   let stats=spool.stats()?;
   if let Some(db)=pg.as_mut(){
    let durable=successful.then(now);let postgres=if stats.pending_count==0{durable.clone()}else{None};
    let code=(!successful).then_some("cycle.failed");
    let args=[failures.to_string(),stats.pending_count.to_string(),stats.size_bytes.to_string(),stats.dropped_count.to_string()];
-   if db.execute(HEALTH,&[&durable,&postgres,&args[0],&code,&args[1],&args[2],&args[3]]).is_err(){pg=None;}
+   if db.execute(HEALTH,&[&durable,&postgres,&args[0],&code,&args[1],&args[2],&args[3],&heartbeat_at]).is_err(){pg=None;}
   }
   if cycle+1<cycles{shutdown::wait(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()),&stop);}
  }
  report["stoppedBySignal"]=json!(shutdown::requested(&stop));
  let stats=spool.stats()?;
- Ok(json!({"report":report,"spoolPending":stats.pending_count,"spoolDropped":stats.dropped_count}))
+ Ok(json!({"report":report,"spoolPending":stats.pending_count,"spoolDropped":stats.dropped_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}))
 }
