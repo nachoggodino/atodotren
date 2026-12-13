@@ -34,7 +34,7 @@ jobs:
           cp package.json pi-audit-context/payload/
           cp -a node_modules apps packages migrations pi-audit-context/payload/
           mkdir -p pi-audit-context/payload/tests
-          cp -a tests/helpers tests/dist pi-audit-context/payload/tests/
+          cp -a tests/helpers tests/dist tests/fixtures pi-audit-context/payload/tests/
           cp experiments/rust-worker/soak.mjs pi-audit-context/payload/experiments/rust-worker/
           cp experiments/rust-worker/lab/target/release/atodotren-rust-lab pi-audit-context/payload/experiments/rust-worker/lab/target/release/
           docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "atodotren-pi-audit:$GITHUB_SHA" -f experiments/rust-worker/Dockerfile.pi-audit pi-audit-context

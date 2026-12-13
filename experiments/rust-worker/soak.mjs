@@ -7,7 +7,7 @@ import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { prepareDatabase,workerPool,importFixture,prepareFeeds,stopsPerTrip } from '../../tests/helpers/resource-audit-workload.mjs';
+import { prepareDatabase,workerPool,importFixture,prepareFeeds,stopsPerTrip,buildTransferFixture } from '../../tests/helpers/resource-audit-workload.mjs';
 import { OutageSpool,runIngest } from '@atodotren/gtfs-realtime';
 import { runMaintenance } from '@atodotren/worker/maintenance';
 
@@ -173,6 +173,8 @@ async function audit(){
 }
 if(role==='check'){
  assert.equal(typeof prepareDatabase,'function');assert.equal(typeof importFixture,'function');assert.equal(typeof runIngest,'function');assert.equal(typeof runMaintenance,'function');
+ const dir=await mkdtemp(join(tmpdir(),'audit-check-'));
+ try{const fixture=await buildTransferFixture(dir);assert.ok(readFileSync(fixture).length>0);}finally{await rm(dir,{recursive:true,force:true});}
  const f=prepareFeeds({date:'2026-12-10',scenario:'running',trains:12,count:1});assert.ok(f.feeds[0].trip_updates.length>0);
  const r=spawnSync(binary,['--version'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);console.log('AUDIT HARNESS IMPORTS AND NATIVE BINARY OK');
 }else if(role==='child')await tsChild(JSON.parse(readFileSync(process.argv[4],'utf8')),runtime);
