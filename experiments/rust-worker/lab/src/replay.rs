@@ -2,14 +2,14 @@
 use crate::{evidence_writer,reduce_typed::{State,Counts,Evidence,Classification}};
 use serde_json::{Value,json};
 use std::collections::{BTreeMap,VecDeque};
-use postgres::IsolationLevel;
+use postgres::{IsolationLevel,GenericClient};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 const PAGE:&str="SELECT jsonb_build_object(
  'classification',evidence_classification,'stopSequence',stop_sequence,
  'capturedAt',trunc(extract(epoch from captured_at)*1000)::bigint,
  'sourceTimestamp',source_timestamp,'idempotencyKey',ingest.sha256_to_hex(idempotency_key),
  'arrivalTime',renfe_arrival_time,'arrivalDelay',renfe_arrival_delay,
- 'stopRelationship',stop_relationship,'matchingMethod',matching_method,
+ 'tripRelationship',trip_relationship,'stopRelationship',stop_relationship,'matchingMethod',matching_method,
  'matchingVersion',matching_version,'startDateSource',start_date_source,
  'cursor',jsonb_build_array(captured_at::text,id::text))::text
  FROM ingest.stop_evidence WHERE feed_version_id=$1::text::bigint AND source_trip_id=$2
@@ -18,11 +18,12 @@ const PAGE:&str="SELECT jsonb_build_object(
  ORDER BY captured_at,id LIMIT 128";
 #[derive(Default,Clone)]
 struct Metadata{
-    first:Option<String>,last:Option<String>,winner:Option<(bool,i64,String,String,String)>,provided:bool
+    first:Option<String>,last:Option<String>,winner:Option<(bool,i64,String,String,String)>,provided:bool,first_at:Option<String>,last_at:Option<String>,last_relationship:Option<String>
 }
 impl Metadata{
     fn add(&mut self,e:&Evidence,row:&Value){
         self.first.get_or_insert_with(||e.idempotency_key.clone());self.last=Some(e.idempotency_key.clone());
+        let at=row["cursor"][0].as_str().expect("capture");self.first_at.get_or_insert_with(||at.to_owned());self.last_at=Some(at.to_owned());self.last_relationship=row["tripRelationship"].as_str().map(str::to_owned);
         self.provided|=row["startDateSource"]=="provided";
         let method=row["matchingMethod"].as_str().expect("method");
         let exact=method.contains("exact");
@@ -38,7 +39,7 @@ impl Metadata{
 }
 
 #[derive(Clone)]
-struct Replay{
+pub(crate) struct Replay{
  states:BTreeMap<i64,State>,meta:Metadata,counts:Counts,canceled:bool,unresolved:u64,cursor:Option<(String,String)>
 }
 impl Replay{
@@ -50,26 +51,26 @@ impl Replay{
   }
   Ok(Self{states,meta:Metadata::default(),counts:Counts::default(),canceled:false,unresolved:0,cursor:None})
  }
- fn output(&self,pages:u64)->Value{
+ pub(crate) fn output(&self,pages:u64)->Value{
   let states:Vec<_>=self.states.values().cloned().map(|mut s|{s.materialize_signature();s}).collect();
   json!({"states":states,"counts":self.counts,"unresolved":self.unresolved,"canceled":self.canceled,"cursor":self.cursor,
     "firstId":self.meta.first,"lastId":self.meta.last,"provenance":self.meta.provenance(),"pages":pages})
  }
 }
 #[derive(Clone,PartialEq,Eq)]
-struct Version{version:String,prefix:String,partition:Option<String>}
+pub(crate) struct Version{version:String,prefix:String,partition:Option<String>}
 struct Entry{version:Version,topology:Value,replay:Replay,bytes:usize}
 #[derive(Default)]
-struct Checkpoints{entries:BTreeMap<String,Entry>,lru:VecDeque<String>,bytes:usize}
+pub(crate) struct Checkpoints{entries:BTreeMap<String,Entry>,lru:VecDeque<String>,bytes:usize}
 impl Checkpoints{
- fn forget(&mut self,key:&str){if let Some(e)=self.entries.remove(key){self.bytes-=e.bytes;}self.lru.retain(|k|k!=key);}
+ pub(crate) fn forget(&mut self,key:&str){if let Some(e)=self.entries.remove(key){self.bytes-=e.bytes;}self.lru.retain(|k|k!=key);}
  fn get(&mut self,key:&str,v:&Version,topology:&Value)->Option<(Replay,bool)>{
   let e=self.entries.get(key)?;
   if e.version.prefix!=v.prefix||e.version.partition!=v.partition||&e.topology!=topology{self.forget(key);return None}
   let result=(e.replay.clone(),e.version.version==v.version);
   self.lru.retain(|k|k!=key);self.lru.push_back(key.to_owned());Some(result)
  }
- fn remember(&mut self,key:String,v:Version,topology:Value,replay:Replay){
+ pub(crate) fn remember(&mut self,key:String,v:Version,topology:Value,replay:Replay){
   self.forget(&key);
   if replay.states.len()>256||replay.cursor.is_none(){return}
   // Serialized accounting estimate, not a process RSS guarantee.
@@ -92,38 +93,10 @@ fn run_mode(f:&Value,checkpoint:bool)->Result<Value>{
  let mut pg=evidence_writer::connect_local()?;
  let mut tx=pg.build_transaction().isolation_level(IsolationLevel::RepeatableRead).read_only(true).start()?;
  tx.batch_execute("LOCK TABLE ONLY ingest.stop_evidence IN ACCESS SHARE MODE")?;
- let stmt=tx.prepare(PAGE)?;
  let mut out=Vec::new();let mut cache=Checkpoints::default();
  for journey in f["journeys"].as_array().ok_or("journeys")?{
-  let args=journey["args"].as_array().ok_or("args")?;
-  let v=args[0].as_str().ok_or("feed version")?;
-  let trip=args[1].as_str().ok_or("trip")?;
-  let day=args[2].as_str().ok_or("day")?;
-  let start=args[3].as_str();
+  let (key,version,replay,pages)=load_replay(&mut tx,journey,&mut cache,checkpoint,false)?;
   let topology=&journey["stops"];
-  let key=json!([v,trip,day,start,"canonical-v1"]).to_string();
-  let version=if checkpoint{tx.query_opt(VERSION,&[&v,&trip,&day,&start])?.map(|r|Version{version:r.get(0),prefix:r.get(1),partition:r.get(2)})}else{None};
-  let (mut replay,unchanged)=match version.as_ref().and_then(|ver|cache.get(&key,ver,topology)){
-   Some(x)=>x,None=>(Replay::empty(journey)?,false)
-  };
-  let mut pages=0;
-  if !unchanged{loop{
-   let capture=replay.cursor.as_ref().map(|c|c.0.as_str());
-   let id=replay.cursor.as_ref().map(|c|c.1.as_str());
-   let rows=tx.query(&stmt,&[&v,&trip,&day,&start,&capture,&id])?;
-   let n=rows.len();pages+=1;
-   for row in rows{
-    let row:Value=serde_json::from_str(&row.get::<_,String>(0))?;
-    let e:Evidence=serde_json::from_value(row.clone())?;
-    replay.meta.add(&e,&row);
-    if matches!(e.classification,Classification::TripCancellation){replay.canceled=true;}
-    else if let Some(seq)=e.stop_sequence{
-     if let Some(s)=replay.states.get_mut(&seq){s.apply(&e,&mut replay.counts);}else{replay.unresolved+=1;}
-    }
-    replay.cursor=Some((row["cursor"][0].as_str().unwrap().to_owned(),row["cursor"][1].as_str().unwrap().to_owned()));
-   }
-   if n<128{break}
-  }}
   out.push(replay.output(pages));
   if let Some(ver)=version{cache.remember(key,ver,topology.clone(),replay);}else{cache.forget(&key);}
  }
@@ -156,3 +129,42 @@ mod tests{
   assert_eq!(c.entries.len(),128);assert!(!c.entries.contains_key("0"));assert!(c.entries.contains_key("139"));assert!(c.bytes<=1024*1024);
  }
 }
+
+pub(crate) fn load_replay(tx:&mut impl GenericClient,journey:&Value,cache:&mut Checkpoints,checkpoint:bool,force_full:bool)->Result<(String,Option<Version>,Replay,u64)>{
+ let stmt=tx.prepare(PAGE)?;
+  let args=journey["args"].as_array().ok_or("args")?;
+  let v=args[0].as_str().ok_or("feed version")?;
+  let trip=args[1].as_str().ok_or("trip")?;
+  let day=args[2].as_str().ok_or("day")?;
+  let start=args[3].as_str();
+  let topology=&journey["stops"];
+  let key=json!([v,trip,day,start,"canonical-v1"]).to_string();
+  let version=if checkpoint{tx.query_opt(VERSION,&[&v,&trip,&day,&start])?.map(|r|Version{version:r.get(0),prefix:r.get(1),partition:r.get(2)})}else{None};
+  let (mut replay,unchanged)=match version.as_ref().filter(|_|!force_full).and_then(|ver|cache.get(&key,ver,topology)){
+   Some(x)=>x,None=>(Replay::empty(journey)?,false)
+  };
+  let mut pages=0;
+  if !unchanged{loop{
+   let capture=replay.cursor.as_ref().map(|c|c.0.as_str());
+   let id=replay.cursor.as_ref().map(|c|c.1.as_str());
+   let rows=tx.query(&stmt,&[&v,&trip,&day,&start,&capture,&id])?;
+   let n=rows.len();pages+=1;
+   for row in rows{
+    let row:Value=serde_json::from_str(&row.get::<_,String>(0))?;
+    let e:Evidence=serde_json::from_value(row.clone())?;
+    replay.meta.add(&e,&row);
+    if matches!(e.classification,Classification::TripCancellation){replay.canceled=true;}
+    else if let Some(seq)=e.stop_sequence{
+     if let Some(s)=replay.states.get_mut(&seq){s.apply(&e,&mut replay.counts);}else{replay.unresolved+=1;}
+    }
+    replay.cursor=Some((row["cursor"][0].as_str().unwrap().to_owned(),row["cursor"][1].as_str().unwrap().to_owned()));
+   }
+   if n<128{break}
+  }}
+
+ Ok((key,version,replay,pages))
+}
+impl Replay{
+ pub(crate) fn lineage(&self)->Value{json!({"firstAt":self.meta.first_at,"lastAt":self.meta.last_at,"lastRelationship":self.meta.last_relationship})}
+}
+impl Version{pub(crate) fn token(&self)->&str{&self.version}}
