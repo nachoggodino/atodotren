@@ -43,4 +43,4 @@ export TEST_WEB_DATABASE_URL="postgresql://atodotren_web:$password@127.0.0.1:$po
 export TZ=UTC
 npm run build --silent
 npm run test:compile --silent
-node experiments/rust-worker/worker-core.mjs
+node experiments/rust-worker/worker-core.mjs "$@"

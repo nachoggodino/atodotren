@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync,rmSync } from 'node:fs';
 import { mkdtemp,rm } from 'node:fs/promises';
+import { importStaticFeed,RENFE_STATIC_URL } from '@atodotren/gtfs-static';
 import { tmpdir } from 'node:os';
 import { resolve,join,dirname } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -64,7 +65,7 @@ async function runTs(f,path,spoolPath){
 function sample(v,file,tag){
   const time=join(output,tag+'.time'),db=join(output,tag+'.sqlite');rmSync(db,{force:true});
   const args=v==='rust'?[binary,'worker-core',file,'1',db]:[process.execPath,process.argv[1],'child',file,db];
-  const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
+  const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:240000,maxBuffer:256*1024*1024});
   assert.equal(r.status,0,r.error?.message??r.stderr);
   const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
   for(const p of result.payloads){const plain=gunzipSync(Buffer.from(p.compressed_payload.slice(2),'hex')).toString('utf8');assert.equal(checksum(plain),p.content_checksum);p.compressed_payload=plain;}
@@ -103,6 +104,75 @@ async function report(){
     const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
   }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
+
+const firstDifference=(a,b,path='
+  const path=process.argv[3],f=JSON.parse(readFileSync(path,'utf8')),start=performance.now(),result=await runTs(f,path,process.argv[4]);console.log(JSON.stringify({workMs:performance.now()-start,result}));
+}else if(process.argv[2]==='real')await realReport(process.argv[3]);else await report();
+)=>{
+ if(Object.is(a,b))return null;
+ if(a===null||b===null||typeof a!=='object'||typeof b!=='object')return path;
+ if(Array.isArray(a)!==Array.isArray(b))return path;
+ if(Array.isArray(a)&&a.length!==b.length)return path+'.length';
+ for(const key of new Set([...Object.keys(a),...Object.keys(b)])){
+  const next=firstDifference(a[key],b[key],path+'.'+key);if(next)return next;
+ }
+ return null;
+};
+async function realReport(corpus){
+ // Input is the private captured public-feed corpus, not live database data.
+ // The local shell guard provisions its own Postgres, including all migrations.
+ const dir=resolve(corpus),file=join(dir,'fixture.json');
+ const manifest=JSON.parse(readFileSync(file,'utf8'));
+ assert.equal(manifest.version,1);assert.equal(manifest.static.source,RENFE_STATIC_URL);
+ assert.equal(manifest.static.file,'static.zip');
+ assert.ok(manifest.feeds.length>=6&&manifest.feeds.length<=18);
+ const verify=(name,expected)=>{
+  assert.match(name,/^(static\.zip|[0-9]+\.pb)$/);
+  const bytes=readFileSync(join(dir,name));
+  assert.equal(bytes.length,expected.bytes);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),expected.sha256);
+  return bytes;
+ };
+ verify(manifest.static.file,manifest.static);
+ const kinds=new Set();
+ for(const spec of manifest.feeds){
+  assert.ok(['trip_updates','vehicle_positions','service_alerts'].includes(spec.kind));
+  kinds.add(spec.kind);assert.equal(spec.outage,false);
+  assert.ok(Number.isFinite(Date.parse(spec.capturedAt)));
+  assert.equal(new Date(spec.capturedAt).toISOString(),spec.capturedAt);
+  verify(spec.file,spec);
+ }
+ assert.equal(kinds.size,3);
+ mkdirSync(output,{recursive:true});
+ const admin=await prepareDatabase(),pool=workerPool(),temp=await mkdtemp(join(tmpdir(),'rust-real-core-'));
+ try{
+  const staticReport=await importStaticFeed({pool,source:{kind:'file',path:join(dir,'static.zip')},temporaryDirectory:temp});
+  assert.equal(staticReport.ok,true,'static import rejected: '+JSON.stringify(staticReport.error??{}));
+  assert.equal(staticReport.checksum,manifest.static.sha256);
+  for(const date of new Set(manifest.feeds.map(x=>x.capturedAt.slice(0,10))))await pool.query('SELECT ingest.ensure_realtime_partitions($1::date)',[date]);
+  console.log('REAL STATIC IMPORT OK '+JSON.stringify({checksum:staticReport.checksum,retained:staticReport.retained,dimensions:staticReport.dimensions}));
+  const ts=sample('ts',file,'real-ts'),rust=sample('rust',file,'real-rust');
+  // No raw vehicle identifiers/positions or payloads are exported. Compare
+  // full normalized batch digests and complete persisted row projections.
+  const parts={};
+  for(const k of Object.keys(ts.result)){
+   const a=ts.result[k],b=rust.result[k];
+   parts[k]={ts:digest(a),rust:digest(b),equal:digest(a)===digest(b),...(Array.isArray(a)?{tsCount:a.length,rustCount:b?.length}:{} )};
+   if(!parts[k].equal)parts[k].firstDifference=firstDifference(a,b,'$.'+k);
+  }
+  const metrics=r=>({workMs:r.workMs,cpuMs:r.cpuMs,rssMiB:r.rssMiB,totals:r.result.totals});
+  const result={version:1,staticChecksum:manifest.static.sha256,feeds:manifest.feeds,staticDimensions:staticReport.dimensions,ts:metrics(ts),rust:metrics(rust),parts};
+  writeFileSync(join(output,'real-report.json'),JSON.stringify(result,null,2));
+  console.log('REAL FEED PARITY REPORT '+JSON.stringify(result));
+  assert.equal(ts.result.totals.polls,manifest.feeds.length);
+  assert.ok(ts.result.totals.matchedMadrid>0,'empty/non-Madrid capture is not a representative replay');
+  assert.ok(ts.result.totals.evidenceInserted>0,'no real evidence inserted');
+  assert.ok(Object.values(parts).every(p=>p.equal),'real-feed parity differences: '+JSON.stringify(Object.fromEntries(Object.entries(parts).filter(([,p])=>!p.equal))));
+  assert.equal(Number((await admin.query('SELECT count(*) FROM ingest.stop_evidence')).rows[0].count),0);
+  console.log('REAL RENFE FEED AND PERSISTENCE PARITY OK');
+ }finally{await pool.end();await admin.end();await rm(temp,{recursive:true,force:true});}
+}
+
 if(process.argv[2]==='child'){
   const path=process.argv[3],f=JSON.parse(readFileSync(path,'utf8')),start=performance.now(),result=await runTs(f,path,process.argv[4]);console.log(JSON.stringify({workMs:performance.now()-start,result}));
 }else await report();
