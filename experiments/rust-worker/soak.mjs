@@ -119,10 +119,33 @@ async function audit(){
    w=await worker.done;
    assert.ok(!maintenance.exited,'maintenance exited before ingestion completed');
    // Drain the bounded 100-journey batches before stopping maintenance.
-   const pending=async()=>Number((await pool.query(`SELECT count(*) FROM core.journey j JOIN ingest.journey_evidence_version v ON v.service_date=j.service_date AND v.feed_version_id=j.feed_version_id AND v.source_trip_id=j.source_trip_id AND v.start_time IS NOT DISTINCT FROM j.start_time WHERE j.finalized_at IS NULL AND j.evidence_version IS DISTINCT FROM v.version`)).rows[0].count);
+   const pending=async()=>Number((await pool.query(`SELECT count(*) FROM (SELECT v.feed_version_id,v.source_trip_id,v.service_date::text,v.start_time
+        FROM ingest.journey_evidence_version v
+        WHERE true
+          AND (NOT EXISTS (
+            SELECT 1 FROM core.journey j WHERE j.service_date=v.service_date
+              AND j.feed_version_id=v.feed_version_id AND j.source_trip_id=v.source_trip_id
+              AND j.start_time IS NOT DISTINCT FROM v.start_time
+          ) OR EXISTS (
+            SELECT 1 FROM core.journey j WHERE j.service_date=v.service_date
+              AND j.feed_version_id=v.feed_version_id AND j.source_trip_id=v.source_trip_id
+              AND j.start_time IS NOT DISTINCT FROM v.start_time
+              AND (j.opportunity_source='static_timetable' OR
+                (j.finalized_at IS NULL AND j.evidence_version IS DISTINCT FROM v.version))
+          ))
+          AND EXISTS (
+            SELECT 1 FROM ingest.stop_evidence e WHERE e.service_date=v.service_date
+              AND e.feed_version_id=v.feed_version_id AND e.source_trip_id=v.source_trip_id
+              AND e.start_time IS NOT DISTINCT FROM v.start_time
+          )
+        ORDER BY v.service_date,v.feed_version_id,v.source_trip_id,v.start_time) q`)).rows[0].count);
    await sleep(maintenanceInterval+500);
-   for(let attempt=0;attempt<30&&await pending()>0;attempt++)await sleep(maintenanceInterval);
-   assert.equal(await pending(),0,'maintenance did not drain open dirty journeys');
+   for(let attempt=0;attempt<60;attempt++){
+    const n=await pending();if(n===0)break;
+    if(attempt%5===0)console.log('SOAK DRAIN '+JSON.stringify({runtime,remaining:n}));
+    await sleep(maintenanceInterval);
+   }
+   assert.equal(await pending(),0,'maintenance did not drain missing or dirty journeys');
    maintenance.child.kill('SIGTERM');
    m=await maintenance.done;
   }finally{clearTimeout(deadline);clearInterval(timer);}
