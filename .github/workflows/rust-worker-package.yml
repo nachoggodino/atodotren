@@ -18,17 +18,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Resolve lockfile
-        run: |
-          manifest=experiments/rust-worker/lab/Cargo.toml
-          if [[ ! -f experiments/rust-worker/lab/Cargo.lock ]]; then
-            cargo generate-lockfile --manifest-path "$manifest"
-            echo 'LOCKFILE_REVIEW_REQUIRED'
-          fi
-          sha256sum experiments/rust-worker/lab/Cargo.lock
-          if [[ "$(uname -m)" == aarch64 ]]; then
-            python3 -c 'from pathlib import Path; import base64; x=Path("experiments/rust-worker/lab/Cargo.lock").read_bytes(); s=base64.b64encode(x).decode(); print("\n".join("LOCK_CHUNK:"+s[i:i+200] for i in range(0,len(s),200)))'
-          fi
+      - name: Check committed lockfile
+        run: sha256sum experiments/rust-worker/lab/Cargo.lock
       - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
       - name: Build and verify native runtime image
         run: |
