@@ -25,9 +25,11 @@ jobs:
         run: |
           mkdir -p rust-package-report/context
           cp experiments/rust-worker/lab/target/release/atodotren-rust-lab rust-package-report/context/atodotren-native
+          cp -a migrations rust-package-report/context/migrations
           docker build -f experiments/rust-worker/Dockerfile.runtime -t atodotren-native:audit rust-package-report/context
           docker run --rm --network none atodotren-native:audit --version
           docker run --rm --network none --entrypoint sh atodotren-native:audit -c 'test "$(id -u)" = 1000 && ! command -v node && test -w /spool'
+          if docker run --rm --network none atodotren-native:audit doctor; then exit 1; fi
           if docker run --rm --network none atodotren-native:audit ingest --once; then exit 1; fi
           if docker run --rm --network none atodotren-native:audit maintain --once; then exit 1; fi
           {

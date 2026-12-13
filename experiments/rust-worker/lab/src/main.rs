@@ -23,6 +23,7 @@ mod db_connection;
 mod shutdown;
 mod incidents;
 mod smtp;
+mod doctor;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -37,6 +38,10 @@ use std::{env,fs,time::Instant};
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let a:Vec<String>=env::args().collect();
     if a.get(1).map(String::as_str)==Some("--version"){println!("atodotren-native {} (experimental)",env!("CARGO_PKG_VERSION"));return Ok(());}
+    if a.get(1).map(String::as_str)==Some("doctor"){
+        if a.len()!=2{return Err("usage: doctor".into())}
+        serde_json::to_writer(std::io::stdout().lock(),&doctor::serve()?)?;return Ok(());
+    }
     if matches!(a.get(1).map(String::as_str),Some("maintain"|"ingest")){
         let once=match a.as_slice(){[_,_]=>false,[_,_,flag] if flag=="--once"=>true,_=>return Err("usage: ingest|maintain [--once]".into())};
         let result=if a[1]=="ingest"{poll_loop::serve(once)?}else{maintenance::serve(once)?};

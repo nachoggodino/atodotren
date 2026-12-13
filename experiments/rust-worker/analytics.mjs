@@ -50,6 +50,20 @@ async function scheduleParity(){
  console.log('MADRID MAINTENANCE SCHEDULE PARITY OK');
 }
 
+async function nativeDoctor(pool,dir){
+ const env={...process.env,ATODOTREN_NATIVE_EXPERIMENT:'true',DATABASE_URL:process.env.TEST_WORKER_DATABASE_URL,DATABASE_SSL_MODE:'disable',DATABASE_CA_CERT_PATH:'',MIGRATIONS_DIR:resolve('migrations')};
+ const run=(overrides={})=>spawnSync(binary,['doctor'],{env:{...env,...overrides},encoding:'utf8',timeout:30000});
+ const valid=run();assert.equal(valid.status,0,valid.stderr);
+ const report=JSON.parse(valid.stdout);assert.equal(report.ok,true);
+ assert.deepEqual(report.checks.filter(c=>c.status==='pass').slice(0,7).map(c=>c.name),['database.connection','database.roles','database.version','database.migrations','database.permissions','clock.skew','feeds.static']);
+ const invalid=run({MIGRATIONS_DIR:dir});assert.notEqual(invalid.status,0);
+ const forbidden=run({DATABASE_URL:'postgresql://atodotren_worker:placeholder@127.0.0.1/not_audit'});assert.notEqual(forbidden.status,0);
+ const before=await pool.query('SELECT count(*)::int AS n FROM ingest.poll_run');
+ assert.equal(run().status,0);
+ assert.deepEqual((await pool.query('SELECT count(*)::int AS n FROM ingest.poll_run')).rows,before.rows);
+ console.log('NATIVE READ-ONLY DOCTOR CONTRACT OK');
+ return report;
+}
 async function liveMaintenance(){
  const env={...process.env,ATODOTREN_NATIVE_EXPERIMENT:'true',DATABASE_URL:process.env.TEST_WORKER_DATABASE_URL,DATABASE_SSL_MODE:'disable',DATABASE_CA_CERT_PATH:'',MAINTENANCE_INTERVAL_MS:'10000',MAINTENANCE_FINALIZE_AFTER:'00:00',MAINTENANCE_FINALIZE_BEFORE:'00:01',MAINTENANCE_PILOT_RETENTION:'false'};
  const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
@@ -126,8 +140,9 @@ async function main(){
   assert.equal(loop.result.events.length,6);
   assert.ok(loop.result.events.every(e=>e.success));
   assert.deepEqual(await fingerprint(pool,day),verified);
+  const doctor=await nativeDoctor(pool,dir);
   const live=await liveMaintenance();
-  const data={aggregate,final,early,late,loop,live,before,after,verified};
+  const data={aggregate,final,early,late,loop,live,doctor,before,after,verified};
   const md=['# Native automatic analytics and retention','','| Scenario | Peak RSS MiB | CPU ms | Work ms |','|---|---:|---:|---:|',...Object.entries({aggregate,final,early,late,loop}).map(([k,v])=>'| '+[k,v.rssMiB.toFixed(2),v.cpuMs.toFixed(0),v.workMs.toFixed(2)].join(' | ')+' |')].join('\n')+'\n';
   writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);

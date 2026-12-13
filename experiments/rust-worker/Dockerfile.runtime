@@ -3,6 +3,8 @@
 FROM ubuntu:24.04
 RUN install -d -o 1000 -g 1000 /spool /app
 COPY --chmod=0555 atodotren-native /usr/local/bin/atodotren-native
+COPY migrations /app/migrations
+ENV MIGRATIONS_DIR=/app/migrations
 USER 1000:1000
 WORKDIR /app
 ENTRYPOINT ["/usr/local/bin/atodotren-native"]
