@@ -42,6 +42,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     let started=Instant::now();
     let mut result=Value::Null;
     match a[1].as_str() {
+        "normalize-stream"=>for _ in 0..repeat {result=normalizer::run_stream(&fixture,&a[2])?;std::hint::black_box(&result);},
         "normalize"=>for _ in 0..repeat {result=normalizer::run(&fixture,&a[2])?;std::hint::black_box(&result);},
         "match-full"=>for _ in 0..repeat {result=matching::run(&fixture)?;std::hint::black_box(&result);},
         "decode"=>for _ in 0..repeat {result=decoder::run(&fixture,&a[2])?;std::hint::black_box(&result);},

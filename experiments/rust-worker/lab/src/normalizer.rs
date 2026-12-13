@@ -165,14 +165,17 @@ fn alert_entity(feed:&Value,e:&Value,captured:&str,idx:&Index<'_>,candidates:&Ha
  let mut filtered=json!({"entityId":e["entityId"]});merge(&mut filtered,&sem);
  Ok(Normalized{ops:vec![op],filtered:Some(filtered),disposition:"active-exact-trip",invalid:false})
 }
-pub fn run(f:&Value,path:&str)->Result<Value>{
+pub fn run(f:&Value,path:&str)->Result<Value>{run_mode(f,path,false)}
+pub fn run_stream(f:&Value,path:&str)->Result<Value>{run_mode(f,path,true)}
+fn push_result(out:&mut Vec<Value>,v:Value,stream:bool){out.push(if stream{json!(checksum(&v))}else{v});}
+fn run_mode(f:&Value,path:&str,stream:bool)->Result<Value>{
  let fixture:Fixture=serde_json::from_value(f.clone())?;let idx=Index::new(&fixture);
  let candidates:HashMap<&str,&Value>=arr(&f["candidates"]).iter().map(|c|(s(&c["fixtureId"]),c)).collect();
  let mut out=Vec::new();let dir=Path::new(path).parent().unwrap();
  for spec in arr(&f["feeds"]){
   let kind=s(&spec["kind"]);let captured=s(&spec["capturedAt"]);let at=chrono::DateTime::parse_from_rfc3339(captured)?.timestamp();
   let bytes=fs::read(dir.join(s(&spec["file"])))?;
-  let feed=match decoder::decode(&bytes,kind){Ok(v)=>v,Err(code)=>{out.push(json!({"error":code}));continue}};
+  let feed=match decoder::decode(&bytes,kind){Ok(v)=>v,Err(code)=>{push_result(&mut out,json!({"error":code}),stream);continue}};
   let(mut matched,mut non,mut unmatched,mut invalid)=(0,0,0,0);let(mut ops,mut filtered)=(Vec::new(),Vec::new());let mut cache=Cache::new();
   for e in arr(&feed["invalidEntities"]){
    invalid+=1;if e["routeId"].as_str().map_or(true,|r|r.starts_with("10")){ops.push(q(&feed,captured,e.clone()));}else{non+=1;}
@@ -187,7 +190,7 @@ pub fn run(f:&Value,path:&str)->Result<Value>{
    if r.disposition=="non-madrid"{non+=1}else if r.disposition=="unmatched"{unmatched+=1}else if r.disposition=="ambiguous"||r.invalid{invalid+=1}else{matched+=1}
    ops.extend(r.ops);if let Some(e)=r.filtered{filtered.push(e)}
   }
-  out.push(json!({"ok":{"feedKind":kind,"capturedAt":captured,"headerTimestamp":feed["headerTimestamp"],"operations":ops,"filteredEntities":filtered,"matchedMadridCount":matched,"nonMadridCount":non,"unmatchedCount":unmatched,"invalidCount":invalid}}));
+  push_result(&mut out,json!({"ok":{"feedKind":kind,"capturedAt":captured,"headerTimestamp":feed["headerTimestamp"],"operations":ops,"filteredEntities":filtered,"matchedMadridCount":matched,"nonMadridCount":non,"unmatchedCount":unmatched,"invalidCount":invalid}}),stream);
  }
  Ok(json!(out))
 }
