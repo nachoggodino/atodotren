@@ -1,0 +1,48 @@
+name: Experimental public Renfe feed replay
+on:
+  workflow_dispatch:
+  push:
+    branches: [experiment/rust-worker, main]
+    paths:
+      - '.github/workflows/rust-worker-real-feed.yml'
+      - 'experiments/rust-worker/worker-core.mjs'
+      - 'experiments/rust-worker/capture-public-feeds.mjs'
+      - 'experiments/rust-worker/canonical-parity.mjs'
+      - 'crates/worker-native/**'
+permissions:
+  contents: read
+concurrency:
+  group: native-real-feed-replay-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  replay:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - name: Validate replay harness syntax before building or capturing feeds
+        run: |
+          node --check experiments/rust-worker/worker-core.mjs
+          node --check experiments/rust-worker/capture-public-feeds.mjs
+          node --check experiments/rust-worker/canonical-parity.mjs
+          bash -n experiments/rust-worker/worker-core.sh
+      - run: npm ci
+      - run: npm run build --silent
+      - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
+      - name: Capture the public timetable and three successive realtime samples
+        run: node experiments/rust-worker/capture-public-feeds.mjs "$RUNNER_TEMP/renfe-corpus"
+      - name: Compare both runtimes against the immutable corpus in disposable PostgreSQL
+        run: bash experiments/rust-worker/worker-core.sh real "$RUNNER_TEMP/renfe-corpus"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: real-feed-parity-report
+          path: rust-core-report/real-report.json
+          if-no-files-found: warn
+      - name: Remove raw captures
+        if: always()
+        run: rm -rf -- "$RUNNER_TEMP/renfe-corpus"

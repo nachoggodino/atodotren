@@ -1,0 +1,70 @@
+name: Experimental native runtime packaging
+on:
+  push:
+    branches: [experiment/rust-worker, main]
+    paths:
+      - 'crates/worker-native/**'
+      - 'docker/worker-native/Dockerfile'
+      - 'experiments/rust-worker/runtime-package.mjs'
+      - 'experiments/rust-worker/poll-loop.sh'
+      - 'docker/worker/Dockerfile'
+      - '.github/workflows/rust-worker-package.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-package-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Check committed lockfile
+        run: sha256sum crates/worker-native/Cargo.lock
+      - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
+      - name: Build and verify native runtime image
+        run: |
+          mkdir -p rust-package-report/context
+          cp crates/worker-native/target/release/atodotren-native rust-package-report/context/atodotren-native
+          cp -a migrations rust-package-report/context/migrations
+          docker build -f docker/worker-native/Dockerfile -t atodotren-native:audit rust-package-report/context
+          docker run --rm --network none atodotren-native:audit --version
+          docker run --rm --network none --entrypoint sh atodotren-native:audit -c 'test "$(id -u)" = 1000 && ! command -v node && test -w /spool'
+          if docker run --rm --network none atodotren-native:audit doctor; then exit 1; fi
+          if docker run --rm --network none atodotren-native:audit ingest --once; then exit 1; fi
+          if docker run --rm --network none atodotren-native:audit maintain --once; then exit 1; fi
+          {
+            echo "Native runtime image, no Node.js, UID 1000"
+            stat -c 'Binary bytes: %s' rust-package-report/context/atodotren-native
+            docker image inspect atodotren-native:audit --format 'Image bytes: {{.Size}}; architecture: {{.Architecture}}'
+            ldd rust-package-report/context/atodotren-native
+          } | tee rust-package-report/report.txt
+          cat rust-package-report/report.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - name: Build the unchanged TypeScript rollback image
+        run: docker build --target runtime -f docker/worker/Dockerfile -t atodotren-worker:rollback-audit .
+      - name: Verify packaged TS to Rust to TS handoff with disposable DB, persistent volume and local feeds
+        run: bash experiments/rust-worker/poll-loop.sh --package
+      - name: Export verified runtime for isolated hardware audit
+        run: |
+          docker save atodotren-native:audit | gzip -1 > rust-package-report/native-runtime.tar.gz
+          (cd rust-package-report && sha256sum native-runtime.tar.gz > native-runtime.sha256)
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: native-package-${{ matrix.runner }}
+          path: |
+            rust-package-report/report.txt
+            rust-package-report/native-runtime.tar.gz
+            rust-package-report/native-runtime.sha256
+            crates/worker-native/Cargo.lock

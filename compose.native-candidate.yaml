@@ -1,0 +1,32 @@
+# Apply LAST to the actual live Compose file set, only after cutover approval.
+services:
+  worker:
+    image: ${ATODOTREN_NATIVE_IMAGE:?Set the verified native candidate image}
+    entrypoint: ["/usr/local/bin/atodotren-native"]
+    command: ["ingest"]
+    environment:
+      NODE_ENV: production
+      ATODOTREN_NATIVE_EXPERIMENT: "false"
+      ATODOTREN_NATIVE_PRODUCTION: "true"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/atodotren-native", "healthcheck", "ingest"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 2m
+    stop_grace_period: 3m
+  maintenance:
+    image: ${ATODOTREN_NATIVE_IMAGE:?Set the verified native candidate image}
+    entrypoint: ["/usr/local/bin/atodotren-native"]
+    command: ["maintain"]
+    environment:
+      NODE_ENV: production
+      ATODOTREN_NATIVE_EXPERIMENT: "false"
+      ATODOTREN_NATIVE_PRODUCTION: "true"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/atodotren-native", "healthcheck", "maintain"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5m
+    stop_grace_period: 3m

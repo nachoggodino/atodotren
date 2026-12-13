@@ -7,3 +7,6 @@ node_modules
 .env.*
 !example.env
 coverage
+
+# Native Rust build products never enter TypeScript Docker contexts.
+crates/worker-native/target

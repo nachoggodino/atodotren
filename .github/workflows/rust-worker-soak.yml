@@ -1,0 +1,66 @@
+name: Experimental concurrent native resource soak
+on:
+  push:
+    branches: [experiment/rust-worker, main]
+    paths:
+      - 'crates/worker-native/**'
+      - 'experiments/rust-worker/soak*'
+      - '.github/workflows/rust-worker-soak.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: native-soak-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            scenario: baseline
+            cycles: 60
+            trains: 120
+          - runner: ubuntu-24.04-arm
+            scenario: baseline
+            cycles: 60
+            trains: 120
+          - runner: ubuntu-24.04-arm
+            scenario: extended
+            cycles: 300
+            trains: 120
+          - runner: ubuntu-24.04-arm
+            scenario: peak
+            cycles: 60
+            trains: 480
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    env:
+      SOAK_CYCLES: ${{ matrix.cycles }}
+      SOAK_TRAINS: ${{ matrix.trains }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
+      - name: Run both runtimes against isolated databases
+        run: |
+          bash experiments/rust-worker/soak.sh ts
+          bash experiments/rust-worker/soak.sh rust
+          node experiments/rust-worker/soak.mjs report
+      - name: Measure native archive overhead and validate all original payloads
+        if: matrix.runner == 'ubuntu-24.04-arm' && matrix.scenario == 'baseline'
+        run: |
+          bash experiments/rust-worker/soak.sh rust-archive
+          SOAK_COMPARE_ARCHIVE=true node experiments/rust-worker/soak.mjs report
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: native-soak-${{ matrix.runner }}-${{ matrix.scenario }}
+          path: |
+            rust-soak-report/
+          if-no-files-found: warn

@@ -1,0 +1,21 @@
+name: Experimental local Pi build and resource audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  local-build:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Validate shell syntax
+        run: bash -n experiments/rust-worker/pi-audit-local.sh && bash -n experiments/rust-worker/pi-audit.sh
+      - name: Build from Git and run isolated resource audit
+        run: PI_AUDIT_CYCLES=20 bash experiments/rust-worker/pi-audit-local.sh "$GITHUB_SHA"
+      - name: Show build diagnostics without exporting environment
+        if: always()
+        run: |
+          for f in "$HOME"/atodotren-pi-audit.*/*build*.txt "$HOME"/atodotren-pi-audit.*/*log; do
+            test ! -f "$f" || { echo "=== $(basename "$f") ==="; tail -60 "$f"; }
+          done

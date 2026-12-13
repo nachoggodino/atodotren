@@ -162,6 +162,8 @@ npm run web:test:e2e
 
 The existing worker/database commands remain documented in [`docs/FOUNDATION_OPERATIONS.md`](docs/FOUNDATION_OPERATIONS.md).
 
+The native worker/maintenance release candidate lives in [`crates/worker-native`](crates/worker-native). Its build, validation, cutover and rollback runbook is [`docs/NATIVE_WORKER.md`](docs/NATIVE_WORKER.md). This is an opt-in candidate, not an automatic production switch.
+
 ## Live behavior
 
 Live reads default to a 30-second refresh interval. The floating application menu exposes a global pause/resume switch; that preference persists locally when browser storage is available. Hidden tabs suspend polling and refresh once after becoming visible again. Each effective refresh starts a new 30-second cycle, and a local refresh preserves the previous rendered content instead of replacing the page with a route-level skeleton.

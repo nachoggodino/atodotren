@@ -1,0 +1,55 @@
+name: Experimental prebuilt Pi resource audit
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - name: Verify Docker cgroup capability fields before building
+        run: docker info --format '{{.MemoryLimit}} {{.SwapLimit}} {{.CPUCfsQuota}}' | grep -qx 'true true true'
+      - run: npm ci
+      - run: npm run build --silent
+      - run: npm run test:compile --silent
+      - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
+      - name: Assemble prebuilt isolated harness
+        run: |
+          npm ci --omit=dev
+          mkdir -p pi-audit-context/payload/crates/worker-native/target/release pi-audit-context/payload/experiments/rust-worker pi-audit-bundle
+          cp package.json pi-audit-context/payload/
+          cp -a node_modules apps packages migrations pi-audit-context/payload/
+          mkdir -p pi-audit-context/payload/tests
+          cp -a tests/helpers tests/dist tests/fixtures pi-audit-context/payload/tests/
+          cp experiments/rust-worker/soak.mjs pi-audit-context/payload/experiments/rust-worker/
+          cp crates/worker-native/target/release/atodotren-native pi-audit-context/payload/crates/worker-native/target/release/
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "atodotren-pi-audit:$GITHUB_SHA" -f experiments/rust-worker/Dockerfile.pi-audit pi-audit-context
+          docker run --rm --network none "atodotren-pi-audit:$GITHUB_SHA" check
+          docker save "atodotren-pi-audit:$GITHUB_SHA" | gzip -1 > pi-audit-bundle/pi-audit.tar.gz
+          cp experiments/rust-worker/pi-audit.sh docker/postgres/init/001-runtime-roles.sh pi-audit-bundle/
+          printf '%s\n' "$GITHUB_SHA" > pi-audit-bundle/candidate.txt
+          (cd pi-audit-bundle && sha256sum pi-audit.tar.gz pi-audit.sh 001-runtime-roles.sh candidate.txt > pi-audit.sha256)
+      - name: Run exact hardware bundle in isolated CI containers
+        run: PI_AUDIT_CYCLES=20 bash pi-audit-bundle/pi-audit.sh
+      - uses: actions/upload-artifact@v7.0.2
+        if: success()
+        with:
+          name: pi-audit-arm64
+          path: |
+            pi-audit-bundle/pi-audit.tar.gz
+            pi-audit-bundle/pi-audit.sha256
+            pi-audit-bundle/pi-audit.sh
+            pi-audit-bundle/001-runtime-roles.sh
+            pi-audit-bundle/candidate.txt
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: pi-audit-ci-results
+          path: pi-audit-bundle/pi-audit-results.*/
+          if-no-files-found: warn
