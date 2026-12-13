@@ -1,6 +1,7 @@
 // Concurrent worker + maintenance audit with isolated PostgreSQL per runtime.
 import assert from 'node:assert/strict';
 import { spawn,spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
 import { mkdtemp,rm } from 'node:fs/promises';
@@ -99,7 +100,9 @@ async function audit(){
  let server,worker,maintenance,timer;
  try{
   await importFixture(pool,dir);
-  const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date;
+  // Keep the entire synthetic running workload open, regardless of runner
+  // wall clock. Closure and finalization have independent differential tests.
+  const date=(await admin.query('SELECT (current_date+1)::text AS date')).rows[0].date;
   const workload=prepareFeeds({date,scenario:'running',trains,count:cycles});
   const counts={trip_updates:0,vehicle_positions:0,service_alerts:0};
   server=createServer((req,res)=>{
@@ -177,8 +180,18 @@ async function audit(){
   console.log('SOAK ROW COUNTS '+JSON.stringify({runtime,rows}));
   assert.equal(rows.polls,cycles*3);assert.equal(rows.journeys,trains);assert.equal(rows.stops,trains*stopsPerTrip);assert.ok(rows.evidence>=trains*3);
   assert.ok(samples.length>=100);
+  const closed=Number((await pool.query('SELECT count(*) FROM core.journey WHERE finalized_at IS NOT NULL')).rows[0].count);
+  assert.equal(closed,0,'running workload must remain open throughout the soak');
+  // Compare deterministic semantic materialization, not wall-clock capture
+  // timestamps, generated ids, or sequence allocation order.
+  const semantic=(await pool.query(`SELECT COALESCE(jsonb_agg(jsonb_build_array(j.source_trip_id,j.start_time,s.stop_sequence,
+   s.evidence_status,s.selected_delay_seconds,s.selected_delay_source,s.renfe_arrival_delay_seconds,
+   s.derived_delay_seconds,s.delay_discrepancy_seconds,s.stop_relationship,
+   j.lifecycle_status,j.trip_relationship) ORDER BY j.source_trip_id,j.start_time,s.stop_sequence),'[]'::jsonb)::text AS value
+   FROM core.journey_stop s JOIN core.journey j ON j.service_date=s.service_date AND j.id=s.journey_id`)).rows[0].value;
+  const semanticDigest=createHash('sha256').update(semantic).digest('hex');
   for(const kind of ['canonicalize','close-journeys','aggregate']){assert.equal(maintenance.operations[kind]?.attempts,m.cyclesAttempted,kind+' operation event count');assert.equal(maintenance.operations[kind].failures,0);}
-  const report={runtime,cycles,trains,interval,maintenanceInterval,workerReport:q,maintenanceReport:m,maintenanceOperations:maintenance.operations,rows,
+  const report={runtime,cycles,trains,interval,maintenanceInterval,serviceDate:date,semanticDigest,workerReport:q,maintenanceReport:m,maintenanceOperations:maintenance.operations,rows,
    resources:{worker:summarize(samples,'worker'),maintenance:summarize(samples,'maintenance'),combined:summarize(samples,'total')},elapsedMs:performance.now()-start};
   writeFileSync(join(output,runtime+'.json'),JSON.stringify(report,null,2));writeFileSync(join(output,runtime+'-samples.json'),JSON.stringify(samples));
   console.log('CONCURRENT SOAK OK '+JSON.stringify(report));
@@ -199,9 +212,11 @@ if(role==='check'){
 else if(role==='report'){
  const ts=JSON.parse(readFileSync(join(output,'ts.json'),'utf8')),rust=JSON.parse(readFileSync(join(output,'rust.json'),'utf8'));
  assert.deepEqual(rust.rows,ts.rows,'committed row counts differ');
+ assert.equal(rust.serviceDate,ts.serviceDate,'fixture service dates differ');
+ assert.match(ts.semanticDigest,/^[a-f0-9]{64}$/);assert.equal(rust.semanticDigest,ts.semanticDigest,'canonical stop semantics differ');
  for(const k of ['cycles','trains','interval','maintenanceInterval'])assert.equal(rust[k],ts[k],k);
  for(const k of ['evidenceInserted','evidenceRepeated','matchedMadrid','responseBytes'])assert.equal(rust.workerReport[k],ts.workerReport[k],k);
- const rows=['# Concurrent worker + maintenance resource audit','',ts.cycles+' cycles, '+ts.trains+' trains, '+ts.interval+' ms cadence, independent fresh local PostgreSQL instances. CPU values sampled from /proc are lower bounds; combined peak is measured at the same instant, not the sum of separate peaks. Warm median excludes first 10 seconds.','',
+ const rows=['# Concurrent worker + maintenance resource audit','',ts.cycles+' cycles, '+ts.trains+' trains, '+ts.interval+' ms cadence, independent fresh local PostgreSQL instances. CPU values sampled from /proc are lower bounds; combined peak is measured at the same instant, not the sum of separate peaks. Warm median excludes first 10 seconds. Running fixture uses tomorrow’s service date so wall-clock closure cannot distort the workload. Deterministic canonical stop semantic digest: '+ts.semanticDigest+'.','',
  '| Scope | Metric | TS | Rust | Reduction |','|---|---|---:|---:|---:|'];
  for(const scope of ['worker','maintenance','combined'])for(const [key,label] of [['peakRssMiB','Peak RSS MiB'],['warmMedianRssMiB','Warm median RSS MiB'],['warmMedianPssMiB','Warm median PSS MiB'],['warmFirstMedianRssMiB','Early warm RSS MiB'],['warmLastMedianRssMiB','Late warm RSS MiB'],['cpuMs','Sampled CPU ms']]){
   const a=ts.resources[scope][key],b=rust.resources[scope][key];
