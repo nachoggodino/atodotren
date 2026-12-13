@@ -86,23 +86,50 @@ fn free_bytes(path: &Path) -> io::Result<u64> {
     let stats=unsafe { stats.assume_init() };
     Ok((stats.f_frsize as u64).saturating_mul(stats.f_bavail as u64))
 }
-fn ids(tx: &Transaction<'_>, query: &str) -> Result<Vec<String>> {
-    let mut s=tx.prepare(query)?;
-    let rows=s.query_map([], |r|r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
-    if rows.iter().any(|id|!valid_id(id)){return Err("invalid archive reservation".into());}
-    Ok(rows)
+// Page through reservations with a stable keyset, never an unbounded Vec.
+// Mutations occur after the read statement is dropped; writers share BEGIN IMMEDIATE.
+fn pages(tx:&Transaction<'_>,table:&str,mut visit:impl FnMut(&str)->Result<()>)->Result<()>{
+    let query=match table{
+        "allocating"=>"SELECT id FROM allocating WHERE id>? ORDER BY id LIMIT 256",
+        "reservations"=>"SELECT id FROM reservations WHERE id>? ORDER BY id LIMIT 256",
+        _=>return Err("invalid quota table".into()),
+    };
+    let mut last=String::new();
+    loop{
+        let rows={
+            let mut s=tx.prepare(query)?;
+            let rows=s.query_map([&last],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+            rows
+        };
+        if rows.is_empty(){break}
+        for id in &rows{
+            if !valid_id(id){return Err("invalid archive reservation".into())}
+            visit(id)?;
+        }
+        last=rows.last().unwrap().clone();
+        if rows.len()<256{break}
+    }
+    // Empty IDs are not valid but are excluded by the initial keyset boundary.
+    let bad:i64=tx.query_row(match table{
+        "allocating"=>"SELECT count(*) FROM allocating WHERE id<= ''",
+        _=>"SELECT count(*) FROM reservations WHERE id<= ''",
+    },[],|r|r.get(0))?;
+    if bad!=0{return Err("invalid archive reservation".into())}
+    Ok(())
 }
 fn reconcile(tx: &Transaction<'_>, staging:&Path, ready:&Path, now:i64)->Result<()> {
     let checked:Option<i64>=tx.query_row("SELECT checked_at FROM reconcile_state WHERE id=1",[],|r|r.get(0)).optional()?;
     if checked.is_some_and(|at|now>=at&&now-at<60_000){return Ok(())}
-    for id in ids(tx,"SELECT id FROM allocating")?{
-        if ready.join(&id).try_exists()? {tx.execute("DELETE FROM allocating WHERE id=?",[&id])?;}
-    }
-    for id in ids(tx,"SELECT id FROM reservations")?{
-        if !staging.join(&id).try_exists()?&&!ready.join(&id).try_exists()?{
-            tx.execute("DELETE FROM reservations WHERE id=?",[&id])?;
+    pages(tx,"allocating",|id|{
+        if ready.join(id).try_exists()? {tx.execute("DELETE FROM allocating WHERE id=?",[id])?;}
+        Ok(())
+    })?;
+    pages(tx,"reservations",|id|{
+        if !staging.join(id).try_exists()?&&!ready.join(id).try_exists()?{
+            tx.execute("DELETE FROM reservations WHERE id=?",[id])?;
         }
-    }
+        Ok(())
+    })?;
     tx.execute("INSERT OR REPLACE INTO reconcile_state SELECT 1,?,coalesce(sum(bytes),0) FROM reservations",[now])?;
     Ok(())
 }

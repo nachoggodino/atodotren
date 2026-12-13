@@ -52,6 +52,11 @@ jobs:
           bash experiments/rust-worker/soak.sh ts
           bash experiments/rust-worker/soak.sh rust
           node experiments/rust-worker/soak.mjs report
+      - name: Measure native archive overhead and validate all original payloads
+        if: matrix.runner == 'ubuntu-24.04-arm' && matrix.scenario == 'baseline'
+        run: |
+          bash experiments/rust-worker/soak.sh rust-archive
+          SOAK_COMPARE_ARCHIVE=true node experiments/rust-worker/soak.mjs report
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

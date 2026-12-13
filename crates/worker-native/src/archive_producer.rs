@@ -36,13 +36,18 @@ struct Queue{items:VecDeque<Capture>,count:usize,bytes:usize,closed:bool}
 struct Shared{
  q:Mutex<Queue>,wake:Condvar,abort:AtomicBool,
  accepted:AtomicU64,committed:AtomicU64,rejected:AtomicU64,
- peak_bytes:AtomicU64,peak_count:AtomicU64,last_rejection:AtomicU64,
+ peak_bytes:AtomicU64,peak_count:AtomicU64,last_rejection:AtomicU64, faults:AtomicU64,
 }
 impl Shared{
  fn reject(&self){
   let n=self.rejected.fetch_add(1,Ordering::Relaxed)+1;
-  self.last_rejection.store(Utc::now().timestamp_millis().max(1) as u64,Ordering::Relaxed);
+  self.last_rejection.fetch_max(Utc::now().timestamp_millis().max(1) as u64,Ordering::Relaxed);
   if n==1||n.is_power_of_two(){eprintln!("{}",json!({"event":"archive.capture.rejected","count":n}));}
+ }
+ fn fault(&self){
+  let n=self.faults.fetch_add(1,Ordering::Relaxed)+1;
+  self.last_rejection.fetch_max(Utc::now().timestamp_millis().max(1) as u64,Ordering::Relaxed);
+  if n==1||n.is_power_of_two(){eprintln!("{}",json!({"event":"archive.producer.unavailable","count":n}));}
  }
  fn complete(&self,size:usize,success:bool){
   if success{self.committed.fetch_add(1,Ordering::Relaxed);}else{self.reject();}
@@ -52,7 +57,7 @@ impl Shared{
  fn stats(&self)->Value{
   let q=self.q.lock().unwrap();
   json!({"accepted":self.accepted.load(Ordering::Relaxed),"committed":self.committed.load(Ordering::Relaxed),
-   "rejected":self.rejected.load(Ordering::Relaxed),"pending":q.count,"peakBytes":self.peak_bytes.load(Ordering::Relaxed),
+   "rejected":self.rejected.load(Ordering::Relaxed),"faults":self.faults.load(Ordering::Relaxed),"pending":q.count,"peakBytes":self.peak_bytes.load(Ordering::Relaxed),
    "peakCount":self.peak_count.load(Ordering::Relaxed)})
  }
 }
@@ -72,7 +77,7 @@ impl Producer{
   }
   // Body copies occur only after admission. The cap includes the in-flight
   // request until its durable acknowledgement or rejection.
-  q.items.push_back(Capture{header:json!({"op":"capture","kind":kind,"url":url,"observedAt":attempt.observed_at,
+  q.items.push_back(Capture{header:json!({"op":"capture","kind":kind,"url":url,"observedAt":attempt.observed_at.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
     "attempt":attempt.number,"httpStatus":attempt.status,"error":attempt.error,"bodyLength":attempt.body.map(|b|b.len())}),
    body:attempt.body.map(<[u8]>::to_vec)});
   q.count+=1;q.bytes+=size;
@@ -183,7 +188,7 @@ fn supervise(shared:Arc<Shared>,options:Options,intervals:Value,started:i64){
   if pipe.is_none()&&Instant::now()>=next_retry{
    match Pipe::spawn().and_then(|mut p|if p.request(&init,None,&shared.abort)?{Ok(p)}else{Err("archive spool unavailable".into())}){
     Ok(p)=>{pipe=Some(p);last_recovery=Some(Instant::now());},
-    Err(_)=>{shared.reject();next_retry=Instant::now()+RESTART;}
+    Err(_)=>{shared.fault();next_retry=Instant::now()+RESTART;}
    }
   }
   let pending_rejection=shared.last_rejection.load(Ordering::Relaxed);
@@ -200,8 +205,8 @@ fn supervise(shared:Arc<Shared>,options:Options,intervals:Value,started:i64){
    if !closed&&last_recovery.is_none_or(|t|t.elapsed()>=Duration::from_secs(300)){
     match p.request(&json!({"op":"recover"}),None,&shared.abort){
      Ok(true)=>last_recovery=Some(Instant::now()),
-     Ok(false)=>{shared.reject();last_recovery=Some(Instant::now());},
-     Err(_)=>{shared.reject();pipe=None;next_retry=Instant::now()+RESTART;}
+     Ok(false)=>{shared.fault();last_recovery=Some(Instant::now());},
+     Err(_)=>{shared.fault();pipe=None;next_retry=Instant::now()+RESTART;}
     }
    }
   }
@@ -221,7 +226,7 @@ fn supervise(shared:Arc<Shared>,options:Options,intervals:Value,started:i64){
    continue
   }
   let q=shared.q.lock().unwrap();
-  let _=shared.wake.wait_timeout(q,Duration::from_millis(100)).unwrap();
+  drop(shared.wake.wait_timeout(q,Duration::from_millis(100)).unwrap());
  }
  // Any still queued captures are explicit losses, not hidden successes.
  let dropped={

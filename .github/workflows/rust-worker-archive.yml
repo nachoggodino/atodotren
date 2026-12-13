@@ -1,9 +1,10 @@
 name: Native archive compatibility (PR 40)
 on:
   push:
-    branches: [experiment/rust-worker]
+    branches: [experiment/rust-worker, main]
     paths:
       - 'crates/worker-native/src/archive_spool.rs'
+      - 'crates/worker-native/src/archive_producer.rs'
       - 'crates/worker-native/src/audit/archive.rs'
       - 'crates/worker-native/src/acquire.rs'
       - 'crates/worker-native/Cargo.lock'
@@ -38,7 +39,7 @@ jobs:
           cache: npm
           cache-dependency-path: archive-reference/package-lock.json
       - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
-      - run: cargo test --locked --manifest-path crates/worker-native/Cargo.toml archive_spool::tests
+      - run: cargo test --locked --manifest-path crates/worker-native/Cargo.toml archive_
       - name: Build unchanged PR 40 reference
         working-directory: archive-reference
         run: |

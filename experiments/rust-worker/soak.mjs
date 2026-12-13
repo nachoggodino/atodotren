@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import { spawn,spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
-import { mkdtemp,rm } from 'node:fs/promises';
+import { mkdirSync,writeFileSync,readFileSync,appendFileSync,readdirSync } from 'node:fs';
+import { mkdtemp,rm,readdir,readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -64,6 +64,31 @@ function proc(pid,pss){
   return {rssMiB:rss,pssMiB:proportional,cpuMs:(Number(f[11])+Number(f[12]))*1000/clockTicks};
  }catch{return null;}
 }
+// Count all worker descendants (including a child spawned from a Rust
+// thread rather than the process leader). CPU retains sampled exited PIDs.
+function treeSample(pid,pss,cpuSeen){
+ const root=proc(pid,pss);
+ if(!root)return null;
+ const visited=new Set([pid]),todo=[pid],metrics=[root];
+ cpuSeen.set(pid,Math.max(cpuSeen.get(pid)??0,root.cpuMs));
+ while(todo.length){
+  const parent=todo.pop();
+  try{
+   for(const t of readdirSync('/proc/'+parent+'/task')){
+    try{
+     for(const raw of readFileSync('/proc/'+parent+'/task/'+t+'/children','utf8').trim().split(/\s+/)){
+      if(!/^\d+$/.test(raw))continue;
+      const child=Number(raw);if(visited.has(child))continue;
+      visited.add(child);todo.push(child);
+      const m=proc(child,pss);if(m){metrics.push(m);cpuSeen.set(child,Math.max(cpuSeen.get(child)??0,m.cpuMs));}
+     }
+    }catch{}
+   }
+  }catch{}
+ }
+ return {rssMiB:metrics.reduce((a,x)=>a+x.rssMiB,0),pssMiB:metrics.every(x=>x.pssMiB!==null)?metrics.reduce((a,x)=>a+x.pssMiB,0):null,
+  cpuMs:[...cpuSeen.values()].reduce((a,b)=>a+b,0),descendants:metrics.length-1};
+}
 function launch(command,args,env){
  const child=spawn(command,args,{env});let stdout='',stderr='',exited=false,partial='';const operations={};
  const observe=e=>{if(!['canonicalize','close-journeys','aggregate','finalize','pilot-retention'].includes(e.kind)||!Number.isFinite(e.durationMs)||e.durationMs<0)return;
@@ -94,7 +119,8 @@ function summarize(samples,k){
  return {sampleCount:xs.length,warmFirstMedianRssMiB:median(first.map(x=>x.rssMiB)),warmLastMedianRssMiB:median(last.map(x=>x.rssMiB)),peakRssMiB:Math.max(...xs.map(x=>x.rssMiB)),warmMedianRssMiB:median(warm.map(x=>x.rssMiB)),warmMedianPssMiB:median(warm.map(x=>x.pssMiB).filter(x=>x!==null)),cpuMs:Math.max(...xs.map(x=>x.cpuMs))};
 }
 async function audit(){
- assert.ok(['ts','rust'].includes(runtime));
+ assert.ok(['ts','rust','rust-archive'].includes(runtime));
+ const archiveEnabled=runtime==='rust-archive';
  mkdirSync(output,{recursive:true});
  const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'native-soak-'));
  let server,worker,maintenance,timer;
@@ -123,13 +149,14 @@ async function audit(){
    GTFS_RT_TRIP_UPDATES_ENABLED:'true',GTFS_RT_VEHICLE_POSITIONS_ENABLED:'true',GTFS_RT_SERVICE_ALERTS_ENABLED:'true',
    GTFS_RT_TRIP_UPDATES_URL:endpoints[0].url,GTFS_RT_VEHICLE_POSITIONS_URL:endpoints[1].url,GTFS_RT_SERVICE_ALERTS_URL:endpoints[2].url,
    GTFS_RT_CYCLE_INTERVAL_MS:String(interval),GTFS_RT_ALERT_INTERVAL_MS:'1',GTFS_RT_REQUEST_TIMEOUT_MS:'5000',SQLITE_SPOOL_PATH:spool,SQLITE_SPOOL_MAX_BYTES:'67108864',HEARTBEAT_URL:'',SMTP_HOST:'',TELEGRAM_BOT_TOKEN:'',TELEGRAM_CHAT_ID:'',
-   MAINTENANCE_INTERVAL_MS:String(maintenanceInterval),MAINTENANCE_FINALIZE_AFTER:after,MAINTENANCE_FINALIZE_BEFORE:before,MAINTENANCE_PILOT_RETENTION:'false'};
+   MAINTENANCE_INTERVAL_MS:String(maintenanceInterval),MAINTENANCE_FINALIZE_AFTER:after,MAINTENANCE_FINALIZE_BEFORE:before,MAINTENANCE_PILOT_RETENTION:'false',ARCHIVE_SPOOL_PATH:archiveEnabled?join(dir,'archive'):'',ARCHIVE_SPOOL_MIN_FREE_BYTES:'0',ARCHIVE_SPOOL_MAX_BYTES:'536870912'};
   const start=performance.now(),samples=[];
-  worker=runtime==='rust'?launch(binary,['ingest'],{...env,ATODOTREN_AUDIT_CYCLES:String(cycles)}):launch(process.execPath,[process.argv[1],'child','worker',file],env);
-  maintenance=runtime==='rust'?launch(binary,['maintain'],env):launch(process.execPath,[process.argv[1],'child','maintenance',file],env);
+  worker=runtime.startsWith('rust')?launch(binary,['ingest'],{...env,ATODOTREN_AUDIT_CYCLES:String(cycles)}):launch(process.execPath,[process.argv[1],'child','worker',file],env);
+  maintenance=runtime.startsWith('rust')?launch(binary,['maintain'],env):launch(process.execPath,[process.argv[1],'child','maintenance',file],env);
+  const workerCpu=new Map();
   timer=setInterval(()=>{
    const elapsedMs=performance.now()-start,pss=samples.length%10===0;
-   const w=proc(worker.child.pid,pss),m=proc(maintenance.child.pid,pss);
+   const w=treeSample(worker.child.pid,pss,workerCpu),m=proc(maintenance.child.pid,pss);
    const total=w&&m?{rssMiB:w.rssMiB+m.rssMiB,pssMiB:w.pssMiB!==null&&m.pssMiB!==null?w.pssMiB+m.pssMiB:null,cpuMs:w.cpuMs+m.cpuMs}:null;
    samples.push({elapsedMs,worker:w,maintenance:m,total});
   },100);
@@ -174,6 +201,22 @@ async function audit(){
   assert.deepEqual(counts,{trip_updates:cycles,vehicle_positions:cycles,service_alerts:cycles});
   assert.equal(q.postgresPersistedFeeds,cycles*3);assert.equal(q.matchedMadrid,cycles*trains*2);
   assert.equal(q.unmatched,0);assert.equal(q.invalid,0);assert.equal(w.spoolPending,0);assert.equal(w.spoolDropped,0);
+  if(archiveEnabled){
+   const a=q.archive;assert.equal(a.accepted,cycles*3);assert.equal(a.committed,cycles*3);assert.equal(a.rejected,0);assert.equal(a.pending,0);
+   assert.ok(samples.some(s=>s.worker?.descendants>=1),'archive process not sampled');
+   const path=join(dir,'archive','ready');
+   const seen=new Map(),expected=new Map(),add=(map,k)=>map.set(k,(map.get(k)??0)+1);
+   for(const feed of workload.feeds)for(const kind of Object.keys(counts)){
+    add(expected,kind.replaceAll('_','-')+':'+createHash('sha256').update(feed[kind]).digest('hex'));
+   }
+   for(const id of await readdir(path)){
+    const meta=JSON.parse(await readFile(join(path,id,'metadata.json'),'utf8'));
+    const bytes=await readFile(join(path,id,'payload.bin'));
+    assert.equal(meta.outcome,'success');assert.equal(meta.payloadBytes,bytes.length);assert.equal(meta.sha256,createHash('sha256').update(bytes).digest('hex'));
+    add(seen,meta.source+':'+meta.sha256);
+   }
+   assert.deepEqual(seen,expected,'original archive feed hashes differ');
+  }
   assert.ok(m.cyclesAttempted>=2);assert.equal(m.operationFailures,0,JSON.stringify(m));
   assert.equal(m.stoppedBySignal,true);
   const rows=(await pool.query("SELECT (SELECT count(*)::int FROM ingest.poll_run) AS polls,(SELECT count(*)::int FROM ingest.stop_evidence) AS evidence,(SELECT count(*)::int FROM core.journey) AS journeys,(SELECT count(*)::int FROM core.journey_stop) AS stops")).rows[0];
@@ -216,13 +259,13 @@ if(role==='check'){
  const r=spawnSync(binary,['--version'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);console.log('AUDIT HARNESS IMPORTS AND NATIVE BINARY OK');
 }else if(role==='child')await tsChild(JSON.parse(readFileSync(process.argv[4],'utf8')),runtime);
 else if(role==='report'){
- const ts=JSON.parse(readFileSync(join(output,'ts.json'),'utf8')),rust=JSON.parse(readFileSync(join(output,'rust.json'),'utf8'));
+ const ts=JSON.parse(readFileSync(join(output,'ts.json'),'utf8')),rust=JSON.parse(readFileSync(join(output,process.env.SOAK_COMPARE_ARCHIVE==='true'?'rust-archive.json':'rust.json'),'utf8'));
  assert.deepEqual(rust.rows,ts.rows,'committed row counts differ');
  assert.equal(rust.serviceDate,ts.serviceDate,'fixture service dates differ');
  assert.match(ts.semanticDigest,/^[a-f0-9]{64}$/);assert.equal(rust.semanticDigest,ts.semanticDigest,'canonical stop semantics differ');
  for(const k of ['cycles','trains','interval','maintenanceInterval'])assert.equal(rust[k],ts[k],k);
  for(const k of ['evidenceInserted','evidenceRepeated','matchedMadrid','responseBytes'])assert.equal(rust.workerReport[k],ts.workerReport[k],k);
- const rows=['# Concurrent worker + maintenance resource audit','',ts.cycles+' cycles, '+ts.trains+' trains, '+ts.interval+' ms cadence, independent fresh local PostgreSQL instances. CPU values sampled from /proc are lower bounds; combined peak is measured at the same instant, not the sum of separate peaks. Warm median excludes first 10 seconds. Running fixture uses tomorrow’s service date so wall-clock closure cannot distort the workload. Deterministic canonical stop semantic digest: '+ts.semanticDigest+'.','',
+ const rows=['# Concurrent worker + maintenance resource audit'+(rust.runtime==='rust-archive'?' (native archive enabled; TS archive disabled)':''),'',ts.cycles+' cycles, '+ts.trains+' trains, '+ts.interval+' ms cadence, independent fresh local PostgreSQL instances. CPU values sampled from /proc are lower bounds; combined peak is measured at the same instant, not the sum of separate peaks. Warm median excludes first 10 seconds. Running fixture uses tomorrow’s service date so wall-clock closure cannot distort the workload. Deterministic canonical stop semantic digest: '+ts.semanticDigest+'.','',
  '| Scope | Metric | TS | Rust | Reduction |','|---|---|---:|---:|---:|'];
  for(const scope of ['worker','maintenance','combined'])for(const [key,label] of [['peakRssMiB','Peak RSS MiB'],['warmMedianRssMiB','Warm median RSS MiB'],['warmMedianPssMiB','Warm median PSS MiB'],['warmFirstMedianRssMiB','Early warm RSS MiB'],['warmLastMedianRssMiB','Late warm RSS MiB'],['cpuMs','Sampled CPU ms']]){
   const a=ts.resources[scope][key],b=rust.resources[scope][key];
@@ -237,6 +280,16 @@ else if(role==='report'){
   for(const k of new Set([...Object.keys(x),...Object.keys(y)]))rows.push('| '+[kind,k,x[k]?.toFixed(2)??'n/a',y[k]?.toFixed(2)??'n/a'].join(' | ')+' |');
  }
  rows.push('', 'Operation counts may differ due to concurrent evidence arriving between canonicalization cycles. Wall time includes database I/O and waits; it is not process CPU.');
- const md=rows.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);console.log(md);
+ if(rust.runtime==='rust-archive'){
+  const base=JSON.parse(readFileSync(join(output,'rust.json'),'utf8'));
+  assert.equal(base.semanticDigest,rust.semanticDigest);assert.deepEqual(base.rows,rust.rows);
+  rows.push('','## Native archive overhead (worker process tree + maintenance, uploader excluded)','',
+   '| Metric | Native without archive | Native with archive | Difference |','|---|---:|---:|---:|');
+  for(const key of ['peakRssMiB','warmMedianRssMiB','warmMedianPssMiB','cpuMs']){
+   const x=base.resources.combined[key],y=rust.resources.combined[key];
+   rows.push('| '+[key,x?.toFixed(2)??'n/a',y?.toFixed(2)??'n/a',x!==null&&y!==null?(y-x).toFixed(2):'n/a'].join(' | ')+' |');
+  }
+ }
+ const md=rows.join('\n')+'\n';writeFileSync(join(output,rust.runtime==='rust-archive'?'archive-report.md':'report.md'),md);console.log(md);
  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
 }else await audit();

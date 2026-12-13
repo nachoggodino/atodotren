@@ -5,7 +5,8 @@ import { createServer } from 'node:http';
 import { createServer as tcpServer,connect } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
-import { mkdtemp,rm } from 'node:fs/promises';
+import { mkdtemp,rm,readFile,readdir,mkdir,writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
@@ -153,6 +154,116 @@ async function serviceCandidate(pool,dir,workload){
  }finally{if(child&&child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
 
+// Exercise the actual service and local archive child, not an audit-only writer.
+async function archiveCandidate(pool,dir,workload){
+ const raw=Buffer.from(workload.feeds[0].trip_updates),malformed=Buffer.from([255,255,255]);
+ let requests=0,mode='edge',pid,child;
+ const server=createServer((req,res)=>{
+  requests++;
+  if(mode==='edge'){
+   if(requests===1){res.writeHead(503).end();return}
+   if(requests===3){res.writeHead(200).end(malformed);return}
+   if(requests===4){res.writeHead(200,{'Content-Length':33554433}).end();return}
+  }
+  res.writeHead(200,{'Content-Type':'application/x-protobuf'}).end(raw);
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const env={...process.env,ATODOTREN_NATIVE_EXPERIMENT:'true',ATODOTREN_NATIVE_PRODUCTION:'false',
+  DATABASE_URL:process.env.TEST_WORKER_DATABASE_URL,DATABASE_SSL_MODE:'disable',DATABASE_CA_CERT_PATH:'',
+  GTFS_RT_TRIP_UPDATES_ENABLED:'true',GTFS_RT_TRIP_UPDATES_URL:'http://127.0.0.1:'+server.address().port+'/trips?secret=fixture',
+  GTFS_RT_VEHICLE_POSITIONS_ENABLED:'false',GTFS_RT_SERVICE_ALERTS_ENABLED:'false',GTFS_RT_CYCLE_INTERVAL_MS:'100',
+  SQLITE_SPOOL_MAX_BYTES:'67108864',HEARTBEAT_URL:'',SMTP_HOST:'',TELEGRAM_BOT_TOKEN:'',TELEGRAM_CHAT_ID:'',
+  ARCHIVE_SPOOL_MIN_FREE_BYTES:'0',ARCHIVE_SPOOL_MAX_BYTES:'67108864'};
+ function launch(name,cycles,overrides={}){
+  const archive=join(dir,'archive-'+name);
+  child=spawn(binary,['ingest'],{env:{...env,SQLITE_SPOOL_PATH:join(dir,'archive-'+name+'.sqlite'),ARCHIVE_SPOOL_PATH:archive,ATODOTREN_AUDIT_CYCLES:String(cycles),...overrides}});
+  let out='',err='';
+  child.stdout.on('data',d=>out+=d);child.stderr.on('data',d=>err+=d);
+  const done=new Promise((resolve,reject)=>{
+   child.on('error',reject);child.on('close',(code,signal)=>code===0?resolve(JSON.parse(out)):reject(Error('archive runtime '+code+' '+signal+' '+err)));
+  });
+  done.catch(()=>{});
+  const kill=setTimeout(()=>{if(child&&child.exitCode===null)child.kill('SIGKILL');},45000);kill.unref();
+  done.finally(()=>clearTimeout(kill)).catch(()=>{});
+  return {archive,done};
+ }
+ async function waitFor(fn,timeout=10000){
+  const until=performance.now()+timeout;
+  do{const result=await fn();if(result)return result;await sleep(25);}while(performance.now()<until);
+  throw Error('archive test timed out');
+ }
+ async function metadata(path){
+  const ids=await readdir(join(path,'ready'));
+  return Promise.all(ids.map(async id=>({id,...JSON.parse(await readFile(join(path,'ready',id,'metadata.json'),'utf8'))})));
+ }
+ async function children(parent){
+  try{
+   const tasks=await readdir('/proc/'+parent+'/task');
+   const pids=new Set();
+   for(const t of tasks){try{for(const n of (await readFile('/proc/'+parent+'/task/'+t+'/children','utf8')).trim().split(/\s+/))if(/^\d+$/.test(n))pids.add(Number(n));}catch{}}
+   for(const n of pids){try{if((await readFile('/proc/'+n+'/cmdline','utf8')).includes('archive-producer'))return n;}catch{}}
+  }catch{}
+  return null;
+ }
+ try{
+  const edge=launch('edge',4);
+  const result=await edge.done;child=undefined;
+  assert.equal(requests,5);
+  assert.equal(result.report.postgresPersistedFeeds,4);
+  assert.equal(result.report.archive.committed,5,JSON.stringify(result));
+  assert.equal(result.report.archive.rejected,0);
+  assert.equal(result.report.archive.pending,0);
+  const entries=await metadata(edge.archive);
+  assert.equal(entries.length,5);
+  assert.deepEqual(entries.map(m=>[m.outcome,m.attempt,m.httpStatus]).sort(),[
+    ['http-error',1,503],['success',2,200],['success',1,200],['too-large',1,200],['success',1,200],
+  ].sort());
+  assert.ok(entries.every(m=>!m.url.includes('?')));
+  const payloads=[];
+  for(const m of entries.filter(m=>m.sha256!==null)){
+   const body=await readFile(join(edge.archive,'ready',m.id,'payload.bin'));
+   assert.equal(createHash('sha256').update(body).digest('hex'),m.sha256);
+   payloads.push(body.toString('hex'));
+  }
+  assert.deepEqual(payloads.sort(),[raw,raw,malformed].map(b=>b.toString('hex')).sort());
+  const status=JSON.parse(await readFile(join(edge.archive,'producer.json'),'utf8'));
+  assert.ok(status.committed.trip_updates>=status.startedAtMs);
+  // A deliberately stalled archive process must not block live PostgreSQL.
+  mode='blocked';requests=0;
+  const blocked=launch('blocked',32,{GTFS_RT_CYCLE_INTERVAL_MS:'200',DATABASE_SECRET_FIXTURE:'must-not-cross-child'});
+  pid=await waitFor(()=>children(child.pid));
+  const childEnv=(await readFile('/proc/'+pid+'/environ','utf8')).split('\0').filter(Boolean);
+  assert.deepEqual(childEnv,['ATODOTREN_ARCHIVE_CHILD=1']);
+  await waitFor(async()=>{try{return (await metadata(blocked.archive)).length>0}catch{return false}});
+  process.kill(pid,'SIGSTOP');
+  const before=requests;
+  await waitFor(()=>requests>=before+12);
+  process.kill(pid,'SIGCONT');pid=undefined;
+  const drained=await blocked.done;child=undefined;
+  const a=drained.report.archive;
+  assert.equal(drained.report.successfulCycles,32,JSON.stringify(drained));
+  assert.equal(drained.report.postgresPersistedFeeds,32);
+  assert.equal(requests,32);assert.ok(a.rejected>0,JSON.stringify(a));assert.equal(a.pending,0);
+  assert.ok(a.peakCount<=8&&a.peakBytes<=64*1024*1024);
+  assert.equal(a.committed+a.rejected,32,JSON.stringify(a));
+  assert.equal((await metadata(blocked.archive)).length,a.committed);
+  assert.equal(JSON.parse(await readFile(join(blocked.archive,'capture-last-rejected.json'),'utf8')).code,'capture-rejected');
+  // A quota rejection is not an ingestion failure.
+  requests=0;mode='quota';
+  const quota=launch('quota',3,{ARCHIVE_SPOOL_MAX_BYTES:'16384'});
+  const full=await quota.done;child=undefined;
+  assert.equal(full.report.successfulCycles,3);
+  assert.equal(full.report.archive.committed,0);assert.equal(full.report.archive.rejected,3);
+  assert.equal(requests,3);
+  assert.equal(JSON.parse(await readFile(join(quota.archive,'capture-last-rejected.json'),'utf8')).code,'capture-rejected');
+  console.log('NATIVE ARCHIVE LIVE SERVICE OK '+JSON.stringify({edge:result.report.archive,blocked:a,quota:full.report.archive}));
+  return {edge:result.report.archive,blocked:a,quota:full.report.archive};
+ }finally{
+  if(pid)try{process.kill(pid,'SIGCONT')}catch{}
+  if(child&&child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');
+  server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+ }
+}
 async function report(){
  mkdirSync(output,{recursive:true});
  const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-loop-'));
@@ -208,8 +319,9 @@ async function report(){
   const lifecycle=await outageAndSignal(pool,dir,workload);
   const service=await serviceCandidate(pool,dir,workload);
   const activeHttp=await activeHttpShutdown(pool,dir);
+  const archive=await archiveCandidate(pool,dir,workload);
   const incidents=await incidentsBenchmark(pool,output);
-  const metrics={...result,lifecycle,service,activeHttp,incidents:incidents.result.observations.length,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
+  const metrics={...result,lifecycle,service,activeHttp,archive,incidents:incidents.result.observations.length,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
   const md=['# Native local HTTP polling loop','',JSON.stringify(metrics,null,2)].join('\n')+'\n';
   writeFileSync(join(output,'report.json'),JSON.stringify(metrics,null,2));writeFileSync(join(output,'report.md'),md);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
