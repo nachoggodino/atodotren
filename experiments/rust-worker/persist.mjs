@@ -7,7 +7,7 @@ import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { gunzipSync } from 'node:zlib';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
-import { decodeFeed,normalizeFeed,loadStaticMatchIndex,persistBatch,checksum,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
+import { decodeFeed,normalizeFeed,loadStaticMatchIndex,persistBatch,checksum,OutageSpool,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
 const output=resolve('rust-persist-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
 const [mode,path]=process.argv.slice(2);
 const snapshots={
@@ -90,6 +90,36 @@ async function makeFixture(pool,date,n){
   envelopes.push({...fresh,poll:{...fresh.poll,responseBytes:-1},expectError:true},fresh);
   return {envelopes};
 }
+async function verifyCommittedReplay(pool,date){
+  const spoolPath=join(output,'commit-gap.sqlite'),control=join(output,'commit-gap.json');
+  const workload=prepareFeeds({date,scenario:'running',trains:12,count:1});
+  // Use recent capture times even when CI starts late in the UTC day.
+  const env=await envelope(pool,'trip_updates',workload.feeds[0].trip_updates,date);
+  const spool=new OutageSpool(spoolPath,64*1024*1024);
+  try{assert.equal(spool.enqueue(env).stored,true);}finally{spool.close();}
+  function drain(stopAfterCommit){
+    writeFileSync(control,JSON.stringify({stopAfterCommit}));
+    const r=spawnSync(binary,['committed-replay',control,'1',spoolPath],{encoding:'utf8',timeout:120000});
+    assert.equal(r.status,0,r.error?.message??r.stderr);
+    return JSON.parse(r.stdout).result;
+  }
+  async function snapshot(){
+    const result={};
+    for(const k of ['evidence','state','polls','payloads'])result[k]=JSON.parse(Object.values((await pool.query(snapshots[k])).rows[0])[0]);
+    return result;
+  }
+  const first=drain(true);
+  assert.deepEqual(first,{replayed:0,pending:1,dropped:0});
+  const committed=await snapshot();
+  assert.ok(committed.evidence.length>0);assert.equal(committed.polls.length,1);
+  // A fresh Rust process sees the outstanding item and safely replays it.
+  const second=drain(false);
+  assert.deepEqual(second,{replayed:1,pending:0,dropped:0});
+  assert.deepEqual(await snapshot(),committed);
+  const third=new OutageSpool(spoolPath,64*1024*1024);
+  try{assert.equal(third.stats().pendingCount,0);}finally{third.close();}
+  console.log('ACTUAL COMMIT / ACK GAP PARITY OK');
+}
 async function report(){
   mkdirSync(output,{recursive:true});
   const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-persist-'));
@@ -116,6 +146,7 @@ async function report(){
     const lines=['# Native full poll persistence','','| Trains | Runtime | CPU ms | Peak RSS MiB | Work ms | Gzip bytes |','|---:|---|---:|---:|---:|---:|'];
     for(const n of [12,120])for(const v of ['ts','rust']){const xs=data.filter(x=>x.n===n&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];lines.push('| '+[n,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2),med('compressedBytes')].join(' | ')+' |');}
     const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
+    await verifyCommittedReplay(pool,date);
   }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
 if(mode==='child'){
