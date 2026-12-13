@@ -7,6 +7,7 @@ mod evidence_writer;
 mod replay;
 mod decoder;
 mod matching;
+mod normalizer;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -40,6 +41,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     let started=Instant::now();
     let mut result=Value::Null;
     match a[1].as_str() {
+        "normalize"=>for _ in 0..repeat {result=normalizer::run(&fixture,&a[2])?;std::hint::black_box(&result);},
         "match-full"=>for _ in 0..repeat {result=matching::run(&fixture)?;std::hint::black_box(&result);},
         "decode"=>for _ in 0..repeat {result=decoder::run(&fixture,&a[2])?;std::hint::black_box(&result);},
         "pipeline"=>for _ in 0..repeat {result=pipeline::run(&fixture,&a[2])?; std::hint::black_box(&result);},

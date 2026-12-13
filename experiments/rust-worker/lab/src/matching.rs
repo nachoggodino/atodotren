@@ -7,7 +7,7 @@ use serde_json::{Value,json};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
-pub struct Fixture{candidates:Vec<Candidate>,#[serde(default)] incomplete_lookup_keys:HashSet<String>,#[serde(default)] known_national_trip_ids:HashSet<String>,queries:Vec<Query>,#[serde(default)] instants:Vec<(String,i64)>}
+pub struct Fixture{candidates:Vec<Candidate>,#[serde(default)] incomplete_lookup_keys:HashSet<String>,#[serde(default)] known_national_trip_ids:HashSet<String>,#[serde(default)] queries:Vec<Query>,#[serde(default)] instants:Vec<(String,i64)>}
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
 pub struct Candidate{fixture_id:String,version_position:Version,trip_id:String,route_id:String,first_time_seconds:Option<i64>,service_dates:Option<Vec<String>>,stops:Vec<Stop>}
@@ -30,7 +30,7 @@ struct Query{descriptor:Descriptor,#[serde(default)]stops:Vec<Hint>,fallback_ins
 #[serde(rename_all="camelCase")]
 struct Matched<'a>{disposition:&'static str,#[serde(skip_serializing_if="Option::is_none")]candidate:Option<&'a str>,#[serde(skip_serializing_if="Option::is_none")]inferred_service_date:Option<&'a str>}
 struct VersionMatch<'a>{result:Matched<'a>,distance:Option<i64>}
-type Cache=HashMap<(String,i64),i64>;
+pub(crate) type Cache=HashMap<(String,i64),i64>;
 fn parse_time(s:&str)->Option<i64>{
  let parts:Vec<_>=s.split(':').collect();
  if parts.len()!=3||!(1..=2).contains(&parts[0].len())||parts[1].len()!=2||parts[2].len()!=2||!parts.iter().all(|p|p.bytes().all(|c|c.is_ascii_digit())){return None}
@@ -90,9 +90,9 @@ fn temporal<'a>(c:&'a Candidate,q:&Query,cache:&mut Cache)->Result<Option<(Optio
  if distance>64800||scores.get(1).is_some_and(|s|s.0==distance){return Ok(None)}
  Ok(Some((Some(distance),Some(day))))
 }
-struct Index<'a>{f:&'a Fixture,exact:HashMap<&'a str,Vec<usize>>,fallback:HashMap<(&'a str,i64),Vec<usize>>}
+pub(crate) struct Index<'a>{f:&'a Fixture,exact:HashMap<&'a str,Vec<usize>>,fallback:HashMap<(&'a str,i64),Vec<usize>>}
 impl<'a> Index<'a>{
- fn new(f:&'a Fixture)->Self{
+ pub(crate) fn new(f:&'a Fixture)->Self{
   let(mut exact,mut fallback):(HashMap<&str,Vec<usize>>,HashMap<(&str,i64),Vec<usize>>)= (HashMap::new(),HashMap::new());
   for(i,c)in f.candidates.iter().enumerate(){exact.entry(&c.trip_id).or_default().push(i);if let Some(s)=c.first_time_seconds{fallback.entry((&c.route_id,s)).or_default().push(i);}}
   Self{f,exact,fallback}
@@ -142,4 +142,12 @@ pub fn run(f:&Value)->Result<Value>{
  for q in &f.queries{matches.push(idx.matching(q,&mut cache)?);}
  let instants=f.instants.iter().map(|(d,s)|service_instant(d,*s,&mut cache)).collect::<Result<Vec<_>>>()?;
  Ok(json!({"matches":matches,"instants":instants}))
+}
+
+impl<'a> Index<'a>{
+ pub(crate) fn match_json(&self,descriptor:&Value,stops:&[Value],fallback:Option<i64>,cache:&mut Cache)->Result<(&'static str,Option<&'a str>,Option<&'a str>)>{
+  let q:Query=serde_json::from_value(json!({"descriptor":descriptor,"stops":stops,"fallbackInstantSeconds":fallback}))?;
+  let r=self.matching(&q,cache)?;
+  Ok((r.disposition,r.candidate,r.inferred_service_date))
+ }
 }
