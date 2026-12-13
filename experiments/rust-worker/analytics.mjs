@@ -6,15 +6,16 @@ import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds,runAuditIngest,shiftDate } from '../../tests/helpers/resource-audit-workload.mjs';
 import { canonicalizeJourneys,closeJourneys } from '@atodotren/canonical-journeys';
+import { runMaintenance } from '@atodotren/worker/maintenance';
 import { aggregateDirty,finalizeAnalytics } from '@atodotren/worker/analytics';
 const output=resolve('rust-analytics-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
-function sample(operations,tag){
+function sample(operations,tag,command='analytics') {
  const file=join(output,tag+'.json'),time=join(output,tag+'.time');
- writeFileSync(file,JSON.stringify({operations}));
- const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,binary,'analytics',file,'1'],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
+ writeFileSync(file,JSON.stringify(command==='analytics'?{operations}:operations));
+ const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,binary,command,file,'1'],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
  assert.equal(r.status,0,r.error?.message??r.stderr);
  const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
- return {reports:result.reports,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
+ return {result,reports:result.reports,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
 }
 async function fingerprint(db,date){
  return (await db.query("SELECT analytics.canonical_source_checksum($1::date) AS canonical,analytics.daily_checksum($1::date,'aggregate-v1') AS daily,analytics.schedule_contribution_checksum($1::date,'aggregate-v1') AS schedule",[date])).rows[0];
@@ -23,10 +24,37 @@ async function usage(db){
  return (await db.query("SELECT (SELECT count(*)::int FROM ingest.stop_evidence) AS evidence,(SELECT count(*)::int FROM ingest.filtered_payload) AS payloads,(SELECT count(*)::int FROM ingest.poll_run) AS polls")).rows[0];
 }
 const project=r=>Object.fromEntries(['scopesAttempted','succeeded','noops','failed','errors'].map(k=>[k,r[k]]));
+async function scheduleParity(){
+ const cycles=[
+  {now:'2026-03-28T03:29:00Z',finalizeSuccess:true,retentionSuccess:false},
+  {now:'2026-03-28T03:30:00Z',finalizeSuccess:false,retentionSuccess:true},
+  {now:'2026-03-28T03:31:00Z',finalizeSuccess:true,retentionSuccess:true},
+  {now:'2026-03-28T04:00:00Z',finalizeSuccess:true,retentionSuccess:true},
+  {now:'2026-03-29T02:29:00Z',finalizeSuccess:true,retentionSuccess:true},
+  {now:'2026-03-29T02:30:00Z',finalizeSuccess:true,retentionSuccess:true},
+  {now:'2026-03-29T04:30:00Z',finalizeSuccess:true,retentionSuccess:true},
+  {now:'2026-10-25T00:30:00Z',finalizeSuccess:true,retentionSuccess:true},
+  {now:'2026-10-25T01:30:00Z',finalizeSuccess:true,retentionSuccess:true},
+  {now:'2026-10-25T03:30:00Z',finalizeSuccess:true,retentionSuccess:true},
+ ];
+ const expected=cycles.map(()=>({finalize:false,retain:false}));let i=0;
+ const oracle=await runMaintenance({cycles:cycles.length,intervalMs:1,finalizeAfter:'04:30',finalizeBefore:'06:30',pilotRetention:true,
+  now:()=>new Date(cycles[i].now),sleep:async()=>{i++},
+  pool:{query:async()=>{expected[i].retain=true;if(!cycles[i].retentionSuccess)throw Error('fixture');return {rows:[{report:{}}]}}},
+  canonicalize:async()=>({errors:{}}),closeJourneys:async()=>({errors:{}}),aggregate:async()=>({failed:0}),
+  finalize:async()=>{expected[i].finalize=true;return {errors:cycles[i].finalizeSuccess?[]:['fixture'],serviceDays:[],months:[]}}
+ });
+ const measured=sample({cycles,pilotRetention:true},'scheduler','maintenance-schedule');
+ assert.deepEqual(measured.result,expected);
+ assert.equal(oracle.finalizationAttempts,expected.filter(x=>x.finalize).length);
+ console.log('MADRID MAINTENANCE SCHEDULE PARITY OK');
+}
+
 async function main(){
  mkdirSync(output,{recursive:true});
  const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-analytics-'));
  try{
+  await scheduleParity();
   await importFixture(pool,dir);
   const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date,day=shiftDate(date,-1);
   await runAuditIngest({pool,directory:dir,label:'analytics',workload:prepareFeeds({date:day,scenario:'running',trains:1,count:1})});
@@ -70,8 +98,13 @@ async function main(){
   assert.deepEqual(await fingerprint(pool,day),verified);
   const stored=(await pool.query("SELECT status,source_checksum,aggregate_checksum FROM operations.service_day_finalization WHERE service_date=$1::date AND aggregate_algorithm_version='aggregate-v1'",[day])).rows[0];
   assert.equal(stored.status,'verified');assert.equal(stored.source_checksum,verified.canonical);assert.equal(stored.aggregate_checksum,verified.daily);
-  const data={aggregate,final,early,late,before,after,verified};
-  const md=['# Native automatic analytics and retention','','| Scenario | Peak RSS MiB | CPU ms | Work ms |','|---|---:|---:|---:|',...Object.entries({aggregate,final,early,late}).map(([k,v])=>'| '+[k,v.rssMiB.toFixed(2),v.cpuMs.toFixed(0),v.workMs.toFixed(2)].join(' | ')+' |')].join('\n')+'\n';
+  const loop=sample({instants:[date+'T12:00:00Z',date+'T12:01:00Z'],pilotRetention:false},'maintenance','maintenance');
+  assert.deepEqual(loop.result.report,{cyclesAttempted:2,operationFailures:0,finalizationAttempts:0,stoppedBySignal:false});
+  assert.equal(loop.result.events.length,6);
+  assert.ok(loop.result.events.every(e=>e.success));
+  assert.deepEqual(await fingerprint(pool,day),verified);
+  const data={aggregate,final,early,late,loop,before,after,verified};
+  const md=['# Native automatic analytics and retention','','| Scenario | Peak RSS MiB | CPU ms | Work ms |','|---|---:|---:|---:|',...Object.entries({aggregate,final,early,late,loop}).map(([k,v])=>'| '+[k,v.rssMiB.toFixed(2),v.cpuMs.toFixed(0),v.workMs.toFixed(2)].join(' | ')+' |')].join('\n')+'\n';
   writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
   console.log('NATIVE ANALYTICS AND RETENTION OK');console.log(md);

@@ -1,0 +1,100 @@
+//! Finite maintenance runner for integration tests. No production connection
+//! is permitted by its entrypoint. The scheduler uses Madrid civil time.
+use crate::{analytics,canonicalize,closure,replay::Checkpoints};
+use postgres::Client;
+use serde_json::{Value,json};
+use chrono::{DateTime,Utc,Timelike};
+use chrono_tz::Europe::Madrid;
+type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
+fn minute(s:&str)->Result<u32>{
+ let bytes=s.as_bytes();
+ if bytes.len()!=5||bytes[2]!=b':'||!bytes.iter().enumerate().all(|(i,b)|i==2||b.is_ascii_digit()){return Err("invalid HH:MM".into())}
+ let h:u32=s[..2].parse()?;let m:u32=s[3..].parse()?;
+ if h>23||m>59{return Err("invalid HH:MM".into())}
+ Ok(h*60+m)
+}
+struct Schedule{after:u32,before:u32,pilot:bool,last_date:Option<String>,last_hour:Option<String>}
+struct Due{date:String,hour:String,finalize:bool,retain:bool}
+impl Schedule{
+ fn new(after:&str,before:&str,pilot:bool)->Result<Self>{
+  let after=minute(after)?;let before=minute(before)?;
+  if after>=before{return Err("invalid finalization window".into())}
+  Ok(Self{after,before,pilot,last_date:None,last_hour:None})
+ }
+ fn due(&self,now:DateTime<Utc>)->Due{
+  let local=now.with_timezone(&Madrid);let date=local.format("%Y-%m-%d").to_string();let hour=now.format("%Y-%m-%dT%H").to_string();
+  let time=local.hour()*60+local.minute();
+  Due{finalize:time>=self.after&&time<self.before&&self.last_date.as_ref()!=Some(&date),retain:self.pilot&&self.last_hour.as_ref()!=Some(&hour),date,hour}
+ }
+ fn complete(&mut self,due:&Due,finalized:bool,retained:bool){
+  if due.finalize&&finalized{self.last_date=Some(due.date.clone());}
+  if due.retain&&retained{self.last_hour=Some(due.hour.clone());}
+ }
+}
+fn attempt(kind:&str,report:&mut Value,events:&mut Vec<Value>,operation:impl FnOnce()->Result<()>)->bool{
+ let ok=operation().is_ok();
+ if !ok{report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);}
+ events.push(json!({"kind":kind,"success":ok}));ok
+}
+fn errors_empty(v:&Value)->bool{
+ v.as_object().is_some_and(|o|o.is_empty())||v.as_array().is_some_and(|a|a.is_empty())
+}
+fn finalize_ok(v:&Value)->bool{
+ errors_empty(&v["errors"])&&v["serviceDays"].as_array().is_some_and(|a|a.iter().all(|x|matches!(x["status"].as_str(),Some("verified"|"already_verified"))))
+ &&v["months"].as_array().is_some_and(|a|a.iter().all(|x|matches!(x["status"].as_str(),Some("sealed"|"already_sealed"))))
+}
+fn parse(s:&Value)->Result<DateTime<Utc>>{Ok(DateTime::parse_from_rfc3339(s.as_str().ok_or("instant")?)?.with_timezone(&Utc))}
+fn settings(f:&Value)->Result<Schedule>{Schedule::new(f["finalizeAfter"].as_str().unwrap_or("04:30"),f["finalizeBefore"].as_str().unwrap_or("06:30"),f["pilotRetention"]==true)}
+pub fn run_schedule(f:&Value)->Result<Value>{
+ let mut schedule=settings(f)?;let mut decisions=vec![];
+ for cycle in f["cycles"].as_array().ok_or("cycles")?{
+  let due=schedule.due(parse(&cycle["now"])?);
+  decisions.push(json!({"finalize":due.finalize,"retain":due.retain}));
+  schedule.complete(&due,cycle["finalizeSuccess"]==true,cycle["retentionSuccess"]==true);
+ }
+ Ok(json!(decisions))
+}
+fn cycle(pg:&mut Client,cache:&mut Checkpoints,now:DateTime<Utc>,schedule:&mut Schedule,report:&mut Value,events:&mut Vec<Value>){
+ report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);
+ attempt("canonicalize",report,events,||{
+  let r=canonicalize::canonicalize(pg,cache,&json!({"limit":100}))?;
+  if !errors_empty(&r["errors"]){return Err("canonicalize errors".into())}Ok(())
+ });
+ attempt("close-journeys",report,events,||{
+  let mut tx=pg.transaction()?;
+  let r=closure::close(&mut tx,&json!({"limit":100,"now":now.to_rfc3339()}))?;
+  if !errors_empty(&r["errors"]){return Err("closure errors".into())}
+  tx.commit()?;Ok(())
+ });
+ attempt("aggregate",report,events,||{
+  let r=analytics::aggregate(pg,&json!({"limit":20}))?;
+  if r["failed"]!=0{return Err("aggregate errors".into())}Ok(())
+ });
+ let due=schedule.due(now);
+ let finalized=if due.finalize{
+  report["finalizationAttempts"]=json!(report["finalizationAttempts"].as_u64().unwrap()+1);
+  attempt("finalize",report,events,||{
+   let r=analytics::finalize(pg,&json!({"limit":7,"now":now.to_rfc3339(),"retentionMode":"none"}))?;
+   if !finalize_ok(&r){return Err("finalization incomplete".into())}Ok(())
+  })
+ }else{false};
+ let retained=if due.retain{attempt("pilot-retention",report,events,||{
+  analytics::pilot_retention(pg,&now.to_rfc3339())?;Ok(())
+ })}else{false};
+ schedule.complete(&due,finalized,retained);
+}
+pub fn run(f:&Value)->Result<Value>{
+ let mut schedule=settings(f)?;
+ let instants=f["instants"].as_array().ok_or("instants")?;
+ if instants.is_empty()||instants.len()>1000{return Err("invalid cycle count".into())}
+ let mut pg=crate::evidence_writer::connect_local()?;let mut cache=Checkpoints::default();
+ let mut report=json!({"cyclesAttempted":0,"operationFailures":0,"finalizationAttempts":0,"stoppedBySignal":false});
+ let mut events=vec![];
+ for instant in instants{cycle(&mut pg,&mut cache,parse(instant)?,&mut schedule,&mut report,&mut events);}
+ Ok(json!({"report":report,"events":events}))
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]fn bounds(){assert!(Schedule::new("06:30","04:30",true).is_err());assert!(minute("24:00").is_err());assert!(minute("4:30").is_err());}
+}
