@@ -15,7 +15,10 @@ const HEALTH:&str="UPDATE operations.ingest_health SET
  spool_dropped_count=$7::text::bigint,updated_at=clock_timestamp() WHERE singleton";
 fn now()->String{Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)}
 fn inc(v:&mut Value,k:&str,n:u64){v[k]=json!(v[k].as_u64().unwrap_or(0)+n)}
-fn ensure(pg:&mut Option<Client>){if pg.is_none(){*pg=evidence_writer::connect_local().ok();}}
+fn ensure(pg:&mut Option<Client>){
+ if pg.as_ref().is_some_and(Client::is_closed){*pg=None;}
+ if pg.is_none(){*pg=evidence_writer::connect_local().ok();}
+}
 fn persist(pg:&mut Option<Client>,spool:&mut Spool,poll:&Value,batch:Option<&Value>)->Result<(bool,bool,u64,u64)>{
  // Never let a fresh capture overtake an older unacknowledged envelope.
  if spool.stats()?.pending_count==0 {

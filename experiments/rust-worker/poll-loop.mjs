@@ -29,11 +29,13 @@ async function startNative(settings,spoolPath,tag,env=process.env){
 async function outageAndSignal(pool,dir,workload){
  const url=new URL(process.env.TEST_WORKER_DATABASE_URL);
  assert.equal(url.hostname,'127.0.0.1');
+ const upstreamPort=Number(url.port);
+ assert.ok(upstreamPort>0);
  let online=true,received=0;
  const sockets=new Set();
  const proxy=tcpServer(client=>{
   if(!online){client.destroy();return}
-  const upstream=connect({host:'127.0.0.1',port:Number(url.port)});
+  const upstream=connect({host:'127.0.0.1',port:upstreamPort});
   sockets.add(client);sockets.add(upstream);
   const close=()=>{client.destroy();upstream.destroy();sockets.delete(client);sockets.delete(upstream)};
   client.on('error',close);upstream.on('error',close);
