@@ -52,13 +52,17 @@ impl Spool {
         if count>0 {tx.execute("DELETE FROM pending_operation WHERE captured_at_ms < ?",[cutoff])?;record_drop(&tx,"backlog_expired",count,at)?;}
         tx.commit()?;Ok(count)
     }
-    fn remove_vehicle_only(&self,required:u64)->Result<i64>{
+    fn remove_vehicle_only(&mut self,required:u64,at:i64)->Result<i64>{
         let mut dropped=0;
         while self.size_bytes()?+required>self.max_bytes{
             let row:Option<(i64,i64)>=self.db.query_row("SELECT sequence,vehicle_count FROM pending_operation WHERE vehicle_count=operation_count-1 AND vehicle_count>0 ORDER BY sequence LIMIT 1",[],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
             let Some((seq,count))=row else{break};
-            self.db.execute("DELETE FROM pending_operation WHERE sequence=?",[seq])?;
-            self.checkpoint()?;dropped+=count;
+            // Keep the durable drop counter atomic with deletion, even if the
+            // process dies before the next checkpoint or enqueue.
+            let tx=self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            let removed=tx.execute("DELETE FROM pending_operation WHERE sequence=?",[seq])?;
+            if removed==1{record_drop(&tx,"capacity_vehicle_shed",count,at)?;dropped+=count;}
+            tx.commit()?;self.checkpoint()?;
         }
         if dropped>0{self.db.execute_batch("VACUUM")?;self.checkpoint()?;}
         Ok(dropped)
@@ -79,21 +83,25 @@ impl Spool {
             envelope["batch"]["filteredEntities"]=json!([]);
             payload=serde_json::to_string(&envelope)?;
         }
-        dropped+=self.remove_vehicle_only(payload.len() as u64+4096)?;
+        let incoming_dropped=dropped;
+        dropped+=self.remove_vehicle_only(payload.len() as u64+4096,at)?;
         let count=operations(&envelope).len() as i64+1;
         if self.size_bytes()?+payload.len() as u64+4096>self.max_bytes{
-            record_drop(&self.db,"capacity_hard_limit",count,at)?;
-            record_drop(&self.db,"capacity_vehicle_shed",dropped,at)?;
+            let tx=self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            record_drop(&tx,"capacity_hard_limit",count,at)?;
+            record_drop(&tx,"capacity_vehicle_shed",incoming_dropped,at)?;tx.commit()?;
             return Ok(Enqueue{stored:false,duplicate:false,dropped_vehicle_positions:dropped,dropped_other:count});
         }
-        record_drop(&self.db,"capacity_vehicle_shed",dropped,at)?;
         let vehicle=operations(&envelope).iter().filter(|x|x["kind"]=="vehicle_state").count() as i64;
         let priority=if operations(&envelope).iter().any(|x|x["kind"]=="stop_evidence"||x["kind"]=="service_alert"){0}else if vehicle>0{2}else{1};
-        self.db.execute("INSERT INTO pending_operation(idempotency_key,captured_at_ms,enqueued_at_ms,priority,operation_count,vehicle_count,logical_bytes,payload) VALUES(?,?,?,?,?,?,?,?)",params![key,captured,at,priority,count,vehicle,payload.len() as i64,payload])?;
+        let tx=self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        tx.execute("INSERT INTO pending_operation(idempotency_key,captured_at_ms,enqueued_at_ms,priority,operation_count,vehicle_count,logical_bytes,payload) VALUES(?,?,?,?,?,?,?,?)",params![key,captured,at,priority,count,vehicle,payload.len() as i64,payload])?;
+        record_drop(&tx,"capacity_vehicle_shed",incoming_dropped,at)?;tx.commit()?;
         self.checkpoint()?;
         if self.size_bytes()?>self.max_bytes{
-            self.db.execute("DELETE FROM pending_operation WHERE idempotency_key=?",[&key])?;self.checkpoint()?;
-            record_drop(&self.db,"capacity_hard_limit",count,at)?;
+            let tx=self.db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+            tx.execute("DELETE FROM pending_operation WHERE idempotency_key=?",[&key])?;
+            record_drop(&tx,"capacity_hard_limit",count,at)?;tx.commit()?;self.checkpoint()?;
             return Ok(Enqueue{stored:false,duplicate:false,dropped_vehicle_positions:dropped,dropped_other:count});
         }
         Ok(Enqueue{stored:true,duplicate:false,dropped_vehicle_positions:dropped,dropped_other:0})

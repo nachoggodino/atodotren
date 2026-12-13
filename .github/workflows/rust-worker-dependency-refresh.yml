@@ -1,0 +1,29 @@
+name: Experimental reviewed dependency refresh
+on:
+  push:
+    branches: [experiment/rust-worker]
+    paths:
+      - '.github/workflows/rust-worker-dependency-refresh.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Resolve patched bundled SQLite and remove obsolete PEM wrapper
+        working-directory: experiments/rust-worker/lab
+        run: |
+          sed -i 's/rusqlite = { version = "0.32"/rusqlite = { version = "=0.41.1"/' Cargo.toml
+          sed -i '/^rustls-pemfile = /d' Cargo.toml
+          cargo update -p rusqlite --precise 0.41.1
+          cargo tree -i libsqlite3-sys
+          mkdir -p ../../../rust-dependency-refresh
+          cp Cargo.toml Cargo.lock ../../../rust-dependency-refresh/
+          git diff -- Cargo.toml Cargo.lock
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: reviewed-cargo-lock
+          path: rust-dependency-refresh/

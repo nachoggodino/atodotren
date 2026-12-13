@@ -49,9 +49,12 @@ async function once(command,env){
 }
 async function healthy(id,service,event){
  for(let attempt=0;attempt<120;attempt++){
-  const state=docker(['inspect','--format','{{.State.Status}} {{.State.Health.Status}}',id]);
-  if(state==='running healthy'&&service.stderr.includes(event))return;
-  assert.ok(state.startsWith('running '),'container stopped before healthy');
+  // docker start is asynchronous; State.Health is absent until the daemon
+  // has started the container. A created state is expected during this race.
+  const state=JSON.parse(docker(['inspect','--format','{{json .State}}',id]));
+  if(state.Status==='running'&&state.Health?.Status==='healthy'&&service.stderr.includes(event))return;
+  assert.ok(['created','running'].includes(state.Status),'container stopped before healthy: '+state.Status+' '+service.stderr);
+  if(state.Status==='running'&&!state.Health)throw Error('runtime image has no healthcheck');
   await sleep(250);
  }
  throw Error('packaged service did not become healthy');
