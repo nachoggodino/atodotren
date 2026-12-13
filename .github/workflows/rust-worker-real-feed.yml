@@ -7,6 +7,8 @@ on:
       - '.github/workflows/rust-worker-real-feed.yml'
       - 'experiments/rust-worker/worker-core.mjs'
       - 'experiments/rust-worker/capture-public-feeds.mjs'
+      - 'experiments/rust-worker/canonical-parity.mjs'
+      - 'experiments/rust-worker/lab/src/worker_core.rs'
 permissions:
   contents: read
 concurrency:
@@ -26,6 +28,7 @@ jobs:
         run: |
           node --check experiments/rust-worker/worker-core.mjs
           node --check experiments/rust-worker/capture-public-feeds.mjs
+          node --check experiments/rust-worker/canonical-parity.mjs
           bash -n experiments/rust-worker/worker-core.sh
       - run: npm ci
       - run: npm run build --silent

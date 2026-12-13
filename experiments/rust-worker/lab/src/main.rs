@@ -85,7 +85,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         "decode"=>for _ in 0..repeat {result=decoder::run(&fixture,&a[2])?;std::hint::black_box(&result);},
         "pipeline"=>for _ in 0..repeat {result=pipeline::run(&fixture,&a[2])?; std::hint::black_box(&result);},
         "reduce"=>for _ in 0..repeat {result=reduce::run(&fixture); std::hint::black_box(&result);},
-        "worker-core"=>{assert_eq!(repeat,1);result=worker_core::run(&fixture,&a[2],std::path::Path::new(&a[4]))?;},
+        "worker-core"|"worker-core-committed"=>{assert_eq!(repeat,1);result=worker_core::run(&fixture,&a[2],std::path::Path::new(&a[4]),a[1]=="worker-core-committed")?;},
         "static-index"=>{assert_eq!(repeat,1);result=static_index::run(&fixture)?;},
         "persist"=>{assert_eq!(repeat,1);result=persist::run(&fixture)?;},
         "committed-replay"=>{assert_eq!(repeat,1);result=committed_replay::run(&fixture,std::path::Path::new(&a[4]))?;},
