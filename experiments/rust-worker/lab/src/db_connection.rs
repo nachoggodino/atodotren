@@ -1,9 +1,9 @@
 //! PostgreSQL TLS contract. Secure by default: unlike legacy JS "require",
 //! native require verifies the server against public roots. No insecure bypass.
 use postgres::{Client,Config,NoTls,config::{Host,SslMode}};
-use rustls::{ClientConfig,RootCertStore};
+use rustls::{ClientConfig,RootCertStore,pki_types::{CertificateDer,pem::PemObject}};
 use serde_json::{Value,json};
-use std::{io::BufReader,fs::File,path::Path,sync::Arc,time::Duration};
+use std::{path::Path,sync::Arc,time::Duration};
 use tokio_postgres_rustls::MakeRustlsConnect;
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 fn roots(mode:&str,ca:Option<&Path>)->Result<RootCertStore>{
@@ -12,8 +12,7 @@ fn roots(mode:&str,ca:Option<&Path>)->Result<RootCertStore>{
   "require" if ca.is_none()=>roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned()),
   "verify-full"=>{
    let path=ca.ok_or("verify-full requires DATABASE_CA_CERT_PATH")?;
-   let mut reader=BufReader::new(File::open(path)?);
-   for cert in rustls_pemfile::certs(&mut reader){roots.add(cert?)?;}
+   for cert in CertificateDer::pem_file_iter(path)?{roots.add(cert?)?;}
    if roots.is_empty(){return Err("empty CA bundle".into())}
   },
   _=>return Err("invalid TLS mode or CA combination".into())
