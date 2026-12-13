@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync,spawn } from 'node:child_process';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -48,6 +48,29 @@ async function scheduleParity(){
  assert.deepEqual(measured.result,expected);
  assert.equal(oracle.finalizationAttempts,expected.filter(x=>x.finalize).length);
  console.log('MADRID MAINTENANCE SCHEDULE PARITY OK');
+}
+
+async function liveMaintenance(){
+ const env={...process.env,ATODOTREN_NATIVE_EXPERIMENT:'true',DATABASE_URL:process.env.TEST_WORKER_DATABASE_URL,DATABASE_SSL_MODE:'disable',DATABASE_CA_CERT_PATH:'',MAINTENANCE_INTERVAL_MS:'10000',MAINTENANCE_FINALIZE_AFTER:'00:00',MAINTENANCE_FINALIZE_BEFORE:'00:01',MAINTENANCE_PILOT_RETENTION:'false'};
+ const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Madrid',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+ if(clock.startsWith('00:')){env.MAINTENANCE_FINALIZE_AFTER='01:00';env.MAINTENANCE_FINALIZE_BEFORE='01:01';}
+ const once=spawnSync(binary,['maintain','--once'],{encoding:'utf8',env,timeout:30000});
+ assert.equal(once.status,0,once.stderr);assert.deepEqual(JSON.parse(once.stdout),{cyclesAttempted:1,operationFailures:0,finalizationAttempts:0,stoppedBySignal:false});
+ const disabled=spawnSync(binary,['maintain','--once'],{encoding:'utf8',env:{...env,ATODOTREN_NATIVE_EXPERIMENT:'false'},timeout:30000});
+ assert.notEqual(disabled.status,0);
+ const forbidden=spawnSync(binary,['maintain','--once'],{encoding:'utf8',env:{...env,DATABASE_URL:'postgresql://atodotren_worker:placeholder@127.0.0.1/not_audit'},timeout:30000});
+ assert.notEqual(forbidden.status,0);
+ const child=spawn(binary,['maintain'],{env});let out='',err='',signaled=false,started;
+ const timeout=setTimeout(()=>child.kill('SIGKILL'),30000);timeout.unref();
+ const stopped=await new Promise((resolve,reject)=>{
+  child.stdout.on('data',d=>out+=d);
+  child.stderr.on('data',d=>{err+=d;if(!signaled&&err.includes('maintenance.cycle')){signaled=true;started=performance.now();child.kill('SIGTERM');}});
+  child.on('error',reject);child.on('close',(code,signal)=>{clearTimeout(timeout);if(code!==0){reject(Error('maintenance '+code+' '+signal+' '+err));return}resolve(JSON.parse(out))});
+ });
+ assert.deepEqual(stopped,{cyclesAttempted:1,operationFailures:0,finalizationAttempts:0,stoppedBySignal:true});
+ const shutdownMs=performance.now()-started;assert.ok(shutdownMs<3000);
+ console.log('NATIVE MAINTENANCE SERVICE CANDIDATE OK '+JSON.stringify({shutdownMs,stopped}));
+ return {shutdownMs,stopped};
 }
 
 async function main(){
@@ -103,7 +126,8 @@ async function main(){
   assert.equal(loop.result.events.length,6);
   assert.ok(loop.result.events.every(e=>e.success));
   assert.deepEqual(await fingerprint(pool,day),verified);
-  const data={aggregate,final,early,late,loop,before,after,verified};
+  const live=await liveMaintenance();
+  const data={aggregate,final,early,late,loop,live,before,after,verified};
   const md=['# Native automatic analytics and retention','','| Scenario | Peak RSS MiB | CPU ms | Work ms |','|---|---:|---:|---:|',...Object.entries({aggregate,final,early,late,loop}).map(([k,v])=>'| '+[k,v.rssMiB.toFixed(2),v.cpuMs.toFixed(0),v.workMs.toFixed(2)].join(' | ')+' |')].join('\n')+'\n';
   writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);

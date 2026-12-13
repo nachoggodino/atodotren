@@ -81,3 +81,35 @@ mod tests{
   assert!(config("http://localhost/db","require",1000,"test").is_err());
  }
 }
+
+pub struct RuntimeDb{config:Config,mode:String,ca:Option<std::path::PathBuf>,statement_ms:u64}
+fn env_value(key:&str)->Option<String>{std::env::var(key).ok().filter(|v|!v.trim().is_empty())}
+pub fn env_integer(key:&str,default:u64,min:u64,max:u64)->Result<u64>{
+ let value=match env_value(key){Some(raw)=>raw.parse::<u64>().map_err(|_|format!("invalid {key}"))?,None=>default};
+ if !(min..=max).contains(&value){return Err(format!("invalid {key}").into())}
+ Ok(value)
+}
+impl RuntimeDb{
+ pub fn from_env(application:&str)->Result<Self>{
+  let url=env_value("DATABASE_URL").ok_or("DATABASE_URL required")?;
+  let mode=env_value("DATABASE_SSL_MODE").unwrap_or_else(||"require".into());
+  let ca=env_value("DATABASE_CA_CERT_PATH").map(std::path::PathBuf::from);
+  if mode=="verify-full"{
+   roots(&mode,ca.as_deref())?;
+  }else if ca.is_some(){return Err("DATABASE_CA_CERT_PATH requires verify-full".into())}
+  let timeout=env_integer("DATABASE_CONNECTION_TIMEOUT_MS",5000,1,120000)?;
+  let statement_ms=env_integer("DATABASE_STATEMENT_TIMEOUT_MS",30000,1,i32::MAX as u64)?;
+  let config=config(&url,&mode,timeout,application)?;
+  Ok(Self{config,mode,ca,statement_ms})
+ }
+ pub fn connect(&self)->Result<Client>{
+  connect(&self.config,&self.mode,self.ca.as_deref(),self.statement_ms)
+ }
+ pub fn require_audit_target(&self)->Result<()>{
+  let c=&self.config;
+  if c.get_dbname()!=Some("atodotren_audit")||c.get_user()!=Some("atodotren_worker")||
+    c.get_hosts().len()!=1||!matches!(&c.get_hosts()[0],Host::Tcp(h) if h=="localhost"||h=="127.0.0.1")||
+    c.get_hostaddrs().iter().any(|a|!a.is_loopback()){return Err("native service candidate permits only the disposable audit database".into())}
+  Ok(())
+ }
+}

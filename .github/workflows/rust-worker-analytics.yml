@@ -33,4 +33,5 @@ jobs:
           path: |
             rust-analytics-report/*report.*
             rust-analytics-report/*.time
+            experiments/rust-worker/lab/Cargo.lock
           if-no-files-found: warn

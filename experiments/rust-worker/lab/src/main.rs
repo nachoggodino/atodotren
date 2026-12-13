@@ -34,6 +34,13 @@ use std::{env,fs,time::Instant};
 
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let a:Vec<String>=env::args().collect();
+    if a.get(1).map(String::as_str)==Some("maintain"){
+        let once=match a.as_slice(){[_,_]=>false,[_,_,flag] if flag=="--once"=>true,_=>return Err("usage: maintain [--once]".into())};
+        let result=maintenance::serve(once)?;
+        serde_json::to_writer(std::io::stdout().lock(),&result)?;
+        return Ok(());
+    }
+    if a.len()<4{return Err("usage: <lab-command> <fixture.json> <repeat> [spool-path] | maintain [--once]".into())}
     let setup=Instant::now();
     if a[1]=="reduce-typed" {
         let f:reduce_typed::Fixture=serde_json::from_slice(&fs::read(&a[2])?)?;

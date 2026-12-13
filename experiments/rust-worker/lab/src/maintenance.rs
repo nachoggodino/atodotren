@@ -106,3 +106,47 @@ mod tests{
  use super::*;
  #[test]fn bounds(){assert!(Schedule::new("06:30","04:30",true).is_err());assert!(minute("24:00").is_err());assert!(minute("4:30").is_err());}
 }
+
+// Continuous service candidate, intentionally guarded to the CI database until
+// the production deployment contract and the complete operational tests pass.
+pub fn serve(once:bool)->Result<Value>{
+ if std::env::var("ATODOTREN_NATIVE_EXPERIMENT").as_deref()!=Ok("true"){return Err("ATODOTREN_NATIVE_EXPERIMENT=true required".into())}
+ let db=crate::db_connection::RuntimeDb::from_env("atodotren-maintenance-native")?;
+ db.require_audit_target()?;
+ let interval=crate::db_connection::env_integer("MAINTENANCE_INTERVAL_MS",300000,1000,86400000)?;
+ let after=std::env::var("MAINTENANCE_FINALIZE_AFTER").unwrap_or_else(|_|"04:30".into());
+ let before=std::env::var("MAINTENANCE_FINALIZE_BEFORE").unwrap_or_else(|_|"06:30".into());
+ let pilot=match std::env::var("MAINTENANCE_PILOT_RETENTION").as_deref(){Ok("true")=>true,Ok("false")|Err(_)=>false,_=>return Err("invalid MAINTENANCE_PILOT_RETENTION".into())};
+ let mut schedule=Schedule::new(&after,&before,pilot)?;
+ let stop=shutdown::install()?;
+ let mut pg=None;let mut cache=Checkpoints::default();
+ let mut report=json!({"cyclesAttempted":0,"operationFailures":0,"finalizationAttempts":0,"stoppedBySignal":false});
+ while !shutdown::requested(&stop){
+  let started=std::time::Instant::now();
+  if pg.as_ref().is_some_and(Client::is_closed){pg=None;}
+  if pg.is_none(){
+   pg=match db.connect(){
+    Ok(mut client)=>{
+     let versioned:bool=client.query_one("SELECT to_regclass('ingest.journey_evidence_version') IS NOT NULL",&[])?.get(0);
+     if !versioned{return Err("native maintenance requires versioned evidence schema".into())}
+     Some(client)
+    },
+    Err(_)=>None
+   };
+  }
+  let mut events=Vec::with_capacity(5);
+  if let Some(client)=pg.as_mut(){
+   cycle(client,&mut cache,Utc::now(),&mut schedule,&mut report,&mut events);
+  }else{
+   report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);
+   report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);
+   events.push(json!({"kind":"connect","success":false}));
+  }
+  // Events are streamed, not accumulated over the lifetime of the daemon.
+  eprintln!("{}",json!({"event":"maintenance.cycle","report":report,"operations":events}));
+  if once{break}
+  shutdown::wait(std::time::Duration::from_millis(interval).saturating_sub(started.elapsed()),&stop);
+ }
+ report["stoppedBySignal"]=json!(shutdown::requested(&stop));
+ Ok(report)
+}
