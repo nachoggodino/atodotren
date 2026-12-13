@@ -9,7 +9,7 @@ fn s(v:&Value)->&str{v.as_str().expect("expected string")}
 fn arr(v:&Value)->&[Value]{v.as_array().map(Vec::as_slice).unwrap_or(&[])}
 fn copy(to:&mut Value,key:&str,from:&Value,src:&str){if let Some(v)=from.get(src){to[key]=v.clone()}}
 fn merge(to:&mut Value,from:&Value){for(k,v)in from.as_object().unwrap(){to[k]=v.clone();}}
-fn canonical(v:&Value)->String{
+pub(crate) fn canonical(v:&Value)->String{
  match v{
   Value::Object(o)=>format!("{{{}}}",o.iter().map(|(k,v)|format!("{}:{}",serde_json::to_string(k).unwrap(),canonical(v))).collect::<Vec<_>>().join(",")),
   Value::Array(a)=>format!("[{}]",a.iter().map(canonical).collect::<Vec<_>>().join(",")),
@@ -18,7 +18,7 @@ fn canonical(v:&Value)->String{
  }
 }
 fn digest(c:&str)->String{format!("{:x}",Sha256::digest(c.as_bytes()))}
-fn checksum(v:&Value)->String{digest(&canonical(v))}
+pub(crate) fn checksum(v:&Value)->String{digest(&canonical(v))}
 fn semantic(v:&Value,required_keys:&[&str])->String{
  let keys:BTreeSet<_>=v.as_object().unwrap().keys().map(String::as_str).chain(required_keys.iter().copied()).collect();
  format!("{{{}}}",keys.into_iter().map(|k|format!("{}:{}",serde_json::to_string(k).unwrap(),v.get(k).map(canonical).unwrap_or_else(||"undefined".into()))).collect::<Vec<_>>().join(","))

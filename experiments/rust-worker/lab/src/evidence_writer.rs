@@ -3,7 +3,7 @@ use postgres::{Client,GenericClient,NoTls,config::Host,types::ToSql};
 use serde_json::{Value,json};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 const BATCH_SIZE:usize=128;
-const ACCEPT:&str="INSERT INTO ingest.evidence_state(evidence_key,evidence_checksum,last_idempotency_key,updated_at)
+pub(crate) const ACCEPT:&str="INSERT INTO ingest.evidence_state(evidence_key,evidence_checksum,last_idempotency_key,updated_at)
 VALUES(ingest.evidence_key_from_text($1),ingest.sha256_from_hex($2),ingest.sha256_from_hex($3),$4::text::timestamptz)
 ON CONFLICT(evidence_key) DO UPDATE SET evidence_checksum=EXCLUDED.evidence_checksum,
 last_idempotency_key=EXCLUDED.last_idempotency_key,updated_at=EXCLUDED.updated_at
@@ -29,7 +29,7 @@ fn query_for(n:usize)->String{
     }).collect::<Vec<_>>().join(",");
     format!("INSERT INTO ingest.stop_evidence(captured_at,idempotency_key,evidence_key,evidence_checksum,feed_kind,feed_version_id,source_trip_id,service_date,start_time,start_date_source,stop_id,stop_sequence,station_id,renfe_arrival_time,renfe_arrival_delay,trip_relationship,stop_relationship,source_timestamp,matching_method,matching_version,evidence_classification) VALUES {tuples} ON CONFLICT(captured_at,idempotency_key) DO NOTHING")
 }
-fn flush(tx:&mut impl GenericClient,ops:&[&Value])->Result<()>{
+pub(crate) fn flush(tx:&mut impl GenericClient,ops:&[&Value])->Result<()>{
     if ops.is_empty(){return Ok(())}
     assert!(ops.len()<=BATCH_SIZE);
     let params=ops.iter().flat_map(|op|COLS.iter().map(|(key,_)|scalar(&op[*key]))).collect::<Result<Vec<_>>>()?;
