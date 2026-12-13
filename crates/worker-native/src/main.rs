@@ -27,13 +27,17 @@ mod health;
 
 #[cfg(not(feature="production-candidate"))]
 mod audit;
-#[cfg(not(feature="production-candidate"))]
 mod archive_spool;
+mod archive_producer;
 
 use std::env;
 
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let a:Vec<String>=env::args().collect();
+    // Internal local-only child. Never inherits the parent's database or R2 environment.
+    if a.len()==2&&a[1]=="archive-producer"&&env::var("ATODOTREN_ARCHIVE_CHILD").as_deref()==Ok("1"){
+        return archive_producer::child_main();
+    }
     if a.get(1).map(String::as_str)==Some("--version"){println!("atodotren-native {} ({})",env!("CARGO_PKG_VERSION"),if cfg!(feature="production-candidate"){"production-candidate"}else{"experimental"});return Ok(());}
     if a.get(1).map(String::as_str)==Some("doctor"){
         if a.len()!=2{return Err("usage: doctor".into())}

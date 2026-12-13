@@ -212,6 +212,12 @@ impl ArchiveSpool {
         result
     }
     pub fn rejection(&self,at:i64)->Result<()>{self.atomic_json("capture-last-rejected.json",&json!({"atMs":at,"code":"capture-rejected"}))}
+    pub fn read_producer_status(&self)->Result<Value>{
+        let mut data=Vec::new();
+        File::open(self.options.path.join("producer.json"))?.take(MAX_METADATA+1).read_to_end(&mut data)?;
+        if data.len() as u64>MAX_METADATA{return Err("archive producer status exceeds bound".into())}
+        Ok(serde_json::from_slice(&data)?)
+    }
     pub fn producer_status(&self,started:i64,intervals:&Value,committed:&Value)->Result<()>{
         self.atomic_json("producer.json",&json!({"schemaVersion":1,"startedAtMs":started,"intervals":intervals,"committed":committed}))
     }

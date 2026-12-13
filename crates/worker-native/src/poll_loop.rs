@@ -42,8 +42,8 @@ fn bound(v:&Value,key:&str,max:u64)->Result<u64>{
  if n==0||n>max{return Err(format!("invalid {key}").into())}
  Ok(n)
 }
-pub fn run(f:&Value,path:&Path)->Result<Value>{run_mode(f,path,Some(bound(f,"cycles",1000)?),evidence_writer::connect_local,false,None,Profile::Audit)}
-fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Client>,service:bool,smtp:Option<&crate::smtp::Smtp>,profile:Profile)->Result<Value>{
+pub fn run(f:&Value,path:&Path)->Result<Value>{run_mode(f,path,Some(bound(f,"cycles",1000)?),evidence_writer::connect_local,false,None,Profile::Audit,None)}
+fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Client>,service:bool,smtp:Option<&crate::smtp::Smtp>,profile:Profile,archive_options:Option<crate::archive_spool::Options>)->Result<Value>{
  let interval=bound(f,"cycleIntervalMs",3_600_000)?;
  let alert_interval=bound(f,"alertIntervalMs",3_600_000)?;
  let timeout=bound(f,"requestTimeoutMs",60_000)?;
@@ -67,6 +67,10 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  let heartbeat_client=if heartbeat.is_some(){Some(acquire::profile_client(Duration::from_secs(10),profile,true)?)}else{None};
  let(mut heartbeat_delivered,mut heartbeat_failed)=(0u64,0u64);
  let stop=shutdown::install()?;
+ let intervals:serde_json::Map<String,Value>=endpoints.iter().filter(|e|e["enabled"]!=false).map(|e|{
+  let k=e["kind"].as_str().unwrap();(k.to_owned(),json!(if k=="service_alerts"{alert_interval}else{interval}))
+ }).collect();
+ let mut archive=archive_options.map(|o|crate::archive_producer::Producer::start(o,Value::Object(intervals))).transpose()?;
  let mut report=json!({"cyclesAttempted":0,"successfulCycles":0,"postgresPersistedFeeds":0,"spooledFeeds":0,"replayedFeeds":0,"evidenceInserted":0,"evidenceRepeated":0,"matchedMadrid":0,"nonMadrid":0,"unmatched":0,"invalid":0,"responseBytes":0,"stoppedBySignal":false});
  let mut last_alert:Option<Instant>=None;
  let mut failures=0u64;
@@ -104,7 +108,10 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
    let mut batch=None;
    // Fixed short delay is deliberately fixture-only. Production jitter and
    // signal-driven cancellation belong to the production runtime.
-   match acquire::fetch(&http,e["url"].as_str().unwrap(),maximum,&stop,||Duration::from_millis(if profile.production(){3000+(Utc::now().timestamp_subsec_nanos() as u64%2001)}else{5})){
+   let url=e["url"].as_str().unwrap();
+   match acquire::fetch_observed(&http,url,maximum,&stop,||Duration::from_millis(if profile.production(){3000+(Utc::now().timestamp_subsec_nanos() as u64%2001)}else{5}),|attempt|{
+    if let Some(writer)=archive.as_ref(){writer.observe(kind,url,attempt);}
+   }){
     Err(err)=>{
      fail(&mut poll,err.code,err.code);poll["responseDurationMs"]=json!(err.duration_ms);
      if let Some(s)=err.status{poll["httpStatus"]=json!(s);}
@@ -186,6 +193,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
   if service{eprintln!("{}",json!({"event":"ingest.cycle","report":report,"spoolPending":stats.pending_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}));}
   if cycles.is_none_or(|n|cycle+1<n){shutdown::wait(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()),&stop);}
  }
+ if let Some(writer)=archive.take(){report["archive"]=writer.finish();}
  report["stoppedBySignal"]=json!(shutdown::requested(&stop));
  let stats=spool.stats()?;
  Ok(json!({"report":report,"spoolPending":stats.pending_count,"spoolDropped":stats.dropped_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}))
@@ -203,10 +211,7 @@ fn env_ratio(key:&str,default:f64)->Result<f64>{
 pub fn serve(once:bool,check_only:bool)->Result<Value>{
  use crate::db_connection::{RuntimeDb,env_integer};
  let profile=Profile::from_env()?;
- // Never silently accept the historical archive overlay without a producer.
- if std::env::var("ARCHIVE_SPOOL_PATH").is_ok_and(|v|!v.trim().is_empty()){
-  return Err("ARCHIVE_SPOOL_PATH requires a compatible native archive producer (not yet implemented)".into())
- }
+ let archive=crate::archive_producer::options_from_env()?;
  let db=RuntimeDb::from_env("atodotren-worker-native")?;
  db.require_profile(profile)?;
  let mut endpoints=vec![];
@@ -246,6 +251,6 @@ pub fn serve(once:bool,check_only:bool)->Result<Value>{
  let cycles=if once{Some(1)}else if std::env::var_os("ATODOTREN_AUDIT_CYCLES").is_some(){Some(env_integer("ATODOTREN_AUDIT_CYCLES",60,1,1000)?)}else{None};
  let smtp=crate::smtp::Smtp::from_env(profile)?;
  if config["matchingRateMinimum"].as_f64().unwrap()>=config["matchingRateRecoveryMinimum"].as_f64().unwrap(){return Err("invalid matching recovery minimum".into())}
- if check_only{return Ok(json!({"ok":true,"profile":profile.name(),"service":"worker","enabledFeeds":endpoints.len(),"smtpConfigured":smtp.is_some(),"heartbeatConfigured":config["heartbeatUrl"].is_string()}))}
- run_mode(&config,Path::new(&path),cycles,||db.connect(),true,smtp.as_ref(),profile)
+ if check_only{return Ok(json!({"ok":true,"profile":profile.name(),"service":"worker","enabledFeeds":endpoints.len(),"smtpConfigured":smtp.is_some(),"heartbeatConfigured":config["heartbeatUrl"].is_string(),"archiveConfigured":archive.is_some()}))}
+ run_mode(&config,Path::new(&path),cycles,||db.connect(),true,smtp.as_ref(),profile,archive)
 }
