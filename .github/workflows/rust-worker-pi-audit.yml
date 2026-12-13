@@ -3,11 +3,8 @@ on:
   push:
     branches: [experiment/rust-worker]
     paths:
-      - 'experiments/rust-worker/lab/**'
-      - 'experiments/rust-worker/soak.mjs'
       - 'experiments/rust-worker/pi-audit.sh'
       - 'experiments/rust-worker/Dockerfile.pi-audit'
-      - '.github/workflows/rust-worker-pi-audit.yml'
   workflow_dispatch:
 permissions:
   contents: read

@@ -4,9 +4,12 @@ on:
     branches:
       - experiment/rust-worker
     paths:
-      - 'experiments/rust-worker/lab/**'
       - 'experiments/rust-worker/lab.mjs'
-      - '.github/workflows/rust-worker-lab.yml'
+      - 'experiments/rust-worker/lab/src/pipeline.rs'
+      - 'experiments/rust-worker/lab/src/reduce.rs'
+      - 'experiments/rust-worker/lab/src/reduce_typed.rs'
+      - 'experiments/rust-worker/lab/src/durable.rs'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

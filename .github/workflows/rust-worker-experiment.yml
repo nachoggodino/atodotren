@@ -4,10 +4,11 @@ on:
     branches:
       - experiment/rust-worker
     paths:
-      - 'experiments/rust-worker/**'
-      - '.github/workflows/rust-worker-experiment.yml'
+      - 'experiments/rust-worker/matcher.rs'
+      - 'experiments/rust-worker/compare.mjs'
       - 'packages/gtfs-realtime/**'
       - 'package-lock.json'
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

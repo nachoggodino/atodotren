@@ -8,23 +8,23 @@ From an independent checkout of this branch, run `bash experiments/rust-worker/p
 
 A concurrent comparison would start a temporary PostgreSQL instance and TS/Rust fixtures, so it is **not** safe to assume spare memory exists. Do not start it on a host under memory pressure. Determine a hardware-audit budget and choose an idle test host or an approved window first. Production service RSS from Docker is not directly comparable to PSS or cgroup memory.
 
-## Gate 2: prebuilt candidate
+## Gate 2: optional prebuilt audit image
 
-The experimental native packaging CI exports the architecture-specific runtime image as `native-runtime.tar.gz` and `native-runtime.sha256`. Select the successful ARM64 artifact from the exact candidate commit. Verify `sha256sum -c native-runtime.sha256`. The image is for audit only; do not use the production image tag or Compose project. Loading the image is optional and requires enough disk; no need to build Rust on the Pi.
+The optional experimental native packaging CI exports the architecture-specific runtime image as `native-runtime.tar.gz` and `native-runtime.sha256`. Select the successful ARM64 artifact from the exact candidate commit. Verify `sha256sum -c native-runtime.sha256`. The image is for audit only; do not use the production image tag or Compose project. Loading the image is optional and requires enough disk; no need to build Rust on the Pi.
 
 The default audit binary and image do not support production targets. The current soak harness additionally needs Node 24, built TS packages, Docker and a fresh disposable PostgreSQL on loopback. Run this on a separate host or approved hardware audit window, using a distinct checkout. Never source the live .env. The shell harness generates local test URLs and removes only its own temporary database container. Do not run it if doing so could cause OOM or degraded production ingesta.
 
-## Gate 2b: local build without GitHub Actions artifacts
+## Gate 2b: historical local benchmark launcher (not the release build)
 
 Use an independent clean Git checkout of the exact experimental commit. Run `bash experiments/rust-worker/pi-audit-local.sh <full-commit-sha>` as the normal user. If authorized for Docker access only, prefix with `PI_AUDIT_USE_SUDO=1`; do not change group membership or socket permissions.
 
-The launcher archives the pinned Git commit into a fresh private directory under HOME, uses the local Docker socket, and compiles Rust and TypeScript **sequentially**, each limited to one CPU, 2 GiB RAM, zero additional swap, and one Cargo job. It requires 4 GiB available memory before compilation and checks active swapping, 12 GiB of disk in HOME and Docker storage, temperature and memory during the build. Dependency downloads use public registries; no Actions artifacts, GitHub token, live environment, or production mounts. Image assembly reuses the tested audit Dockerfile; Docker daemon overhead and image transfer are outside the builder CPU/RAM limits. Image tag includes the exact Git commit, image ID is checked, and public builder image IDs and versions are recorded. Cargo and npm use lockfiles; builder tags may change.
+The historical benchmark launcher archives the pinned Git commit into a fresh private directory under HOME, uses the local Docker socket, and compiles Rust and TypeScript **sequentially**, each limited to one CPU, 2 GiB RAM, zero additional swap, and one Cargo job. It requires 4 GiB available memory before compilation and checks active swapping, 12 GiB of disk in HOME and Docker storage, temperature and memory during the build. Dependency downloads use public registries; no Actions artifacts, GitHub token, live environment, or production mounts. Image assembly reuses the tested audit Dockerfile; Docker daemon overhead and image transfer are outside the builder CPU/RAM limits. Image tag includes the exact Git commit, image ID is checked, and public builder image IDs and versions are recorded. Cargo and npm use lockfiles; builder tags may change.
 
 The existing isolated comparison starts only after the local image smoke check. Default is 60 cycles; `PI_AUDIT_CYCLES=20` permits a smaller smoke run. Stop on any safety limit or build failure, do not increase resource caps automatically. The launcher retains build logs, host monitor and test results in its own directory, and removes only its disposable containers.
 
 ## Physical audit result
 
-The operator completed the 60-cycle synthetic comparison on slender-pi using locally adapted launchers (explicitly authorized without cgroup caps). See [MIGRATION.md](MIGRATION.md) for the supplied numbers and provenance. The source launcher keeps its default safety policy. A repeat is not required merely to confirm the RAM benefit.
+The operator completed the 60-cycle synthetic comparison on slender-pi using locally adapted launchers (explicitly authorized without cgroup caps). See [MIGRATION.md](MIGRATION.md) for the supplied numbers and provenance. The source benchmark launcher retains its historical cgroup-dependent defaults and is not suitable for this Pi without the previously authorized local adaptation. A repeat is not required merely to confirm the RAM benefit. For the actual release candidate, use the separate build-native-candidate.sh procedure in RELEASE.md: it builds from pinned Git locally without cgroup caps, watchdogs, GitHub CLI or artifacts. Do not change host settings to satisfy the old benchmark harness.
 
 ## Gate 3: release and rollback (not approved yet)
 
