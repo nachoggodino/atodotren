@@ -75,7 +75,7 @@ export async function replayBenchmark(pool,baseOps){
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
   console.log('REAL SCHEMA PAGED REPLAY PARITY OK '+journeys.length+' journeys');console.log(md);
 }
-if(process.argv[2]==='child'){
+if(resolve(process.argv[1])===resolve('experiments/rust-worker/replay.mjs')&&process.argv[2]==='child'){
   const f=JSON.parse(readFileSync(process.argv[3],'utf8')),start=performance.now(),result=await runTs(f);
   console.log(JSON.stringify({workMs:performance.now()-start,result}));
 }

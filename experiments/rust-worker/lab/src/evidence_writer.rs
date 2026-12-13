@@ -11,10 +11,10 @@ WHERE ingest.evidence_state.evidence_checksum IS DISTINCT FROM EXCLUDED.evidence
 AND ingest.evidence_state.updated_at<=EXCLUDED.updated_at";
 const COLS:[(&str,&str);21]=[
  ("capturedAt","timestamptz"),("idempotencyKey","sha"),("evidenceKey","key"),("evidenceChecksum","sha"),
- ("feedKind","text"),("feedVersionId","bigint"),("sourceTripId","text"),("serviceDate","date"),("startTime","text"),
- ("startDateSource","text"),("stopId","text"),("stopSequence","integer"),("stationId","bigint"),("arrivalTime","bigint"),
+ ("feedKind","ingest.evidence_feed_kind"),("feedVersionId","bigint"),("sourceTripId","text"),("serviceDate","date"),("startTime","text"),
+ ("startDateSource","ingest.evidence_date_source"),("stopId","text"),("stopSequence","integer"),("stationId","bigint"),("arrivalTime","bigint"),
  ("arrivalDelay","integer"),("tripRelationship","text"),("stopRelationship","text"),("sourceTimestamp","bigint"),
- ("matchingMethod","text"),("matchingVersion","text"),("classification","text")
+ ("matchingMethod","ingest.evidence_matching_method"),("matchingVersion","text"),("classification","ingest.evidence_classification")
 ];
 fn scalar(v:&Value)->Result<Option<String>>{
     match v {Value::Null=>Ok(None),Value::String(s)=>Ok(Some(s.clone())),Value::Number(n)=>Ok(Some(n.to_string())),_=>Err("invalid evidence field".into())}

@@ -69,13 +69,13 @@ function report(){
   }
   // Alternate runtime ownership, preserving FIFO, payloads, and duplicate identity.
   const cross=join(output,'cross.sqlite');rmSync(cross,{force:true});
-  const a=envelope(901),b=envelope(902,'vehicle_state');
+  const a=envelope(901),b=envelope(902,'vehicle_state'),c=envelope(903,'service_alert');
   const first=execute('ts',f([enqueue(a),enqueue(b),stats]),cross,'cross-ts1').result;
   assert.equal(first[2].pendingCount,2);
-  const second=execute('rust',f([enqueue(a),peek,{op:'ack',sequence:1},peek,stats]),cross,'cross-rust').result;
-  assert.equal(second[0].duplicate,true);assert.deepEqual(second[1].envelope,a);assert.deepEqual(second[3].envelope,b);assert.equal(second[4].pendingCount,1);
-  const third=execute('ts',f([peek,{op:'ack',sequence:2},stats]),cross,'cross-ts2').result;
-  assert.deepEqual(third[0].envelope,b);assert.equal(third[2].pendingCount,0);
+  const second=execute('rust',f([enqueue(a),peek,{op:'ack',sequence:1},peek,enqueue(c),stats]),cross,'cross-rust').result;
+  assert.equal(second[0].duplicate,true);assert.deepEqual(second[1].envelope,a);assert.deepEqual(second[3].envelope,b);assert.equal(second[4].stored,true);assert.equal(second[5].pendingCount,2);
+  const third=execute('ts',f([peek,{op:'ack',sequence:2},peek,{op:'ack',sequence:3},stats]),cross,'cross-ts2').result;
+  assert.deepEqual(third[0].envelope,b);assert.deepEqual(third[2].envelope,c);assert.equal(third[4].pendingCount,0);
   console.log('PARITY OK cross-runtime SQLite handoff');
   const lines=['# Native spool parity and resources','','| Case | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---|---|---:|---:|---:|'];
   for(const name of ['queue','queue-large'])for(const v of ['ts','rust']){
