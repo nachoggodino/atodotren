@@ -1,12 +1,94 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
+import { createServer as tcpServer,connect } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
 const output=resolve('rust-loop-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+async function startNative(settings,spoolPath,tag,env=process.env){
+ const file=join(output,tag+'.json');writeFileSync(file,JSON.stringify(settings));
+ const child=spawn(binary,['poll-loop',file,'1',spoolPath],{env});
+ let stdout='',stderr='';
+ child.stdout.on('data',d=>stdout+=d);child.stderr.on('data',d=>stderr+=d);
+ const result=new Promise((resolve,reject)=>{
+  child.on('error',reject);child.on('close',(code,signal)=>{
+   if(code!==0){reject(Error('native '+tag+' exit '+code+' '+signal+' '+stderr));return}
+   try{resolve(JSON.parse(stdout))}catch(e){reject(e)}
+  });
+ });
+ // Install a handler immediately so a fast failure cannot become unhandled.
+ result.catch(()=>{});
+ const kill=setTimeout(()=>child.kill('SIGKILL'),30000);kill.unref();
+ result.finally(()=>clearTimeout(kill)).catch(()=>{});
+ return {child,result};
+}
+async function outageAndSignal(pool,dir,workload){
+ const url=new URL(process.env.TEST_WORKER_DATABASE_URL);
+ assert.equal(url.hostname,'127.0.0.1');
+ let online=true,received=0;
+ const sockets=new Set();
+ const proxy=tcpServer(client=>{
+  if(!online){client.destroy();return}
+  const upstream=connect({host:'127.0.0.1',port:Number(url.port)});
+  sockets.add(client);sockets.add(upstream);
+  const close=()=>{client.destroy();upstream.destroy();sockets.delete(client);sockets.delete(upstream)};
+  client.on('error',close);upstream.on('error',close);
+  client.on('close',close);upstream.on('close',close);
+  client.pipe(upstream);upstream.pipe(client);
+ });
+ await new Promise(resolve=>proxy.listen(0,'127.0.0.1',resolve));
+ const server=createServer((req,res)=>{
+  const i=received++;
+  if(req.url==='/outage'&&i===2){online=false;for(const socket of [...sockets])socket.destroy();}
+  if(req.url==='/outage'&&i===4)online=true;
+  const body=workload.feeds[Math.min(i,workload.feeds.length-1)].trip_updates;
+  res.writeHead(200,{'Content-Type':'application/x-protobuf'}).end(body);
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const endpoint='http://127.0.0.1:'+server.address().port;
+ const base={cycles:8,cycleIntervalMs:150,alertIntervalMs:1000,requestTimeoutMs:1000,maxResponseBytes:33554432,endpoints:[{kind:'trip_updates',enabled:true,url:endpoint+'/outage'}]};
+ const pollCount=async()=>Number((await pool.query('SELECT count(*) FROM ingest.poll_run')).rows[0].count);
+ let running;
+ try{
+  const before=await pollCount();
+  url.port=String(proxy.address().port);
+  running=await startNative(base,join(dir,'outage.sqlite'),'outage',{...process.env,TEST_WORKER_DATABASE_URL:url.toString()});
+  const outage=await running.result;running=undefined;
+  const q=outage.result.report;
+  assert.equal(q.cyclesAttempted,8);assert.equal(q.successfulCycles,8);assert.equal(received,8);
+  assert.ok(q.spooledFeeds>=2,JSON.stringify(q));assert.equal(q.replayedFeeds,q.spooledFeeds);
+  assert.equal(q.postgresPersistedFeeds+q.replayedFeeds,8);
+  assert.equal(outage.result.spoolPending,0);assert.equal(outage.result.spoolDropped,0);
+  assert.equal(await pollCount(),before+8);
+  console.log('REAL TCP OUTAGE AND ORDERED REPLAY OK '+JSON.stringify(q));
+  // SIGTERM during idle wait: first poll must already be durable.
+  received=0;const start=await pollCount();
+  running=await startNative({...base,cycles:100,cycleIntervalMs:10000,endpoints:[{kind:'trip_updates',enabled:true,url:endpoint+'/signal'}]},join(dir,'signal.sqlite'),'signal');
+  for(let i=0;i<200&&await pollCount()===start;i++)await sleep(25);
+  assert.equal(await pollCount(),start+1);
+  const began=performance.now();
+  assert.ok(running.child.kill('SIGTERM'));
+  const signal=await running.result;running=undefined;
+  const shutdownMs=performance.now()-began;
+  assert.equal(signal.result.report.stoppedBySignal,true);
+  assert.equal(signal.result.report.cyclesAttempted,1);
+  assert.equal(signal.result.spoolPending,0);
+  assert.equal(await pollCount(),start+1);assert.equal(received,1);
+  assert.ok(shutdownMs<3000,JSON.stringify({shutdownMs}));
+  console.log('SIGTERM DURABLE SHUTDOWN OK '+JSON.stringify({shutdownMs,report:signal.result.report}));
+  return {outage:outage.result,signal:signal.result,shutdownMs};
+ }finally{
+  if(running){running.child.kill('SIGKILL');await running.result.catch(()=>{});}
+  for(const socket of [...sockets])socket.destroy();
+  server.closeAllConnections();
+  await Promise.all([new Promise(resolve=>server.close(resolve)),new Promise(resolve=>proxy.close(resolve))]);
+ }
+}
+
 async function report(){
  mkdirSync(output,{recursive:true});
  const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-loop-'));
@@ -51,7 +133,8 @@ async function report(){
   assert.deepEqual(health,{consecutive_failures:0,durable:true,postgres:true,spool_pending_count:0});
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.stop_evidence")).rows[0].count)>0);
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.live_vehicle_state")).rows[0].count)>0);
-  const metrics={...result,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
+  const lifecycle=await outageAndSignal(pool,dir,workload);
+  const metrics={...result,lifecycle,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
   const md=['# Native local HTTP polling loop','',JSON.stringify(metrics,null,2)].join('\n')+'\n';
   writeFileSync(join(output,'report.json'),JSON.stringify(metrics,null,2));writeFileSync(join(output,'report.md'),md);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);

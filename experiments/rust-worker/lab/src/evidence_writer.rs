@@ -62,7 +62,7 @@ pub fn connect_local()->Result<Client>{
     }
     config.connect_timeout(std::time::Duration::from_secs(3));
     let mut pg=config.connect(NoTls)?;
-    pg.query_one("SELECT set_config('statement_timeout','5000',false)",&[])?;
+    pg.query_one("SELECT set_config('statement_timeout','30000',false)",&[])?;
     Ok(pg)
 }
 const SNAPSHOT:&str="SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.stop_evidence e";
