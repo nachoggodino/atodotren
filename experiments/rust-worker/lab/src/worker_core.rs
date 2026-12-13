@@ -5,7 +5,7 @@ use std::{path::Path,fs};
 use chrono::{DateTime,Duration};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 fn arr(v:&Value)->&[Value]{v.as_array().map(Vec::as_slice).unwrap_or(&[])}
-fn identities(feed:&Value,captured:&str)->Result<Value>{
+pub(crate) fn identities(feed:&Value,captured:&str)->Result<Value>{
  let (mut descriptors,mut routes,mut stops)=(vec![],vec![],vec![]);
  for e in arr(&feed["entities"]){
   if e["kind"]=="alert"{

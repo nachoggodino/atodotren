@@ -106,6 +106,7 @@ impl Data{
 #[derive(Default)]
 pub struct StaticCache{version:Option<Version>,checked:Option<i64>,covered:BTreeSet<Lookup>,data:Data,usable:bool}
 impl StaticCache{
+ pub fn offline(&self,req:&Value)->Result<(Value,bool)>{self.fallback(req,&requested(req))}
  fn fallback(&self,req:&Value,wanted:&BTreeSet<Lookup>)->Result<(Value,bool)>{
   if !self.usable{return Err("no usable static index".into())}
   let incomplete=wanted.difference(&self.covered).cloned().collect();
