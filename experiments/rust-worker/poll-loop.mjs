@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn,spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as tcpServer,connect } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -91,6 +91,40 @@ async function outageAndSignal(pool,dir,workload){
  }
 }
 
+async function serviceCandidate(pool,dir,workload){
+ const server=createServer((req,res)=>{res.writeHead(200,{'Content-Type':'application/x-protobuf'}).end(workload.feeds[0].trip_updates);});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const env={...process.env,ATODOTREN_NATIVE_EXPERIMENT:'true',DATABASE_URL:process.env.TEST_WORKER_DATABASE_URL,DATABASE_SSL_MODE:'disable',DATABASE_CA_CERT_PATH:'',GTFS_RT_TRIP_UPDATES_ENABLED:'true',GTFS_RT_TRIP_UPDATES_URL:'http://127.0.0.1:'+server.address().port+'/trips',GTFS_RT_VEHICLE_POSITIONS_ENABLED:'false',GTFS_RT_SERVICE_ALERTS_ENABLED:'false',GTFS_RT_CYCLE_INTERVAL_MS:'10000',SQLITE_SPOOL_PATH:join(dir,'service.sqlite'),SQLITE_SPOOL_MAX_BYTES:'67108864',HEARTBEAT_URL:'',SMTP_HOST:'',TELEGRAM_BOT_TOKEN:'',TELEGRAM_CHAT_ID:''};
+ function reject(overrides){
+  const r=spawnSync(binary,['ingest','--once'],{encoding:'utf8',env:{...env,...overrides},timeout:5000});
+  assert.notEqual(r.status,0);assert.equal(r.signal,null);
+ }
+ let child;
+ try{
+  reject({ATODOTREN_NATIVE_EXPERIMENT:'false'});
+  reject({DATABASE_URL:'postgresql://atodotren_worker:placeholder@127.0.0.1/not_audit'});
+  reject({GTFS_RT_TRIP_UPDATES_URL:'https://example.invalid/feed'});
+  reject({SMTP_HOST:'example.invalid'});
+  const before=Number((await pool.query('SELECT count(*) FROM ingest.poll_run')).rows[0].count);
+  child=spawn(binary,['ingest'],{env});let out='',err='',signaled=false,started;
+  const timeout=setTimeout(()=>child.kill('SIGKILL'),30000);timeout.unref();
+  const stopped=await new Promise((resolve,reject)=>{
+   child.stdout.on('data',d=>out+=d);
+   child.stderr.on('data',d=>{err+=d;if(!signaled&&err.includes('ingest.cycle')){signaled=true;started=performance.now();child.kill('SIGTERM');}});
+   child.on('error',reject);child.on('close',(code,signal)=>{clearTimeout(timeout);if(code!==0){reject(Error('ingest '+code+' '+signal+' '+err));return}resolve(JSON.parse(out))});
+  });
+  assert.equal(stopped.report.cyclesAttempted,1);
+  assert.equal(stopped.report.successfulCycles,1);
+  assert.equal(stopped.report.stoppedBySignal,true);
+  assert.equal(stopped.report.postgresPersistedFeeds,1);
+  assert.equal(stopped.spoolPending,0);
+  assert.equal(Number((await pool.query('SELECT count(*) FROM ingest.poll_run')).rows[0].count),before+1);
+  const shutdownMs=performance.now()-started;assert.ok(shutdownMs<3000);
+  console.log('NATIVE INGEST SERVICE CANDIDATE OK '+JSON.stringify({shutdownMs,report:stopped.report}));
+  return {shutdownMs,report:stopped.report};
+ }finally{if(child&&child.exitCode===null&&child.signalCode===null)child.kill('SIGKILL');server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+}
+
 async function report(){
  mkdirSync(output,{recursive:true});
  const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-loop-'));
@@ -138,7 +172,8 @@ async function report(){
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.stop_evidence")).rows[0].count)>0);
   assert.ok(Number((await pool.query("SELECT count(*) FROM ingest.live_vehicle_state")).rows[0].count)>0);
   const lifecycle=await outageAndSignal(pool,dir,workload);
-  const metrics={...result,lifecycle,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
+  const service=await serviceCandidate(pool,dir,workload);
+  const metrics={...result,lifecycle,service,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,counts};
   const md=['# Native local HTTP polling loop','',JSON.stringify(metrics,null,2)].join('\n')+'\n';
   writeFileSync(join(output,'report.json'),JSON.stringify(metrics,null,2));writeFileSync(join(output,'report.md'),md);
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);

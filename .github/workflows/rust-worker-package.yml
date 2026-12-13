@@ -1,0 +1,55 @@
+name: Experimental native runtime packaging
+on:
+  push:
+    branches: [experiment/rust-worker]
+    paths:
+      - 'experiments/rust-worker/lab/**'
+      - 'experiments/rust-worker/Dockerfile.runtime'
+      - '.github/workflows/rust-worker-package.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Resolve lockfile
+        run: |
+          manifest=experiments/rust-worker/lab/Cargo.toml
+          if [[ ! -f experiments/rust-worker/lab/Cargo.lock ]]; then
+            cargo generate-lockfile --manifest-path "$manifest"
+            echo 'LOCKFILE_REVIEW_REQUIRED'
+          fi
+          sha256sum experiments/rust-worker/lab/Cargo.lock
+          if [[ "$(uname -m)" == aarch64 ]]; then
+            python3 -c 'from pathlib import Path; import base64; x=Path("experiments/rust-worker/lab/Cargo.lock").read_bytes(); s=base64.b64encode(x).decode(); print("\n".join("LOCK_CHUNK:"+s[i:i+200] for i in range(0,len(s),200)))'
+          fi
+      - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - name: Build and verify native runtime image
+        run: |
+          mkdir -p rust-package-report/context
+          cp experiments/rust-worker/lab/target/release/atodotren-rust-lab rust-package-report/context/atodotren-native
+          docker build -f experiments/rust-worker/Dockerfile.runtime -t atodotren-native:audit rust-package-report/context
+          docker run --rm --network none atodotren-native:audit --version
+          docker run --rm --network none --entrypoint sh atodotren-native:audit -c 'test "$(id -u)" = 1000 && ! command -v node && test -w /spool'
+          if docker run --rm --network none atodotren-native:audit ingest --once; then exit 1; fi
+          if docker run --rm --network none atodotren-native:audit maintain --once; then exit 1; fi
+          {
+            echo "Native runtime image, no Node.js, UID 1000"
+            stat -c 'Binary bytes: %s' rust-package-report/context/atodotren-native
+            docker image inspect atodotren-native:audit --format 'Image bytes: {{.Size}}; architecture: {{.Architecture}}'
+            ldd rust-package-report/context/atodotren-native
+          } | tee rust-package-report/report.txt
+          cat rust-package-report/report.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: native-package-${{ matrix.runner }}
+          path: |
+            rust-package-report/report.txt
+            experiments/rust-worker/lab/Cargo.lock

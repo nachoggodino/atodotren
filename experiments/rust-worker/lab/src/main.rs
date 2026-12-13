@@ -34,6 +34,7 @@ use std::{env,fs,time::Instant};
 
 fn main() -> Result<(),Box<dyn std::error::Error>> {
     let a:Vec<String>=env::args().collect();
+    if a.get(1).map(String::as_str)==Some("--version"){println!("atodotren-native {} (experimental)",env!("CARGO_PKG_VERSION"));return Ok(());}
     if matches!(a.get(1).map(String::as_str),Some("maintain"|"ingest")){
         let once=match a.as_slice(){[_,_]=>false,[_,_,flag] if flag=="--once"=>true,_=>return Err("usage: ingest|maintain [--once]".into())};
         let result=if a[1]=="ingest"{poll_loop::serve(once)?}else{maintenance::serve(once)?};
