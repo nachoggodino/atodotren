@@ -15,9 +15,9 @@ pub(crate) struct Evidence {
     pub source_timestamp:Option<i64>, pub idempotency_key:String, pub arrival_time:Option<i64>,
     pub arrival_delay:Option<i64>, pub stop_relationship:String,
 }
-#[derive(Serialize,Default)]
+#[derive(Serialize,Default,Clone)]
 pub(crate) struct Counts { stale:u64, duplicate:u64 }
-#[derive(Serialize)]
+#[derive(Serialize,Clone)]
 #[serde(rename_all="camelCase")]
 pub struct State {
     stop_sequence:i64, scheduled_arrival_at:i64, renfe_arrival_at:Option<i64>,

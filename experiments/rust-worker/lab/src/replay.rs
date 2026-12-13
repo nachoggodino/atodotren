@@ -1,7 +1,7 @@
 //! Keyset-paged native replay of actual evidence, retaining only stop states and metadata.
 use crate::{evidence_writer,reduce_typed::{State,Counts,Evidence,Classification}};
 use serde_json::{Value,json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap,VecDeque};
 use postgres::IsolationLevel;
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 const PAGE:&str="SELECT jsonb_build_object(
@@ -16,7 +16,7 @@ const PAGE:&str="SELECT jsonb_build_object(
  AND service_date=$3::text::date AND start_time IS NOT DISTINCT FROM $4
  AND ($5::text IS NULL OR (captured_at,id)>($5::text::timestamptz,$6::text::bigint))
  ORDER BY captured_at,id LIMIT 128";
-#[derive(Default)]
+#[derive(Default,Clone)]
 struct Metadata{
     first:Option<String>,last:Option<String>,winner:Option<(bool,i64,String,String,String)>,provided:bool
 }
@@ -36,46 +36,123 @@ impl Metadata{
         }
     }
 }
-pub fn run(f:&Value)->Result<Value>{
-    let mut pg=evidence_writer::connect_local()?;
-    let mut tx=pg.build_transaction().isolation_level(IsolationLevel::RepeatableRead).read_only(true).start()?;
-    tx.batch_execute("LOCK TABLE ingest.stop_evidence IN ACCESS SHARE MODE")?;
-    let stmt=tx.prepare(PAGE)?;
-    let mut out=Vec::new();
-    for journey in f["journeys"].as_array().ok_or("journeys")?{
-        let args=journey["args"].as_array().ok_or("args")?;
-        let v=args[0].as_str().ok_or("feed version")?;
-        let trip=args[1].as_str().ok_or("trip")?;
-        let day=args[2].as_str().ok_or("day")?;
-        let start=args[3].as_str();
-        let mut states:BTreeMap<i64,State>=BTreeMap::new();
-        for stop in journey["stops"].as_array().ok_or("stops")?{
-            let seq=stop[0].as_i64().ok_or("seq")?;
-            states.insert(seq,State::empty(seq,stop[1].as_i64().ok_or("arrival")?));
-        }
-        let mut meta=Metadata::default();let mut counts=Counts::default();let(mut canceled,mut unresolved)=(false,0);
-        let mut cursor:Option<(String,String)>=None;
-        let mut pages=0;
-        loop{
-            let capture=cursor.as_ref().map(|c|c.0.as_str());
-            let id=cursor.as_ref().map(|c|c.1.as_str());
-            let rows=tx.query(&stmt,&[&v,&trip,&day,&start,&capture,&id])?;
-            let n=rows.len();pages+=1;
-            for row in rows{
-                let row:Value=serde_json::from_str(&row.get::<_,String>(0))?;
-                let e:Evidence=serde_json::from_value(row.clone())?;
-                meta.add(&e,&row);
-                if matches!(e.classification,Classification::TripCancellation){canceled=true;}
-                else if let Some(seq)=e.stop_sequence{
-                    if let Some(s)=states.get_mut(&seq){s.apply(&e,&mut counts);}else{unresolved+=1;}
-                }
-                cursor=Some((row["cursor"][0].as_str().unwrap().to_owned(),row["cursor"][1].as_str().unwrap().to_owned()));
-            }
-            if n<128{break}
-        }
-        let values:Vec<_>=states.into_values().map(|mut s|{s.materialize_signature();s}).collect();
-        out.push(json!({"states":values,"counts":counts,"unresolved":unresolved,"canceled":canceled,"cursor":cursor,
-            "firstId":meta.first,"lastId":meta.last,"provenance":meta.provenance(),"pages":pages}));
+
+#[derive(Clone)]
+struct Replay{
+ states:BTreeMap<i64,State>,meta:Metadata,counts:Counts,canceled:bool,unresolved:u64,cursor:Option<(String,String)>
+}
+impl Replay{
+ fn empty(journey:&Value)->Result<Self>{
+  let mut states=BTreeMap::new();
+  for s in journey["stops"].as_array().ok_or("stops")?{
+   let seq=s[0].as_i64().ok_or("seq")?;
+   states.insert(seq,State::empty(seq,s[1].as_i64().ok_or("arrival")?));
+  }
+  Ok(Self{states,meta:Metadata::default(),counts:Counts::default(),canceled:false,unresolved:0,cursor:None})
+ }
+ fn output(&self,pages:u64)->Value{
+  let states:Vec<_>=self.states.values().cloned().map(|mut s|{s.materialize_signature();s}).collect();
+  json!({"states":states,"counts":self.counts,"unresolved":self.unresolved,"canceled":self.canceled,"cursor":self.cursor,
+    "firstId":self.meta.first,"lastId":self.meta.last,"provenance":self.meta.provenance(),"pages":pages})
+ }
+}
+#[derive(Clone,PartialEq,Eq)]
+struct Version{version:String,prefix:String,partition:Option<String>}
+struct Entry{version:Version,topology:Value,replay:Replay,bytes:usize}
+#[derive(Default)]
+struct Checkpoints{entries:BTreeMap<String,Entry>,lru:VecDeque<String>,bytes:usize}
+impl Checkpoints{
+ fn forget(&mut self,key:&str){if let Some(e)=self.entries.remove(key){self.bytes-=e.bytes;}self.lru.retain(|k|k!=key);}
+ fn get(&mut self,key:&str,v:&Version,topology:&Value)->Option<(Replay,bool)>{
+  let e=self.entries.get(key)?;
+  if e.version.prefix!=v.prefix||e.version.partition!=v.partition||&e.topology!=topology{self.forget(key);return None}
+  let result=(e.replay.clone(),e.version.version==v.version);
+  self.lru.retain(|k|k!=key);self.lru.push_back(key.to_owned());Some(result)
+ }
+ fn remember(&mut self,key:String,v:Version,topology:Value,replay:Replay){
+  self.forget(&key);
+  if replay.states.len()>256||replay.cursor.is_none(){return}
+  // Serialized accounting estimate, not a process RSS guarantee.
+  let bytes=key.len()+v.version.len()+v.prefix.len()+v.partition.as_ref().map_or(0,String::len)+topology.to_string().len()+replay.output(0).to_string().len()+replay.meta.winner.as_ref().map_or(0,|w|w.2.len()+w.3.len()+w.4.len()+16);
+  if bytes>1024*1024{return}
+  while self.entries.len()>=128||self.bytes+bytes>1024*1024{
+   let Some(old)=self.lru.front().cloned()else{break};self.forget(&old);
+  }
+  self.bytes+=bytes;self.lru.push_back(key.clone());self.entries.insert(key,Entry{version:v,topology,replay,bytes});
+ }
+}
+const VERSION:&str="SELECT version::text,prefix_version::text,
+ (SELECT string_agg(relid::oid::text||':'||pg_relation_filenode(relid)::text,',' ORDER BY relid::oid)
+ FROM pg_partition_tree('ingest.stop_evidence') WHERE isleaf) AS partition_identity
+ FROM ingest.journey_evidence_version
+ WHERE service_date=$3::text::date AND feed_version_id=$1::text::bigint AND source_trip_id=$2 AND start_time IS NOT DISTINCT FROM $4";
+pub fn run(f:&Value)->Result<Value>{run_mode(f,false)}
+pub fn run_checkpoint(f:&Value)->Result<Value>{run_mode(f,true)}
+fn run_mode(f:&Value,checkpoint:bool)->Result<Value>{
+ let mut pg=evidence_writer::connect_local()?;
+ let mut tx=pg.build_transaction().isolation_level(IsolationLevel::RepeatableRead).read_only(true).start()?;
+ tx.batch_execute("LOCK TABLE ONLY ingest.stop_evidence IN ACCESS SHARE MODE")?;
+ let stmt=tx.prepare(PAGE)?;
+ let mut out=Vec::new();let mut cache=Checkpoints::default();
+ for journey in f["journeys"].as_array().ok_or("journeys")?{
+  let args=journey["args"].as_array().ok_or("args")?;
+  let v=args[0].as_str().ok_or("feed version")?;
+  let trip=args[1].as_str().ok_or("trip")?;
+  let day=args[2].as_str().ok_or("day")?;
+  let start=args[3].as_str();
+  let topology=&journey["stops"];
+  let key=json!([v,trip,day,start,"canonical-v1"]).to_string();
+  let version=if checkpoint{tx.query_opt(VERSION,&[&v,&trip,&day,&start])?.map(|r|Version{version:r.get(0),prefix:r.get(1),partition:r.get(2)})}else{None};
+  let (mut replay,unchanged)=match version.as_ref().and_then(|ver|cache.get(&key,ver,topology)){
+   Some(x)=>x,None=>(Replay::empty(journey)?,false)
+  };
+  let mut pages=0;
+  if !unchanged{loop{
+   let capture=replay.cursor.as_ref().map(|c|c.0.as_str());
+   let id=replay.cursor.as_ref().map(|c|c.1.as_str());
+   let rows=tx.query(&stmt,&[&v,&trip,&day,&start,&capture,&id])?;
+   let n=rows.len();pages+=1;
+   for row in rows{
+    let row:Value=serde_json::from_str(&row.get::<_,String>(0))?;
+    let e:Evidence=serde_json::from_value(row.clone())?;
+    replay.meta.add(&e,&row);
+    if matches!(e.classification,Classification::TripCancellation){replay.canceled=true;}
+    else if let Some(seq)=e.stop_sequence{
+     if let Some(s)=replay.states.get_mut(&seq){s.apply(&e,&mut replay.counts);}else{replay.unresolved+=1;}
     }
-    tx.rollback()?;Ok(json!(out))
+    replay.cursor=Some((row["cursor"][0].as_str().unwrap().to_owned(),row["cursor"][1].as_str().unwrap().to_owned()));
+   }
+   if n<128{break}
+  }}
+  out.push(replay.output(pages));
+  if let Some(ver)=version{cache.remember(key,ver,topology.clone(),replay);}else{cache.forget(&key);}
+ }
+ tx.rollback()?;Ok(json!(out))
+}
+#[cfg(test)]
+mod tests{
+ use super::*;
+ fn sample()->Replay{
+  let mut r=Replay::empty(&json!({"stops":[[1,1000]]})).unwrap();
+  r.cursor=Some(("2026-01-01 00:00:00+00".into(),"1".into()));r
+ }
+ fn version(v:&str,p:&str,part:&str)->Version{Version{version:v.into(),prefix:p.into(),partition:Some(part.into())}}
+ #[test]
+ fn invalidation_and_append(){
+  let mut c=Checkpoints::default();let topology=json!([[1,1000]]);
+  c.remember("k".into(),version("1","1","p"),topology.clone(),sample());
+  assert!(c.get("k",&version("1","1","p"),&topology).unwrap().1);
+  assert!(!c.get("k",&version("2","1","p"),&topology).unwrap().1);
+  assert!(c.get("k",&version("3","2","p"),&topology).is_none());
+  c.remember("k".into(),version("1","1","p"),topology.clone(),sample());
+  assert!(c.get("k",&version("1","1","q"),&topology).is_none());
+  c.remember("k".into(),version("1","1","p"),topology.clone(),sample());
+  assert!(c.get("k",&version("1","1","p"),&json!([[1,2000]])).is_none());
+ }
+ #[test]
+ fn bounded_lru(){
+  let mut c=Checkpoints::default();
+  for i in 0..140{c.remember(i.to_string(),version("1","1","p"),json!([[1,1000]]),sample());}
+  assert_eq!(c.entries.len(),128);assert!(!c.entries.contains_key("0"));assert!(c.entries.contains_key("139"));assert!(c.bytes<=1024*1024);
+ }
 }
