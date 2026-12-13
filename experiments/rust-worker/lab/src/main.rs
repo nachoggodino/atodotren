@@ -14,6 +14,7 @@ mod worker_core;
 mod stop_writer;
 mod committed_replay;
 mod closure;
+mod acquire;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -57,6 +58,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         "static-index"=>{assert_eq!(repeat,1);result=static_index::run(&fixture)?;},
         "persist"=>{assert_eq!(repeat,1);result=persist::run(&fixture)?;},
         "committed-replay"=>{assert_eq!(repeat,1);result=committed_replay::run(&fixture,std::path::Path::new(&a[4]))?;},
+        "acquire"=>{assert_eq!(repeat,1);result=acquire::run(&fixture)?;},
         "close-journeys"=>{assert_eq!(repeat,1);result=closure::run(&fixture)?;},
         "canonical-stops"=>{assert_eq!(repeat,1);result=stop_writer::run(&fixture)?;},
         "replay-checkpoint"=>{assert_eq!(repeat,1);result=replay::run_checkpoint(&fixture)?;},
