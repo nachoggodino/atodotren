@@ -122,6 +122,9 @@ d start -a "$cid"
 [[ $(d inspect "$cid" --format '{{.State.ExitCode}} {{.State.OOMKilled}}') == '0 false' ]]
 d rm -v "$cid" >/dev/null;cid=""
 cp "$src/experiments/rust-worker/pi-audit.sh" "$src/docker/postgres/init/001-runtime-roles.sh" "$bundle/"
+# PostgreSQL init executes as its own UID. The private parent stays 0700;
+# only the disposable init file must be readable/executable inside the mount.
+chmod 0755 "$bundle/001-runtime-roles.sh"
 printf '%s\n' "$commit" > "$bundle/candidate.txt"
 d image inspect "$image" --format '{{.Id}}' > "$bundle/local-image.txt"
 (cd "$bundle" && sha256sum pi-audit.sh 001-runtime-roles.sh candidate.txt local-image.txt > pi-audit.sha256)

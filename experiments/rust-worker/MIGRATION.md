@@ -12,17 +12,34 @@ This is an experimental branch, not a deployable service. Existing production Ty
 - Experimental runtime image: native Ubuntu 24.04 CI build, non-root UID 1000, no Node.js, no production Compose changes. `Cargo.lock` is committed; packaging passed before SMTP was added. Locked builds must pass again with the updated dependency graph.
 - Notification episode tracking has a differential audit against the PostgreSQL-backed TypeScript tracker using mock transports. The loop now observes the same heartbeat, matching, malformed, spool, stale and persistence incidents as the TS worker with persisted episodes and no real transport configured. SMTP local delivery and mandatory STARTTLS downgrade rejection passed in both architectures. Real SMTP TLS/authenticated provider compatibility and end-to-end notification behavior remain release gates. Telegram delivery stays in the existing independent `telegram-ops` service, consuming persisted incident episodes.
 
-- Concurrent resource soak: 60 cycles of 120 trains with both worker and maintenance running, using independent disposable databases per runtime. Sampled RSS/PSS and CPU are process-only; PostgreSQL and the harness are excluded. ARM64 baseline passed: combined stable RSS 260.18 → 25.24 MiB, stable PSS 186.66 → 18.71 MiB, sampled CPU 7760 → 5240 ms. Maintenance performed 31 TS vs 28 Rust cycles, so CPU totals are not per-operation comparisons. Both persisted 180 polls, 21720 evidence rows, 120 journeys and 1560 stops. Extended ARM64 300-cycle case passed: stable combined RSS 327.07 → 25.36 MiB, PSS 253.55 → 18.38 MiB, CPU 11300 → 10590 ms, 151 maintenance cycles each, 108120 evidence rows. Rust early/late RSS 25.36 → 25.36 MiB. Peak 480-train case exposed a harness drain bug: missing journeys were excluded by an inner join. Drain now uses the same candidate predicate as canonicalization; rerun before claiming peak parity. This is a controlled soak, not a long-term stability guarantee.
+- Concurrent resource soak: 60 cycles of 120 trains with both worker and maintenance running, using independent disposable databases per runtime. Sampled RSS/PSS and CPU are process-only; PostgreSQL and the harness are excluded. ARM64 baseline passed: combined stable RSS 260.18 → 25.24 MiB, stable PSS 186.66 → 18.71 MiB, sampled CPU 7760 → 5240 ms. Maintenance performed 31 TS vs 28 Rust cycles, so CPU totals are not per-operation comparisons. Both persisted 180 polls, 21720 evidence rows, 120 journeys and 1560 stops. Extended ARM64 300-cycle case passed: stable combined RSS 327.07 → 25.36 MiB, PSS 253.55 → 18.38 MiB, CPU 11300 → 10590 ms, 151 maintenance cycles each, 108120 evidence rows. Rust early/late RSS 25.36 → 25.36 MiB. Peak ARM64 480-train case passed after fixing the drain predicate (run 49118542437): 486.23 → 45.52 MiB stable combined RSS, 412.75 → 38.54 MiB PSS, 30640 → 21280 ms sampled CPU; 86880 evidence rows, 480 journeys and 6240 stops. Maintenance cycles differed (38 TS vs 23 Rust). This is a controlled soak, not a long-term stability guarantee.
 
 ## Release blockers
 - Wire the worker and maintenance daemons to their production environment config, TLS, reconnect/statement deadlines, signal-driven shutdown, operational health/alert semantics, heartbeat, existing CLI and Docker/Compose contracts. Verify runtime roles and database schema compatibility without changing production.
 - Verify canonicalization error isolation, timetable opportunity claiming and evidence updates in longer, concurrent tests. Exercise real database outage and process interruption; use single-owner spool and commit before acknowledgement.
 - Finish automatic analytics/retention and scheduler parity in CI. Verify finalized source and aggregate checksums before and after retention, including blocked/unverified inputs.
 - Commit a reviewed dependency lockfile, check reproducible ARM64 builds and memory of long-lived services. Benchmark at least realistic normal and peak loads, including outage/recovery.
-- Run a shadow replay on the Pi with isolated storage, compare RSS/PSS, CPU per poll, evidence and output equivalence. Exercise rollback before switching the production service. No live dual writes.
+- Pi synthetic soak passed; run representative captured-feed replay with isolated storage and compare exact outputs and operation-normalized CPU. Exercise rollback before switching the production service. No live dual writes.
 - Avoid changing the database schema just to port runtimes. Never extrapolate peak RSS reductions from isolated process runs to the combined worker and maintenance service.
 
-CI uses synthetic deterministic fixtures and disposable local PostgreSQL only. Process CPU includes startup/serialization; streamed variants include digest overhead and retain only per-feed hashes. Actual Pi savings are not established by these tests.
+CI uses synthetic deterministic fixtures and disposable local PostgreSQL only. Process CPU includes startup/serialization; streamed variants include digest overhead and retain only per-feed hashes. Actual Raspberry Pi synthetic-workload results are recorded below; production savings have not yet been measured.
 
 ## Hardware handoff
 See [PI-AUDIT.md](PI-AUDIT.md) for a read-only Pi inventory and release/rollback gates. The packaging workflow exports a checksum-verified audit image so Rust need not be compiled on the Pi.
+
+## Physical Raspberry Pi validation (2026-12-13)
+
+User-supplied report from aarch64 4-core slender-pi, based on commit `50fb7ee77355b1031d1c3d745b2129b6ea086e57`. Report.md SHA-256 as supplied: `6ef12d6ac4c6f69192656cc38df1ccdd9e9ac61edf7667d43b1aa1fde51e3a00`. Raw report not independently retrieved. The operator explicitly authorized local removal of resource limits/watchdogs because the host does not expose memory/swap cgroups; only two experimental launcher scripts were adapted. Disposable DB, loopback and separate spool were retained. No production service replaced.
+
+| Metric | TypeScript | Rust |
+|---|---:|---:|
+| Worker sampled CPU (ms) | 6730 | 5700 |
+| Worker peak RSS (MiB) | 234.84 | 17.95 |
+| Worker warm median RSS (MiB) | 176.83 | 16.44 |
+| Worker warm median PSS (MiB) | 143.01 | 14.95 |
+| Maintenance sampled CPU (ms) | 1770 | 1890 |
+| Maintenance peak RSS (MiB) | 119.84 | 9.20 |
+| Combined sampled CPU (ms) | 8490 | 7560 |
+| Combined peak RSS (MiB) | 324.06 | 27.16 |
+
+60 cycles, 120 trains, 180 persisted feeds, 21720 evidence rows, 120 journeys, 1560 stops; equivalent reported counts, zero errors/invalid/pending spool. Combined peak RSS -91.6%, sampled CPU -11.0%. Maintenance completed 31 TS vs 20 Rust cycles, so the sampled CPU is not operation-normalized; investigate timing and database round trips, do not infer faster maintenance from memory savings. Build rustc/cargo 1.100.1 release took 3m46s. Node 24.24.0/npm 11.21.3 build and test compilation passed. Post-audit host: 4.50 GiB available memory, ~1 MiB swap free, 51.3 C, 98 GiB free disk; temporary containers cleaned up and production healthy per operator. PostgreSQL init file permission corrected locally; preserve that fix in launcher. Rustls deprecated ring provider warning and three moderate npm advisories reported; identify and review before release rather than changing cryptography or dependencies blindly.

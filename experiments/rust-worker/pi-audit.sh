@@ -79,7 +79,11 @@ for runtime in ts rust; do
   if d exec "$dbid" pg_isready -h 127.0.0.1 -U postgres -d atodotren_audit >/dev/null 2>&1; then ready=1;break;fi
   sleep 1
  done
- [[ $ready == 1 ]] || { echo 'Disposable PostgreSQL did not start'; exit 1; }
+ if [[ $ready != 1 ]]; then
+  d logs "$dbid" > "$out/$runtime-postgres-startup.log" 2>&1 || true
+  echo 'Disposable PostgreSQL did not start; see local startup log'
+  exit 1
+ fi
  # Share the private loopback of this disposable DB, with no external NIC.
  jobid=$(d create --name "$job" --network "container:$dbid" --memory 1024m --memory-swap 1024m --cpus 1 --pids-limit 128 \
   --user "$(id -u):$(id -g)" --mount "type=bind,source=$out,target=/app/rust-soak-report" \

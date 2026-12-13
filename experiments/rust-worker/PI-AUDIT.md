@@ -22,8 +22,12 @@ The launcher archives the pinned Git commit into a fresh private directory under
 
 The existing isolated comparison starts only after the local image smoke check. Default is 60 cycles; `PI_AUDIT_CYCLES=20` permits a smaller smoke run. Stop on any safety limit or build failure, do not increase resource caps automatically. The launcher retains build logs, host monitor and test results in its own directory, and removes only its disposable containers.
 
+## Physical audit result
+
+The operator completed the 60-cycle synthetic comparison on slender-pi using locally adapted launchers (explicitly authorized without cgroup caps). See [MIGRATION.md](MIGRATION.md) for the supplied numbers and provenance. The source launcher keeps its default safety policy. A repeat is not required merely to confirm the RAM benefit.
+
 ## Gate 3: release and rollback (not approved yet)
 
-Before switching any live service: finish peak-load parity; compare representative production feed replay (sanitized, immutable captured fixtures); verify Neon TLS/roles and SMTP TLS/authentication without exposing secrets; prove shutdown during active SQL and HTTP, and validate both services with the production healthcheck contract. Verify exact SQL output and resource budgets, not only row counts.
+Before switching any live service: compare representative production feed replay (sanitized, immutable captured fixtures); verify Neon TLS/roles and SMTP TLS/authentication without exposing secrets; prove shutdown during active SQL and HTTP, and validate both services with the production healthcheck contract. Verify exact SQL output and resource budgets, not only row counts.
 
 Deploy only after explicit approval and a pinned tested image. Keep the existing Node image and Compose definitions available. Never run two worker processes against the same SQLite spool, or two ingesters against the same production database. Stop the old worker gracefully, record pending count, then start the new worker with the same volume and permissions only when cross-runtime replay has been validated. Maintenance must remain single-owner. Monitor poll freshness, matching, spool, version/checksum parity, memory/CPU, restart count and health. On any failure, stop native processes gracefully before restoring the pinned TS image; preserve spool and DB; no database reset, migrations, deletes or volume recreation. Telegram, static import and administration remain TS. A production switch is intentionally not possible with the current experimental binary.
