@@ -176,21 +176,32 @@ fn run_mode(f:&Value,path:&str,stream:bool)->Result<Value>{
   let kind=s(&spec["kind"]);let captured=s(&spec["capturedAt"]);let at=chrono::DateTime::parse_from_rfc3339(captured)?.timestamp();
   let bytes=fs::read(dir.join(s(&spec["file"])))?;
   let feed=match decoder::decode(&bytes,kind){Ok(v)=>v,Err(code)=>{push_result(&mut out,json!({"error":code}),stream);continue}};
+  let batch=normalize_decoded(&feed,captured,at,&idx,&candidates,f)?;
+  push_result(&mut out,json!({"ok":batch}),stream);
+ }
+ Ok(json!(out))
+}
+
+fn normalize_decoded(feed:&Value,captured:&str,at:i64,idx:&Index<'_>,candidates:&HashMap<&str,&Value>,f:&Value)->Result<Value>{
+ let kind=s(&feed["feedKind"]);
   let(mut matched,mut non,mut unmatched,mut invalid)=(0,0,0,0);let(mut ops,mut filtered)=(Vec::new(),Vec::new());let mut cache=Cache::new();
   for e in arr(&feed["invalidEntities"]){
-   invalid+=1;if e["routeId"].as_str().map_or(true,|r|r.starts_with("10")){ops.push(q(&feed,captured,e.clone()));}else{non+=1;}
+   invalid+=1;if e["routeId"].as_str().map_or(true,|r|r.starts_with("10")){ops.push(q(feed,captured,e.clone()));}else{non+=1;}
   }
   for e in arr(&feed["entities"]){
    let r=match s(&e["kind"]){
-    "trip_update"=>trip_entity(&feed,e,captured,at,&idx,&candidates,&mut cache)?,
-    "vehicle_position"=>vehicle_entity(&feed,e,captured,at,&idx,&candidates,&mut cache)?,
-    "alert"=>alert_entity(&feed,e,captured,&idx,&candidates,f,&mut cache)?,
+    "trip_update"=>trip_entity(feed,e,captured,at,idx,candidates,&mut cache)?,
+    "vehicle_position"=>vehicle_entity(feed,e,captured,at,idx,candidates,&mut cache)?,
+    "alert"=>alert_entity(feed,e,captured,idx,candidates,f,&mut cache)?,
     _=>return Err("unknown decoded entity".into())
    };
    if r.disposition=="non-madrid"{non+=1}else if r.disposition=="unmatched"{unmatched+=1}else if r.disposition=="ambiguous"||r.invalid{invalid+=1}else{matched+=1}
    ops.extend(r.ops);if let Some(e)=r.filtered{filtered.push(e)}
   }
-  push_result(&mut out,json!({"ok":{"feedKind":kind,"capturedAt":captured,"headerTimestamp":feed["headerTimestamp"],"operations":ops,"filteredEntities":filtered,"matchedMadridCount":matched,"nonMadridCount":non,"unmatchedCount":unmatched,"invalidCount":invalid}}),stream);
- }
- Ok(json!(out))
+  Ok(json!({"feedKind":kind,"capturedAt":captured,"headerTimestamp":feed["headerTimestamp"],"operations":ops,"filteredEntities":filtered,"matchedMadridCount":matched,"nonMadridCount":non,"unmatchedCount":unmatched,"invalidCount":invalid}))
+}
+pub fn normalize_one(feed:&Value,captured:&str,index:&Value)->Result<Value>{
+ let fixture:Fixture=serde_json::from_value(index.clone())?;let idx=Index::new(&fixture);
+ let candidates:HashMap<&str,&Value>=arr(&index["candidates"]).iter().map(|c|(s(&c["fixtureId"]),c)).collect();
+ normalize_decoded(feed,captured,chrono::DateTime::parse_from_rfc3339(captured)?.timestamp(),&idx,&candidates,index)
 }

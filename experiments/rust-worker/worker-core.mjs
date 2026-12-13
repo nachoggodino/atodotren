@@ -1,0 +1,108 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync,writeFileSync,readFileSync,appendFileSync,rmSync } from 'node:fs';
+import { mkdtemp,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve,join,dirname } from 'node:path';
+import { performance } from 'node:perf_hooks';
+import { gunzipSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
+import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
+import { decodeFeed,normalizeFeed,persistBatch,checksum,OutageSpool,inferenceServiceDates } from '../../packages/gtfs-realtime/dist/index.js';
+import { StaticMatchCache } from '../../packages/gtfs-realtime/dist/static-cache.js';
+import { readStaticMatchVersion,loadStaticMatchIndex } from '../../packages/gtfs-realtime/dist/matcher.js';
+const output=resolve('rust-core-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
+const snapshots={
+  evidence:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.stop_evidence e",
+  state:"SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY evidence_key),'[]'::jsonb)::text FROM ingest.evidence_state e",
+  polls:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id'-'persistence_duration_ms' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.poll_run e",
+  vehicles:"SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY state_key),'[]'::jsonb)::text FROM ingest.live_vehicle_state e",
+  alerts:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'updated_at' ORDER BY source_alert_id),'[]'::jsonb)::text FROM ingest.service_alert e",
+  targets:"SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY source_alert_id,target_order),'[]'::jsonb)::text FROM ingest.service_alert_target e",
+  quarantine:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.quarantined_entity e",
+  payloads:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.filtered_payload e",
+};
+
+function stable(v){if(v===null||typeof v!=='object')return JSON.stringify(v);if(Array.isArray(v))return '['+v.map(stable).join(',')+']';return '{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}';}
+const digest=v=>createHash('sha256').update(stable(v)).digest('hex');
+async function runTs(f,path,spoolPath){
+  const pool=workerPool(),client=await pool.connect(),spool=new OutageSpool(spoolPath,64*1024*1024);
+  let outage=false;
+  const cache=new StaticMatchCache(pool,async(...a)=>{if(outage)throw Error('version failure');return readStaticMatchVersion(...a)},async(...a)=>{if(outage)throw Error('load failure');return loadStaticMatchIndex(...a)});
+  const proxy={connect:async()=>({release(){},query:async(sql,args)=>{
+    if(sql==='BEGIN')return client.query('SAVEPOINT poll_batch');
+    if(sql==='COMMIT')return client.query('RELEASE SAVEPOINT poll_batch');
+    if(sql==='ROLLBACK'){await client.query('ROLLBACK TO SAVEPOINT poll_batch');return client.query('RELEASE SAVEPOINT poll_batch');}
+    return client.query(sql,args);
+  }})};
+  const totals={polls:0,postgres:0,spooled:0,replayed:0,matchedMadrid:0,nonMadrid:0,unmatched:0,invalid:0,evidenceInserted:0,evidenceRepeated:0},digests=[];
+  try{
+    await client.query('BEGIN');
+    for(const spec of f.feeds){
+      outage=spec.outage===true;
+      if(!outage)for(let item=spool.peek();item!==undefined;item=spool.peek()){
+        await persistBatch(proxy,item.envelope.poll,item.envelope.batch);spool.acknowledge(item.sequence);totals.replayed++;
+      }
+      const bytes=readFileSync(join(dirname(path),spec.file)),feed=decodeFeed(bytes,spec.kind);
+      const descriptors=feed.entities.flatMap(e=>e.kind==='alert'?e.targets.flatMap(t=>t.trip?[t.trip]:[]):[e.trip]);
+      const routes=feed.entities.flatMap(e=>e.kind==='alert'?e.targets.flatMap(t=>t.routeId?[t.routeId]:[]):[]);
+      const stops=feed.entities.flatMap(e=>e.kind==='alert'?e.targets.flatMap(t=>t.stopId?[t.stopId]:[]):[]);
+      const captured=new Date(spec.capturedAt),index=await cache.load(descriptors,routes,stops,inferenceServiceDates(captured),captured.getTime());
+      const batch=normalizeFeed(feed,captured,index),poll={feedKind:spec.kind,startedAt:spec.capturedAt,completedAt:spec.capturedAt,capturedAt:spec.capturedAt,feedHeaderTimestamp:feed.headerTimestamp,httpStatus:200,resultClass:'success',responseBytes:bytes.length,entityTotal:feed.entityTotal,matchedMadridCount:batch.matchedMadridCount,nonMadridCount:batch.nonMadridCount,unmatchedCount:batch.unmatchedCount,invalidCount:batch.invalidCount,responseDurationMs:0,persistenceDurationMs:0};
+      poll.idempotencyKey=checksum(poll);
+      for(const k of ['matchedMadrid','nonMadrid','unmatched','invalid'])totals[k]+=batch[k+'Count'];
+      totals.polls++;digests.push(digest(batch));
+      if(outage){assert.equal(spool.enqueue({poll,batch}).stored,true);totals.spooled++;}
+      else{const r=await persistBatch(proxy,poll,batch);totals.postgres++;totals.evidenceInserted+=r.evidenceInserted;totals.evidenceRepeated+=r.evidenceRepeated;}
+    }
+    assert.equal(spool.stats().pendingCount,0);
+    const result={totals,digests};
+    for(const [k,sql] of Object.entries(snapshots))result[k]=JSON.parse(Object.values((await client.query(sql)).rows[0])[0]);
+    await client.query('ROLLBACK');return result;
+  }finally{spool.close();client.release();await pool.end();}
+}
+function sample(v,file,tag){
+  const time=join(output,tag+'.time'),db=join(output,tag+'.sqlite');rmSync(db,{force:true});
+  const args=v==='rust'?[binary,'worker-core',file,'1',db]:[process.execPath,process.argv[1],'child',file,db];
+  const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
+  assert.equal(r.status,0,r.error?.message??r.stderr);
+  const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
+  for(const p of result.payloads){const plain=gunzipSync(Buffer.from(p.compressed_payload.slice(2),'hex')).toString('utf8');assert.equal(checksum(plain),p.content_checksum);p.compressed_payload=plain;}
+  return {result,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
+}
+function fixture(date,n,dir){
+  mkdirSync(dir,{recursive:true});
+  const running=prepareFeeds({date,scenario:'running',trains:n,count:8,rotate:false}),night=prepareFeeds({date,scenario:'night-alerts',count:1});
+  const feeds=[];
+  function add(kind,bytes,stamp,outage=false){const file=feeds.length+'.pb';writeFileSync(join(dir,file),bytes);feeds.push({file,kind,capturedAt:new Date(stamp).toISOString(),outage});}
+  add('service_alerts',night.feeds[0].service_alerts,night.start);
+  for(let i=0;i<running.feeds.length;i++)for(const kind of ['trip_updates','vehicle_positions',...(i%2===0?['service_alerts']:[])])add(kind,running.feeds[i][kind],running.start+i*30000,i===3||i===4);
+  const path=join(dir,'fixture.json');writeFileSync(path,JSON.stringify({feeds}));return path;
+}
+async function report(){
+  mkdirSync(output,{recursive:true});const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-core-')),data=[];
+  try{
+    await importFixture(pool,dir);
+    const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date;
+    await pool.query('SELECT ingest.ensure_realtime_partitions($1::date)',[date]);
+    for(const n of [12,120]){
+      const file=fixture(date,n,join(output,'fixture-'+n));let expected;
+      for(let i=0;i<3;i++)for(const v of (i%2===0?['ts','rust']:['rust','ts'])){
+        const {result,...m}=sample(v,file,n+'-'+i+'-'+v);
+        if(expected===undefined)expected=result;
+        assert.deepEqual(result,expected,'worker core parity '+n+' '+v);
+        assert.equal(result.totals.spooled,5);assert.equal(result.totals.replayed,5);
+        assert.ok(result.totals.evidenceInserted>0);
+        data.push({n,v,...m});
+      }
+      assert.equal(Number((await admin.query('SELECT count(*) FROM ingest.stop_evidence')).rows[0].count),0);
+      console.log('WORKER CORE PARITY OK '+n);
+    }
+    const lines=['# Native worker core (local protobuf + static DB + matching + persistence + spool)','','| Trains | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---:|---|---:|---:|---:|'];
+    for(const n of [12,120])for(const v of ['ts','rust']){const xs=data.filter(x=>x.n===n&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];lines.push('| '+[n,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');}
+    const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
+  }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
+}
+if(process.argv[2]==='child'){
+  const path=process.argv[3],f=JSON.parse(readFileSync(path,'utf8')),start=performance.now(),result=await runTs(f,path,process.argv[4]);console.log(JSON.stringify({workMs:performance.now()-start,result}));
+}else await report();
