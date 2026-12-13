@@ -57,7 +57,7 @@ pub fn persist_evidence(tx:&mut impl GenericClient,ops:&[Value])->Result<(u64,u6
 pub fn connect_local()->Result<Client>{
     let config:postgres::Config=std::env::var("TEST_WORKER_DATABASE_URL")?.parse()?;
     if config.get_dbname()!=Some("atodotren_audit") || config.get_user()!=Some("atodotren_worker") ||
-       config.get_hosts().len()!=1 || !matches!(&config.get_hosts()[0],Host::Tcp(h) if h=="127.0.0.1"){
+       config.get_hosts().len()!=1 || config.get_hostaddrs().iter().any(|a|!a.is_loopback()) || !matches!(&config.get_hosts()[0],Host::Tcp(h) if h=="127.0.0.1"){
         return Err("refusing non-disposable database".into())
     }
     Ok(config.connect(NoTls)?)

@@ -84,6 +84,10 @@ fn process(tx:&mut impl GenericClient,k:&Value,cache:&mut Checkpoints,report:&mu
  execute(tx,UPDATE,&[date.clone(),id,lineage["lastRelationship"].clone(),json!(lifecycle),lineage["firstAt"].clone(),lineage["lastAt"].clone(),finalize.clone(),json!(ALGO),json!(0),prov["startDateSource"].clone(),prov["matchingMethod"].clone(),prov["matchingVersion"].clone(),prov["matchingConfidence"].clone(),start.clone(),version.as_ref().map(|v|json!(v.token())).unwrap_or(Value::Null)])?;
  Ok(Some((key,version,actual,replay,finalize.is_null()&&topology_same)))
 }
+fn classify_error(e:&(dyn std::error::Error+'static))->&'static str{
+ let state=e.downcast_ref::<postgres::Error>().and_then(|e|e.code()).map(|s|s.code()).unwrap_or("");
+ match state{"23503"|"23514"|"P0001"=>"lineage_or_constraint","42P01"|"3F000"=>"migration_missing",_=>"database"}
+}
 pub fn canonicalize(pg:&mut Client,cache:&mut Checkpoints,opts:&Value)->Result<Value>{
  let limit=opts["limit"].as_u64().unwrap_or(100);
  if !(1..=10000).contains(&limit){return Err("invalid limit".into())}
@@ -99,7 +103,7 @@ pub fn canonicalize(pg:&mut Client,cache:&mut Checkpoints,opts:&Value)->Result<V
     if let Some(v)=version.filter(|_|cacheable){cache.remember(key,v,topology,replay);}else{cache.forget(&key);}
    },
    Ok(None)=>{tx.rollback()?;},
-   Err(e)=>{tx.rollback()?;return Err(e);}
+   Err(e)=>{tx.rollback()?;add(&mut report["errors"],classify_error(e.as_ref()),1);}
   }
  }
  Ok(report)
