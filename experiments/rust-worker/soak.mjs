@@ -10,6 +10,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds,stopsPerTrip,buildTransferFixture } from '../../tests/helpers/resource-audit-workload.mjs';
 import { OutageSpool,runIngest } from '@atodotren/gtfs-realtime';
 import { runMaintenance } from '@atodotren/worker/maintenance';
+import { canonicalizeJourneys,closeJourneys } from '@atodotren/canonical-journeys';
+import { aggregateDirty } from '@atodotren/worker/analytics';
+const metricKeys=['journeysCreated','journeysUpdated','journeysClosed','journeyStopsMaterialized','scopesAttempted','succeeded','noops','failed'];
 
 const output=resolve('rust-soak-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
 const role=process.argv[2],runtime=process.argv[3];
@@ -29,7 +32,13 @@ async function tsChild(settings,kind){
  process.on('SIGTERM',()=>controller.abort());process.on('SIGINT',()=>controller.abort());
  try{
   if(kind==='maintenance'){
-   const report=await runMaintenance({pool,intervalMs:settings.maintenanceInterval,finalizeAfter:settings.after,finalizeBefore:settings.before,pilotRetention:false,signal:controller.signal});
+   let counts={};
+   const measured=fn=>async opts=>{const report=await fn(opts);counts=Object.fromEntries(metricKeys.filter(k=>Number.isSafeInteger(report[k])).map(k=>[k,report[k]]));return report;};
+   const report=await runMaintenance({pool,intervalMs:settings.maintenanceInterval,finalizeAfter:settings.after,finalizeBefore:settings.before,pilotRetention:false,signal:controller.signal,
+    canonicalize:measured(canonicalizeJourneys),closeJourneys:measured(closeJourneys),aggregate:measured(aggregateDirty),
+    onEvent:(event,fields)=>{if(event==='maintenance.operation_completed'||event==='maintenance.operation_failed'){
+     console.error(JSON.stringify({event:'maintenance.operation',kind:fields.kind,durationMs:fields.durationMs,success:event==='maintenance.operation_completed',counts}));counts={};
+    }}});
    console.log(JSON.stringify(report));
   }else{
    const spool=new OutageSpool(settings.spool,64*1024*1024);
@@ -55,16 +64,24 @@ function proc(pid,pss){
  }catch{return null;}
 }
 function launch(command,args,env){
- const child=spawn(command,args,{env});let stdout='',stderr='',exited=false;
+ const child=spawn(command,args,{env});let stdout='',stderr='',exited=false,partial='';const operations={};
+ const observe=e=>{if(!['canonicalize','close-journeys','aggregate','finalize','pilot-retention'].includes(e.kind)||!Number.isFinite(e.durationMs)||e.durationMs<0)return;
+  const o=operations[e.kind]??={attempts:0,failures:0,totalWallMs:0,maxWallMs:0,counts:{}};
+  o.attempts++;if(!e.success)o.failures++;o.totalWallMs+=e.durationMs;o.maxWallMs=Math.max(o.maxWallMs,e.durationMs);
+  for(const k of metricKeys)if(Number.isSafeInteger(e.counts?.[k]))o.counts[k]=(o.counts[k]??0)+e.counts[k];
+ };
  child.stdout.on('data',d=>stdout+=d);
- child.stderr.on('data',d=>stderr=(stderr+d).slice(-16000));
+ child.stderr.on('data',d=>{stderr=(stderr+d).slice(-16000);partial+=d.toString();let i;
+  while((i=partial.indexOf('\n'))!==-1){const line=partial.slice(0,i);partial=partial.slice(i+1);try{const e=JSON.parse(line);if(e.event==='maintenance.operation')observe(e);else if(e.event==='maintenance.cycle')for(const op of e.operations??[])observe(op);}catch{}}
+  if(partial.length>65536)partial='';
+ });
  const done=new Promise((res,rej)=>{
   child.on('error',rej);child.on('close',(code,signal)=>{exited=true;if(code!==0){rej(Error(command+' '+code+' '+signal+' '+stderr));return}
    try{res(JSON.parse(stdout))}catch(e){rej(Error('invalid child report '+stdout.slice(-2000)+' '+stderr,{cause:e}))}
   });
  });
  done.catch(()=>{});
- return {child,done,get exited(){return exited}};
+ return {child,done,operations,get exited(){return exited}};
 }
 function median(xs){if(!xs.length)return null;const sorted=[...xs].sort((a,b)=>a-b);return sorted[Math.floor(sorted.length/2)]}
 function summarize(samples,k){
@@ -160,7 +177,8 @@ async function audit(){
   console.log('SOAK ROW COUNTS '+JSON.stringify({runtime,rows}));
   assert.equal(rows.polls,cycles*3);assert.equal(rows.journeys,trains);assert.equal(rows.stops,trains*stopsPerTrip);assert.ok(rows.evidence>=trains*3);
   assert.ok(samples.length>=100);
-  const report={runtime,cycles,trains,interval,maintenanceInterval,workerReport:q,maintenanceReport:m,rows,
+  for(const kind of ['canonicalize','close-journeys','aggregate']){assert.equal(maintenance.operations[kind]?.attempts,m.cyclesAttempted,kind+' operation event count');assert.equal(maintenance.operations[kind].failures,0);}
+  const report={runtime,cycles,trains,interval,maintenanceInterval,workerReport:q,maintenanceReport:m,maintenanceOperations:maintenance.operations,rows,
    resources:{worker:summarize(samples,'worker'),maintenance:summarize(samples,'maintenance'),combined:summarize(samples,'total')},elapsedMs:performance.now()-start};
   writeFileSync(join(output,runtime+'.json'),JSON.stringify(report,null,2));writeFileSync(join(output,runtime+'-samples.json'),JSON.stringify(samples));
   console.log('CONCURRENT SOAK OK '+JSON.stringify(report));
@@ -190,6 +208,14 @@ else if(role==='report'){
   rows.push('| '+[scope,label,a?.toFixed(2)??'n/a',b?.toFixed(2)??'n/a',a&&b!==null?((1-b/a)*100).toFixed(1)+'%':'n/a'].join(' | ')+' |');
  }
  rows.push('', 'Maintenance cycles: TS '+ts.maintenanceReport.cyclesAttempted+', Rust '+rust.maintenanceReport.cyclesAttempted+'. CPU totals are not equivalent per-operation measurements.');
+ rows.push('', '## Maintenance operation timings (wall time, not CPU)', '', '| Operation | Metric | TS | Rust |','|---|---|---:|---:|');
+ for(const kind of ['canonicalize','close-journeys','aggregate','finalize','pilot-retention']){
+  const a=ts.maintenanceOperations?.[kind],b=rust.maintenanceOperations?.[kind];if(!a&&!b)continue;
+  const vals=o=>o?{attempts:o.attempts,totalWallMs:o.totalWallMs,meanWallMs:o.totalWallMs/o.attempts,maxWallMs:o.maxWallMs,...o.counts}:{};
+  const x=vals(a),y=vals(b);
+  for(const k of new Set([...Object.keys(x),...Object.keys(y)]))rows.push('| '+[kind,k,x[k]?.toFixed(2)??'n/a',y[k]?.toFixed(2)??'n/a'].join(' | ')+' |');
+ }
+ rows.push('', 'Operation counts may differ due to concurrent evidence arriving between canonicalization cycles. Wall time includes database I/O and waits; it is not process CPU.');
  const md=rows.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);console.log(md);
  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
 }else await audit();

@@ -31,10 +31,12 @@ impl Schedule{
   if due.retain&&retained{self.last_hour=Some(due.hour.clone());}
  }
 }
-fn attempt(kind:&str,report:&mut Value,events:&mut Vec<Value>,operation:impl FnOnce()->Result<()>)->bool{
- let ok=operation().is_ok();
+fn attempt(kind:&str,report:&mut Value,events:&mut Vec<Value>,operation:impl FnOnce()->Result<Value>)->bool{
+ let started=std::time::Instant::now();let result=operation();let ok=result.is_ok();
  if !ok{report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);}
- events.push(json!({"kind":kind,"success":ok}));ok
+ let mut counts=json!({});
+ if let Ok(ref r)=result{for k in ["journeysCreated","journeysUpdated","journeysClosed","journeyStopsMaterialized","scopesAttempted","succeeded","noops","failed"]{if let Some(n)=r[k].as_u64(){counts[k]=json!(n);}}}
+ events.push(json!({"kind":kind,"success":ok,"durationMs":started.elapsed().as_secs_f64()*1000.0,"counts":counts}));ok
 }
 fn errors_empty(v:&Value)->bool{
  v.as_object().is_some_and(|o|o.is_empty())||v.as_array().is_some_and(|a|a.is_empty())
@@ -58,28 +60,28 @@ fn cycle(pg:&mut Client,cache:&mut Checkpoints,now:DateTime<Utc>,schedule:&mut S
  report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);
  attempt("canonicalize",report,events,||{
   let r=canonicalize::canonicalize(pg,cache,&json!({"limit":100}))?;
-  if !errors_empty(&r["errors"]){return Err("canonicalize errors".into())}Ok(())
+  if !errors_empty(&r["errors"]){return Err("canonicalize errors".into())}Ok(r)
  });
  attempt("close-journeys",report,events,||{
   let mut tx=pg.transaction()?;
   let r=closure::close(&mut tx,&json!({"limit":100,"now":now.to_rfc3339()}))?;
   if !errors_empty(&r["errors"]){return Err("closure errors".into())}
-  tx.commit()?;Ok(())
+  tx.commit()?;Ok(r)
  });
  attempt("aggregate",report,events,||{
   let r=analytics::aggregate(pg,&json!({"limit":20}))?;
-  if r["failed"]!=0{return Err("aggregate errors".into())}Ok(())
+  if r["failed"]!=0{return Err("aggregate errors".into())}Ok(r)
  });
  let due=schedule.due(now);
  let finalized=if due.finalize{
   report["finalizationAttempts"]=json!(report["finalizationAttempts"].as_u64().unwrap()+1);
   attempt("finalize",report,events,||{
    let r=analytics::finalize(pg,&json!({"limit":7,"now":now.to_rfc3339(),"retentionMode":"none"}))?;
-   if !finalize_ok(&r){return Err("finalization incomplete".into())}Ok(())
+   if !finalize_ok(&r){return Err("finalization incomplete".into())}Ok(r)
   })
  }else{false};
  let retained=if due.retain{attempt("pilot-retention",report,events,||{
-  analytics::pilot_retention(pg,&now.to_rfc3339())?;Ok(())
+  analytics::pilot_retention(pg,&now.to_rfc3339())?;Ok(json!({}))
  })}else{false};
  schedule.complete(&due,finalized,retained);
 }
