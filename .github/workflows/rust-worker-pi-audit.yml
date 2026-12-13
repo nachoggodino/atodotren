@@ -25,6 +25,7 @@ jobs:
         run: docker info --format '{{.MemoryLimit}} {{.SwapLimit}} {{.CPUCfsQuota}}' | grep -qx 'true true true'
       - run: npm ci
       - run: npm run build --silent
+      - run: npm run test:compile --silent
       - run: cargo build --locked --release --manifest-path experiments/rust-worker/lab/Cargo.toml
       - name: Assemble prebuilt isolated harness
         run: |
@@ -33,10 +34,11 @@ jobs:
           cp package.json pi-audit-context/payload/
           cp -a node_modules apps packages migrations pi-audit-context/payload/
           mkdir -p pi-audit-context/payload/tests
-          cp -a tests/helpers pi-audit-context/payload/tests/
+          cp -a tests/helpers tests/dist pi-audit-context/payload/tests/
           cp experiments/rust-worker/soak.mjs pi-audit-context/payload/experiments/rust-worker/
           cp experiments/rust-worker/lab/target/release/atodotren-rust-lab pi-audit-context/payload/experiments/rust-worker/lab/target/release/
           docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "atodotren-pi-audit:$GITHUB_SHA" -f experiments/rust-worker/Dockerfile.pi-audit pi-audit-context
+          docker run --rm --network none "atodotren-pi-audit:$GITHUB_SHA" check
           docker save "atodotren-pi-audit:$GITHUB_SHA" | gzip -1 > pi-audit-bundle/pi-audit.tar.gz
           cp experiments/rust-worker/pi-audit.sh docker/postgres/init/001-runtime-roles.sh pi-audit-bundle/
           printf '%s\n' "$GITHUB_SHA" > pi-audit-bundle/candidate.txt

@@ -171,7 +171,11 @@ async function audit(){
   await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});
  }
 }
-if(role==='child')await tsChild(JSON.parse(readFileSync(process.argv[4],'utf8')),runtime);
+if(role==='check'){
+ assert.equal(typeof prepareDatabase,'function');assert.equal(typeof importFixture,'function');assert.equal(typeof runIngest,'function');assert.equal(typeof runMaintenance,'function');
+ const f=prepareFeeds({date:'2026-12-10',scenario:'running',trains:12,count:1});assert.ok(f.feeds[0].trip_updates.length>0);
+ const r=spawnSync(binary,['--version'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);console.log('AUDIT HARNESS IMPORTS AND NATIVE BINARY OK');
+}else if(role==='child')await tsChild(JSON.parse(readFileSync(process.argv[4],'utf8')),runtime);
 else if(role==='report'){
  const ts=JSON.parse(readFileSync(join(output,'ts.json'),'utf8')),rust=JSON.parse(readFileSync(join(output,'rust.json'),'utf8'));
  assert.deepEqual(rust.rows,ts.rows,'committed row counts differ');
