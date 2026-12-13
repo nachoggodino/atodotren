@@ -2,6 +2,7 @@ mod pipeline;
 mod reduce;
 mod reduce_typed;
 mod durable;
+mod spool;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -37,6 +38,7 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     match a[1].as_str() {
         "pipeline"=>for _ in 0..repeat {result=pipeline::run(&fixture,&a[2])?; std::hint::black_box(&result);},
         "reduce"=>for _ in 0..repeat {result=reduce::run(&fixture); std::hint::black_box(&result);},
+        "spool"=>{assert_eq!(repeat,1);result=spool::run(&fixture,std::path::Path::new(&a[4]))?;},
         "durable"=>{assert_eq!(repeat,1);result=durable::run(&fixture,&a[4])?;},
         _=>panic!("unknown phase"),
     }
