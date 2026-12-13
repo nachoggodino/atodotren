@@ -1,0 +1,36 @@
+name: Experimental native temporal matching
+on:
+  push:
+    branches: [experiment/rust-worker]
+    paths:
+      - 'experiments/rust-worker/lab/**'
+      - 'experiments/rust-worker/temporal.mjs'
+      - '.github/workflows/rust-worker-temporal.yml'
+permissions:
+  contents: read
+jobs:
+  compare:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 24.24.0
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: cargo build --release --manifest-path experiments/rust-worker/lab/Cargo.toml
+      - run: node experiments/rust-worker/temporal.mjs
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: native-temporal-${{ matrix.runner }}
+          path: |
+            rust-temporal-report/report.*
+            rust-temporal-report/*.time
+          if-no-files-found: warn
