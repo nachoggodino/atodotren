@@ -5,6 +5,7 @@ on:
     paths:
       - 'experiments/rust-worker/lab/**'
       - 'experiments/rust-worker/evidence*'
+      - 'experiments/rust-worker/replay.mjs'
       - '.github/workflows/rust-worker-evidence.yml'
 permissions:
   contents: read
@@ -30,6 +31,6 @@ jobs:
         with:
           name: native-evidence-${{ matrix.runner }}
           path: |
-            rust-evidence-report/report.*
+            rust-evidence-report/*report.*
             rust-evidence-report/*.time
           if-no-files-found: warn

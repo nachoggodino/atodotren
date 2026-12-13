@@ -7,6 +7,7 @@ import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
 import { decodeFeed,normalizeFeed,loadStaticMatchIndex } from '../../packages/gtfs-realtime/dist/index.js';
+import { replayBenchmark } from './replay.mjs';
 import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
 const output=resolve('rust-evidence-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
 const [mode,path]=process.argv.slice(2);
@@ -48,6 +49,7 @@ async function report(){
     await importFixture(pool,dir);
     const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date;
     await pool.query('SELECT ingest.ensure_realtime_partitions($1::date)',[date]);
+    let replayOps;
     for(const n of [12,120]){
       const workload=prepareFeeds({date,scenario:'running',trains:n,count:3});
       const batches=[];
@@ -58,6 +60,7 @@ async function report(){
         const ops=batch.operations.filter(x=>x.kind==='stop_evidence');
         assert.equal(ops.length,n*3);batches.push(ops);
       }
+      if(n===12)replayOps=batches[0];
       batches.push(batches[2],batches[0], [...batches[1],...batches[2]]);
       const file=join(output,'fixture-'+n+'.json');
       writeFileSync(file,JSON.stringify({batches}));
@@ -81,6 +84,7 @@ async function report(){
     const md=lines.join('\n')+'\n';
     writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
     if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
+    await replayBenchmark(pool,replayOps);
   }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
 if(mode==='child'){
