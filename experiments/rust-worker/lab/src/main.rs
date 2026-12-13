@@ -24,6 +24,7 @@ mod shutdown;
 mod incidents;
 mod smtp;
 mod doctor;
+mod runtime_profile;
 
 use serde_json::Value;
 use serde::Serialize;
@@ -42,9 +43,13 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         if a.len()!=2{return Err("usage: doctor".into())}
         serde_json::to_writer(std::io::stdout().lock(),&doctor::serve()?)?;return Ok(());
     }
+    if a.get(1).map(String::as_str)==Some("config-check"){
+        let result=match a.as_slice(){[_,_,service] if service=="ingest"=>poll_loop::serve(false,true)?,[_,_,service] if service=="maintain"=>maintenance::serve(false,true)?,_=>return Err("usage: config-check ingest|maintain".into())};
+        serde_json::to_writer(std::io::stdout().lock(),&result)?;return Ok(());
+    }
     if matches!(a.get(1).map(String::as_str),Some("maintain"|"ingest")){
         let once=match a.as_slice(){[_,_]=>false,[_,_,flag] if flag=="--once"=>true,_=>return Err("usage: ingest|maintain [--once]".into())};
-        let result=if a[1]=="ingest"{poll_loop::serve(once)?}else{maintenance::serve(once)?};
+        let result=if a[1]=="ingest"{poll_loop::serve(once,false)?}else{maintenance::serve(once,false)?};
         serde_json::to_writer(std::io::stdout().lock(),&result)?;
         return Ok(());
     }

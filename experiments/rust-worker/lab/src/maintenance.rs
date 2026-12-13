@@ -112,15 +112,16 @@ mod tests{
 
 // Continuous service candidate, intentionally guarded to the CI database until
 // the production deployment contract and the complete operational tests pass.
-pub fn serve(once:bool)->Result<Value>{
- if std::env::var("ATODOTREN_NATIVE_EXPERIMENT").as_deref()!=Ok("true"){return Err("ATODOTREN_NATIVE_EXPERIMENT=true required".into())}
+pub fn serve(once:bool,check_only:bool)->Result<Value>{
+ let profile=crate::runtime_profile::Profile::from_env()?;
  let db=crate::db_connection::RuntimeDb::from_env("atodotren-maintenance-native")?;
- db.require_audit_target()?;
+ db.require_profile(profile)?;
  let interval=crate::db_connection::env_integer("MAINTENANCE_INTERVAL_MS",300000,1000,86400000)?;
  let after=std::env::var("MAINTENANCE_FINALIZE_AFTER").unwrap_or_else(|_|"04:30".into());
  let before=std::env::var("MAINTENANCE_FINALIZE_BEFORE").unwrap_or_else(|_|"06:30".into());
  let pilot=match std::env::var("MAINTENANCE_PILOT_RETENTION").as_deref(){Ok("true")=>true,Ok("false")|Err(_)=>false,_=>return Err("invalid MAINTENANCE_PILOT_RETENTION".into())};
  let mut schedule=Schedule::new(&after,&before,pilot)?;
+ if check_only{return Ok(json!({"ok":true,"profile":profile.name(),"service":"maintenance","intervalMs":interval,"pilotRetention":pilot}))}
  let stop=shutdown::install()?;
  let mut pg=None;let mut cache=Checkpoints::default();
  let mut report=json!({"cyclesAttempted":0,"operationFailures":0,"finalizationAttempts":0,"stoppedBySignal":false});

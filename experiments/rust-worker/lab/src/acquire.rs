@@ -6,11 +6,13 @@ type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
 pub struct Acquired{pub body:Vec<u8>,pub status:u16,pub attempts:u32,pub duration_ms:u64}
 #[derive(Debug)]
 pub struct Failure{pub code:&'static str,pub status:Option<u16>,pub attempts:u32,pub duration_ms:u64}
-pub fn client(timeout:Duration)->Result<Client>{
+pub fn client(timeout:Duration)->Result<Client>{profile_client(timeout,crate::runtime_profile::Profile::Audit,false)}
+pub fn profile_client(timeout:Duration,profile:crate::runtime_profile::Profile,heartbeat:bool)->Result<Client>{
  // Audit requests must never inherit a host HTTP(S)_PROXY environment.
- Ok(Client::builder().no_proxy().timeout(timeout).connect_timeout(timeout).redirect(reqwest::redirect::Policy::custom(|attempt| {
+ Ok(Client::builder().no_proxy().timeout(timeout).connect_timeout(timeout).redirect(reqwest::redirect::Policy::custom(move |attempt| {
   if attempt.previous().len()>=20 {attempt.error("too many redirects")}
-  else if attempt.url().scheme()!="http"||attempt.url().host_str()!=Some("127.0.0.1"){attempt.error("fixture redirect outside loopback")}
+  else if heartbeat&&profile.production(){attempt.error("production heartbeat redirects disabled")}
+  else if !(if heartbeat{profile.heartbeat(attempt.url())}else{profile.feed(attempt.url())}){attempt.error("redirect outside allowed endpoint policy")}
   else{attempt.follow()}
  })).build()?)
 }

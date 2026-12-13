@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+default = []
+production-candidate = []
+
 [dependencies]
 lettre = { version = "=0.11.26", default-features = false, features = ["builder", "smtp-transport", "rustls", "ring", "webpki-roots"] }
 signal-hook = "0.3"

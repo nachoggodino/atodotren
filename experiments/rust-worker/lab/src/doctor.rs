@@ -75,9 +75,10 @@ pub fn inspect(pg:&mut Client,dir:&Path,max_skew:u64)->Result<Value>{
  Ok(json!({"ok":true,"scope":"native-audit","checks":checks}))
 }
 pub fn serve()->Result<Value>{
- if std::env::var("ATODOTREN_NATIVE_EXPERIMENT").as_deref()!=Ok("true"){return Err("ATODOTREN_NATIVE_EXPERIMENT=true required".into())}
- let db=RuntimeDb::from_env("atodotren-native-doctor")?;db.require_audit_target()?;
+ let profile=crate::runtime_profile::Profile::from_env()?;
+ let db=RuntimeDb::from_env("atodotren-native-doctor")?;db.require_profile(profile)?;
  let mut pg=db.connect()?;
  let dir=std::env::var("MIGRATIONS_DIR").unwrap_or_else(|_|"migrations".into());
- inspect(&mut pg,Path::new(&dir),env_integer("DOCTOR_MAX_CLOCK_SKEW_MS",5000,1,120000)?)
+ let mut report=inspect(&mut pg,Path::new(&dir),env_integer("DOCTOR_MAX_CLOCK_SKEW_MS",5000,1,120000)?)?;
+ report["scope"]=json!(profile.name());Ok(report)
 }

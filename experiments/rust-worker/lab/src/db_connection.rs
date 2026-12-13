@@ -104,11 +104,41 @@ impl RuntimeDb{
  pub fn connect(&self)->Result<Client>{
   connect(&self.config,&self.mode,self.ca.as_deref(),self.statement_ms)
  }
+ pub fn require_profile(&self,profile:crate::runtime_profile::Profile)->Result<()>{
+  if !profile.production(){return self.require_audit_target()}
+  validate_neon(&self.config,&self.mode)
+ }
  pub fn require_audit_target(&self)->Result<()>{
   let c=&self.config;
   if c.get_dbname()!=Some("atodotren_audit")||c.get_user()!=Some("atodotren_worker")||
     c.get_hosts().len()!=1||!matches!(&c.get_hosts()[0],Host::Tcp(h) if h=="localhost"||h=="127.0.0.1")||
     c.get_hostaddrs().iter().any(|a|!a.is_loopback()){return Err("native service candidate permits only the disposable audit database".into())}
   Ok(())
+ }
+}
+
+fn validate_neon(c:&Config,mode:&str)->Result<()>{
+ let direct_neon=matches!(c.get_hosts(),[Host::Tcp(h)] if h.ends_with(".neon.tech")&&!h.split('.').next().unwrap_or("").ends_with("-pooler"));
+ if !direct_neon||!c.get_hostaddrs().is_empty()||c.get_user()!=Some("atodotren_worker")||
+    c.get_dbname().is_none_or(|d|d.is_empty()||d=="atodotren_audit")||!matches!(mode,"require"|"verify-full")||
+    c.get_ssl_mode()!=SslMode::Require{
+  return Err("production candidate requires a direct Neon TLS endpoint and the atodotren_worker login".into())
+ }
+ Ok(())
+}
+#[cfg(test)]
+mod profile_tests{
+ use super::*;
+ #[test]fn neon_contract(){
+  for (url,mode,allowed) in [
+   ("postgresql://atodotren_worker:p@ep-test.eu-west-2.aws.neon.tech/db?sslmode=require","require",true),
+   ("postgresql://atodotren_worker:p@ep-test-pooler.eu-west-2.aws.neon.tech/db","require",false),
+   ("postgresql://atodotren_worker:p@ep-test.eu-west-2.aws.neon.tech/db","disable",false),
+   ("postgresql://atodotren_worker:p@ep-test.eu-west-2.aws.neon.tech.invalid/db","require",false),
+   ("postgresql://postgres:p@ep-test.eu-west-2.aws.neon.tech/db","require",false),
+   ("postgresql://atodotren_worker:p@127.0.0.1/atodotren_audit","require",false)
+  ]{
+   let c=config(url,mode,5000,"test").unwrap();assert_eq!(validate_neon(&c,mode).is_ok(),allowed);
+  }
  }
 }

@@ -2,6 +2,7 @@
 //! restricts both PostgreSQL and HTTP to local test fixtures.
 use crate::{acquire,decoder,evidence_writer,normalizer::{normalize_one,checksum},persist::persist_batch,spool::Spool,static_index::StaticCache,worker_core::identities,committed_replay,shutdown,incidents::Tracker};
 use chrono::{DateTime,Utc,SecondsFormat};
+use crate::runtime_profile::Profile;
 use postgres::Client;
 use serde_json::{Value,json};
 use std::{path::Path,time::{Duration,Instant}};
@@ -41,8 +42,8 @@ fn bound(v:&Value,key:&str,max:u64)->Result<u64>{
  if n==0||n>max{return Err(format!("invalid {key}").into())}
  Ok(n)
 }
-pub fn run(f:&Value,path:&Path)->Result<Value>{run_mode(f,path,Some(bound(f,"cycles",1000)?),evidence_writer::connect_local,false,None)}
-fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Client>,service:bool,smtp:Option<&crate::smtp::Smtp>)->Result<Value>{
+pub fn run(f:&Value,path:&Path)->Result<Value>{run_mode(f,path,Some(bound(f,"cycles",1000)?),evidence_writer::connect_local,false,None,Profile::Audit)}
+fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Client>,service:bool,smtp:Option<&crate::smtp::Smtp>,profile:Profile)->Result<Value>{
  let interval=bound(f,"cycleIntervalMs",3_600_000)?;
  let alert_interval=bound(f,"alertIntervalMs",3_600_000)?;
  let timeout=bound(f,"requestTimeoutMs",60_000)?;
@@ -50,7 +51,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  let endpoints=f["endpoints"].as_array().ok_or("endpoints")?;
  for e in endpoints{
   let u=reqwest::Url::parse(e["url"].as_str().ok_or("url")?)?;
-  if u.scheme()!="http"||u.host_str()!=Some("127.0.0.1"){return Err("only loopback HTTP permitted".into())}
+  if !profile.feed(&u){return Err("feed endpoint outside allowed profile".into())}
   if !["trip_updates","vehicle_positions","service_alerts"].contains(&e["kind"].as_str().unwrap_or("")){return Err("unknown feed kind".into())}
  }
  // Fail closed on a malformed or non-local DB configuration. Reconnects
@@ -59,10 +60,10 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  let mut cache=StaticCache::default();
  let spool_capacity=f["spoolMaxBytes"].as_u64().unwrap_or(64*1024*1024);
  let mut spool=Spool::open(path,spool_capacity,f["spoolMaxBacklogMs"].as_i64().unwrap_or(48*3600*1000))?;
- let http=acquire::client(Duration::from_millis(timeout))?;
+ let http=acquire::profile_client(Duration::from_millis(timeout),profile,false)?;
  let heartbeat=f["heartbeatUrl"].as_str();
- if let Some(url)=heartbeat{let u=reqwest::Url::parse(url)?;if u.scheme()!="http"||u.host_str()!=Some("127.0.0.1"){return Err("only loopback heartbeat permitted".into())}}
- let heartbeat_client=if heartbeat.is_some(){Some(acquire::client(Duration::from_secs(10))?)}else{None};
+ if let Some(url)=heartbeat{let u=reqwest::Url::parse(url)?;if !profile.heartbeat(&u){return Err("heartbeat outside allowed profile".into())}}
+ let heartbeat_client=if heartbeat.is_some(){Some(acquire::profile_client(Duration::from_secs(10),profile,true)?)}else{None};
  let(mut heartbeat_delivered,mut heartbeat_failed)=(0u64,0u64);
  let stop=shutdown::install()?;
  let mut report=json!({"cyclesAttempted":0,"successfulCycles":0,"postgresPersistedFeeds":0,"spooledFeeds":0,"replayedFeeds":0,"evidenceInserted":0,"evidenceRepeated":0,"matchedMadrid":0,"nonMadrid":0,"unmatched":0,"invalid":0,"responseBytes":0,"stoppedBySignal":false});
@@ -102,7 +103,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
    let mut batch=None;
    // Fixed short delay is deliberately fixture-only. Production jitter and
    // signal-driven cancellation belong to the production runtime.
-   match acquire::fetch(&http,e["url"].as_str().unwrap(),maximum,&stop,||Duration::from_millis(5)){
+   match acquire::fetch(&http,e["url"].as_str().unwrap(),maximum,&stop,||Duration::from_millis(if profile.production(){3000+(Utc::now().timestamp_subsec_nanos() as u64%2001)}else{5})){
     Err(err)=>{
      fail(&mut poll,err.code,err.code);poll["responseDurationMs"]=json!(err.duration_ms);
      if let Some(s)=err.status{poll["httpStatus"]=json!(s);}
@@ -197,16 +198,17 @@ fn env_ratio(key:&str,default:f64)->Result<f64>{
  if !(0.0..=1.0).contains(&ratio){return Err(format!("invalid {key}").into())}
  Ok(ratio)
 }
-pub fn serve(once:bool)->Result<Value>{
+pub fn serve(once:bool,check_only:bool)->Result<Value>{
  use crate::db_connection::{RuntimeDb,env_integer};
- if std::env::var("ATODOTREN_NATIVE_EXPERIMENT").as_deref()!=Ok("true"){return Err("ATODOTREN_NATIVE_EXPERIMENT=true required".into())}
+ let profile=Profile::from_env()?;
  let db=RuntimeDb::from_env("atodotren-worker-native")?;
- db.require_audit_target()?;
+ db.require_profile(profile)?;
  let mut endpoints=vec![];
  for (kind,key) in [("trip_updates","GTFS_RT_TRIP_UPDATES"),("vehicle_positions","GTFS_RT_VEHICLE_POSITIONS"),("service_alerts","GTFS_RT_SERVICE_ALERTS")]{
   let enabled=env_bool(&format!("{key}_ENABLED"),true)?;
   if !enabled{continue}
-  let url=std::env::var(format!("{key}_URL")).map_err(|_|format!("{key}_URL required in audit mode"))?;
+  let url=match std::env::var(format!("{key}_URL")){Ok(s)=>s,Err(_) if profile.production()=>format!("https://gtfsrt.renfe.com/{}.pb",if kind=="service_alerts"{"alerts"}else{kind}),Err(_)=>return Err(format!("{key}_URL required in audit mode").into())};
+  if !profile.feed(&reqwest::Url::parse(&url).map_err(|_|"invalid feed URL")?){return Err("feed endpoint outside allowed profile".into())}
   endpoints.push(json!({"kind":kind,"enabled":true,"url":url}));
  }
  if endpoints.is_empty(){return Err("no enabled feed".into())}
@@ -233,7 +235,10 @@ pub fn serve(once:bool)->Result<Value>{
   "malformedRateMaximum":env_ratio("INGEST_MALFORMED_RATE_MAXIMUM",0.25)?,
   "spoolWarningRatio":env_ratio("SQLITE_SPOOL_WARNING_RATIO",0.75)?
  });
+ if profile.production()&&std::env::var_os("ATODOTREN_AUDIT_CYCLES").is_some(){return Err("audit cycle limit is incompatible with production".into())}
+ if let Some(url)=config["heartbeatUrl"].as_str(){if !profile.heartbeat(&reqwest::Url::parse(url).map_err(|_|"invalid heartbeat URL")?){return Err("heartbeat outside allowed profile".into())}}
  let cycles=if once{Some(1)}else if std::env::var_os("ATODOTREN_AUDIT_CYCLES").is_some(){Some(env_integer("ATODOTREN_AUDIT_CYCLES",60,1,1000)?)}else{None};
- let smtp=crate::smtp::Smtp::from_env()?;
- run_mode(&config,Path::new(&path),cycles,||db.connect(),true,smtp.as_ref())
+ let smtp=crate::smtp::Smtp::from_env(profile)?;
+ if check_only{return Ok(json!({"ok":true,"profile":profile.name(),"service":"worker","enabledFeeds":endpoints.len(),"smtpConfigured":smtp.is_some(),"heartbeatConfigured":config["heartbeatUrl"].is_string()}))}
+ run_mode(&config,Path::new(&path),cycles,||db.connect(),true,smtp.as_ref(),profile)
 }
