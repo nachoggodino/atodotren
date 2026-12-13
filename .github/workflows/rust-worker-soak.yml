@@ -6,6 +6,7 @@ on:
       - 'experiments/rust-worker/lab/**'
       - 'experiments/rust-worker/soak*'
       - '.github/workflows/rust-worker-soak.yml'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -13,9 +14,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        include:
+          - runner: ubuntu-24.04
+            scenario: baseline
+            cycles: 60
+            trains: 120
+          - runner: ubuntu-24.04-arm
+            scenario: baseline
+            cycles: 60
+            trains: 120
+          - runner: ubuntu-24.04-arm
+            scenario: extended
+            cycles: 300
+            trains: 120
+          - runner: ubuntu-24.04-arm
+            scenario: peak
+            cycles: 60
+            trains: 480
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 40
+    env:
+      SOAK_CYCLES: ${{ matrix.cycles }}
+      SOAK_TRAINS: ${{ matrix.trains }}
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -32,7 +52,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: native-soak-${{ matrix.runner }}
+          name: native-soak-${{ matrix.runner }}-${{ matrix.scenario }}
           path: |
             rust-soak-report/
           if-no-files-found: warn

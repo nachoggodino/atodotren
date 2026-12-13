@@ -13,7 +13,15 @@ import { runMaintenance } from '@atodotren/worker/maintenance';
 
 const output=resolve('rust-soak-report'),binary=resolve('experiments/rust-worker/lab/target/release/atodotren-rust-lab');
 const role=process.argv[2],runtime=process.argv[3];
-const cycles=60,trains=120,interval=1000,maintenanceInterval=2000;
+function numberEnv(key,defaultValue,min,max){
+ const raw=process.env[key]??String(defaultValue);
+ assert.match(raw,/^[0-9]+$/,key);
+ const n=Number(raw);assert.ok(Number.isSafeInteger(n)&&n>=min&&n<=max,key);return n;
+}
+const cycles=numberEnv('SOAK_CYCLES',60,20,600);
+const trains=numberEnv('SOAK_TRAINS',120,12,800);
+const interval=numberEnv('SOAK_INTERVAL_MS',1000,100,10000);
+const maintenanceInterval=numberEnv('SOAK_MAINTENANCE_INTERVAL_MS',2000,1000,30000);
 const clockTicks=Number(spawnSync('getconf',['CLK_TCK'],{encoding:'utf8'}).stdout.trim());
 assert.ok(clockTicks>0);
 async function tsChild(settings,kind){
@@ -63,7 +71,9 @@ function summarize(samples,k){
  const xs=samples.map(s=>s[k]).filter(Boolean);
  const warm=samples.filter(s=>s.elapsedMs>=10000).map(s=>s[k]).filter(Boolean);
  assert.ok(xs.length&&warm.length,'missing live resource samples: '+k);
- return {sampleCount:xs.length,peakRssMiB:Math.max(...xs.map(x=>x.rssMiB)),warmMedianRssMiB:median(warm.map(x=>x.rssMiB)),warmMedianPssMiB:median(warm.map(x=>x.pssMiB).filter(x=>x!==null)),cpuMs:Math.max(...xs.map(x=>x.cpuMs))};
+ const first=warm.slice(0,Math.ceil(warm.length/3));
+ const last=warm.slice(-Math.ceil(warm.length/3));
+ return {sampleCount:xs.length,warmFirstMedianRssMiB:median(first.map(x=>x.rssMiB)),warmLastMedianRssMiB:median(last.map(x=>x.rssMiB)),peakRssMiB:Math.max(...xs.map(x=>x.rssMiB)),warmMedianRssMiB:median(warm.map(x=>x.rssMiB)),warmMedianPssMiB:median(warm.map(x=>x.pssMiB).filter(x=>x!==null)),cpuMs:Math.max(...xs.map(x=>x.cpuMs))};
 }
 async function audit(){
  assert.ok(['ts','rust'].includes(runtime));
@@ -103,12 +113,16 @@ async function audit(){
    const total=w&&m?{rssMiB:w.rssMiB+m.rssMiB,pssMiB:w.pssMiB!==null&&m.pssMiB!==null?w.pssMiB+m.pssMiB:null,cpuMs:w.cpuMs+m.cpuMs}:null;
    samples.push({elapsedMs,worker:w,maintenance:m,total});
   },100);
-  const deadline=setTimeout(()=>{worker.child.kill('SIGKILL');maintenance.child.kill('SIGKILL');},180000);deadline.unref();
+  const deadline=setTimeout(()=>{worker.child.kill('SIGKILL');maintenance.child.kill('SIGKILL');},Math.max(180000,cycles*interval*4+120000));deadline.unref();
   let w,m;
   try{
    w=await worker.done;
    assert.ok(!maintenance.exited,'maintenance exited before ingestion completed');
+   // Drain the bounded 100-journey batches before stopping maintenance.
+   const pending=async()=>Number((await pool.query(`SELECT count(*) FROM core.journey j JOIN ingest.journey_evidence_version v ON v.service_date=j.service_date AND v.feed_version_id=j.feed_version_id AND v.source_trip_id=j.source_trip_id AND v.start_time IS NOT DISTINCT FROM j.start_time WHERE j.finalized_at IS NULL AND j.evidence_version IS DISTINCT FROM v.version`)).rows[0].count);
    await sleep(maintenanceInterval+500);
+   for(let attempt=0;attempt<30&&await pending()>0;attempt++)await sleep(maintenanceInterval);
+   assert.equal(await pending(),0,'maintenance did not drain open dirty journeys');
    maintenance.child.kill('SIGTERM');
    m=await maintenance.done;
   }finally{clearTimeout(deadline);clearInterval(timer);}
@@ -138,12 +152,15 @@ if(role==='child')await tsChild(JSON.parse(readFileSync(process.argv[4],'utf8'))
 else if(role==='report'){
  const ts=JSON.parse(readFileSync(join(output,'ts.json'),'utf8')),rust=JSON.parse(readFileSync(join(output,'rust.json'),'utf8'));
  assert.deepEqual(rust.rows,ts.rows,'committed row counts differ');
- const rows=['# Concurrent worker + maintenance resource audit','','60 cycles, 120 trains, one second cadence, independent fresh local PostgreSQL instances. CPU values sampled from /proc are lower bounds; combined peak is measured at the same instant, not the sum of separate peaks. Warm median excludes first 10 seconds.','',
+ for(const k of ['cycles','trains','interval','maintenanceInterval'])assert.equal(rust[k],ts[k],k);
+ for(const k of ['evidenceInserted','evidenceRepeated','matchedMadrid','responseBytes'])assert.equal(rust.workerReport[k],ts.workerReport[k],k);
+ const rows=['# Concurrent worker + maintenance resource audit','',ts.cycles+' cycles, '+ts.trains+' trains, '+ts.interval+' ms cadence, independent fresh local PostgreSQL instances. CPU values sampled from /proc are lower bounds; combined peak is measured at the same instant, not the sum of separate peaks. Warm median excludes first 10 seconds.','',
  '| Scope | Metric | TS | Rust | Reduction |','|---|---|---:|---:|---:|'];
- for(const scope of ['worker','maintenance','combined'])for(const [key,label] of [['peakRssMiB','Peak RSS MiB'],['warmMedianRssMiB','Warm median RSS MiB'],['warmMedianPssMiB','Warm median PSS MiB'],['cpuMs','Sampled CPU ms']]){
+ for(const scope of ['worker','maintenance','combined'])for(const [key,label] of [['peakRssMiB','Peak RSS MiB'],['warmMedianRssMiB','Warm median RSS MiB'],['warmMedianPssMiB','Warm median PSS MiB'],['warmFirstMedianRssMiB','Early warm RSS MiB'],['warmLastMedianRssMiB','Late warm RSS MiB'],['cpuMs','Sampled CPU ms']]){
   const a=ts.resources[scope][key],b=rust.resources[scope][key];
   rows.push('| '+[scope,label,a?.toFixed(2)??'n/a',b?.toFixed(2)??'n/a',a&&b!==null?((1-b/a)*100).toFixed(1)+'%':'n/a'].join(' | ')+' |');
  }
+ rows.push('', 'Maintenance cycles: TS '+ts.maintenanceReport.cyclesAttempted+', Rust '+rust.maintenanceReport.cyclesAttempted+'. CPU totals are not equivalent per-operation measurements.');
  const md=rows.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);console.log(md);
  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
 }else await audit();
