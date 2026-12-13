@@ -15,6 +15,7 @@ const snapshots={
   state:"SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY evidence_key),'[]'::jsonb)::text FROM ingest.evidence_state e",
   polls:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id'-'persistence_duration_ms' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.poll_run e",
   vehicles:"SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY state_key),'[]'::jsonb)::text FROM ingest.live_vehicle_state e",
+  vehicleBits:"SELECT COALESCE(jsonb_agg(jsonb_build_array(state_key,encode(float8send(latitude),'hex'),encode(float8send(longitude),'hex'),encode(float4send(bearing),'hex'),encode(float4send(speed),'hex'),encode(float4send(projection_confidence),'hex')) ORDER BY state_key),'[]'::jsonb)::text FROM ingest.live_vehicle_state",
   alerts:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'updated_at' ORDER BY source_alert_id),'[]'::jsonb)::text FROM ingest.service_alert e",
   targets:"SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY source_alert_id,target_order),'[]'::jsonb)::text FROM ingest.service_alert_target e",
   quarantine:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.quarantined_entity e",
@@ -68,7 +69,23 @@ async function envelope(pool,kind,bytes,date){
 async function makeFixture(pool,date,n){
   const running=prepareFeeds({date,scenario:'running',trains:n,count:3}),night=prepareFeeds({date,scenario:'night-alerts',count:1});
   const envelopes=[];
-  for(const feeds of running.feeds)for(const kind of ['trip_updates','vehicle_positions','service_alerts'])envelopes.push(await envelope(pool,kind,feeds[kind],date));
+  for(const feeds of running.feeds)for(const kind of ['trip_updates','vehicle_positions','service_alerts']){
+    let bytes=feeds[kind];
+    if(kind==='vehicle_positions'){
+      // Exercise exact widening of protobuf float32 coordinates to double
+      // precision PostgreSQL columns, not only one synthetic coordinate.
+      const message=pb.FeedMessage.decode(bytes);
+      for(const [index,entity] of message.entity.entries()){
+        if(!entity.vehicle?.position)continue;
+        entity.vehicle.position.latitude=Math.fround(40.4+index*0.000123);
+        entity.vehicle.position.longitude=Math.fround(-3.69-index*0.000137);
+        entity.vehicle.position.bearing=Math.fround(index*2.013);
+        entity.vehicle.position.speed=Math.fround(index*0.119);
+      }
+      bytes=pb.FeedMessage.encode(message).finish();
+    }
+    envelopes.push(await envelope(pool,kind,bytes,date));
+  }
   envelopes.push(await envelope(pool,'service_alerts',night.feeds[0].service_alerts,date));
   // Capture an independently malformed Madrid entity.
   const stamp=running.start/1000+360;
@@ -137,7 +154,7 @@ async function report(){
         if(expected===undefined)expected=result;
         assert.deepEqual(result,expected,'full batch schema parity '+n+' '+v);
         assert.equal(result.counts.at(-2).error,true);assert.ok(result.counts.at(-1).ok.evidenceInserted>0);
-        for(const k of ['evidence','state','polls','vehicles','alerts','targets','quarantine','payloads'])assert.ok(result[k].length>0,k);
+        for(const k of ['evidence','state','polls','vehicles','vehicleBits','alerts','targets','quarantine','payloads'])assert.ok(result[k].length>0,k);
         data.push({n,v,...m});
       }
       assert.equal(Number((await admin.query('SELECT count(*) FROM ingest.stop_evidence')).rows[0].count),0);

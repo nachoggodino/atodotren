@@ -13,7 +13,7 @@ const QUARANTINE:&str=include_str!("sql/quarantine.sql");
 const POLL:&str=include_str!("sql/poll.sql");
 const PAYLOAD:&str=include_str!("sql/payload.sql");
 fn bind(tx:&mut impl GenericClient,sql:&str,v:&Value,keys:&[&str])->Result<u64>{
- let params:Vec<Option<String>>=keys.iter().map(|k|match &v[*k]{Value::Null=>None,Value::String(s)=>Some(s.clone()),other=>Some(other.to_string())}).collect();
+ let params:Vec<Option<String>>=keys.iter().map(|k|match &v[*k]{Value::Null=>None,Value::String(s)=>Some(s.clone()),Value::Number(_)=>Some(canonical(&v[*k])),other=>Some(other.to_string())}).collect();
  let refs=params.iter().map(|v|v as &(dyn ToSql+Sync)).collect::<Vec<_>>();
  Ok(tx.execute(sql,&refs)?)
 }
@@ -86,11 +86,12 @@ pub fn persist_batch(tx:&mut impl GenericClient,poll:&Value,batch:Option<&Value>
  bind(tx,POLL,&p,&["capturedAt","idempotencyKey","feedKind","startedAt","completedAt","feedHeaderTimestamp","httpStatus","resultClass","responseBytes","entityTotal","matchedMadridCount","nonMadridCount","unmatchedCount","invalidCount","evidenceChangedCount","evidenceRepeatedCount","responseDurationMs","persistenceDurationMs","errorCode"])?;
  Ok(json!({"evidenceInserted":inserted,"evidenceRepeated":repeated,"vehiclesUpserted":vehicles,"alertsChanged":alerts,"quarantined":quarantine}))
 }
-pub const SNAPSHOTS:[(&str,&str);8]=[
+pub const SNAPSHOTS:[(&str,&str);9]=[
  ("evidence","SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.stop_evidence e"),
  ("state","SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY evidence_key),'[]'::jsonb)::text FROM ingest.evidence_state e"),
  ("polls","SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id'-'persistence_duration_ms' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.poll_run e"),
  ("vehicles","SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY state_key),'[]'::jsonb)::text FROM ingest.live_vehicle_state e"),
+ ("vehicleBits","SELECT COALESCE(jsonb_agg(jsonb_build_array(state_key,encode(float8send(latitude),'hex'),encode(float8send(longitude),'hex'),encode(float4send(bearing),'hex'),encode(float4send(speed),'hex'),encode(float4send(projection_confidence),'hex')) ORDER BY state_key),'[]'::jsonb)::text FROM ingest.live_vehicle_state"),
  ("alerts","SELECT COALESCE(jsonb_agg(to_jsonb(e)-'updated_at' ORDER BY source_alert_id),'[]'::jsonb)::text FROM ingest.service_alert e"),
  ("targets","SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY source_alert_id,target_order),'[]'::jsonb)::text FROM ingest.service_alert_target e"),
  ("quarantine","SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.quarantined_entity e"),
