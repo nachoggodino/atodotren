@@ -75,8 +75,8 @@ jobs:
         id: build
         run: |
           npm ci
-          npm run lint
           npm run build
+          npm run lint
           cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Rust unit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
