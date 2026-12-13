@@ -7,6 +7,7 @@ import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
 import { decodeFeed,normalizeFeed,loadStaticMatchIndex } from '../../packages/gtfs-realtime/dist/index.js';
+import { closureBenchmark } from './closure.mjs';
 import { canonicalStopsBenchmark } from './canonical-stops.mjs';
 import { replayBenchmark } from './replay.mjs';
 import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
@@ -87,6 +88,7 @@ async function report(){
     if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
     await replayBenchmark(pool,replayOps);
     await canonicalStopsBenchmark(pool);
+    await closureBenchmark(pool);
   }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
 if(mode==='child'){

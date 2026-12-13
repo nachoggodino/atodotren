@@ -1,5 +1,5 @@
 //! Canonical stop writer uses the existing bounded update and no-op guard.
-use postgres::GenericClient;
+use postgres::{GenericClient,Statement};
 use serde_json::{Value,json};
 use chrono::{DateTime,Utc,SecondsFormat};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
@@ -10,6 +10,9 @@ fn instant(v:&Value)->Result<Value>{
  Ok(json!(DateTime::<Utc>::from_timestamp_millis(ms).ok_or("timestamp out of range")?.to_rfc3339_opts(SecondsFormat::Millis,true)))
 }
 pub fn persist_stops(tx:&mut impl GenericClient,j:&Value)->Result<u64>{
+ let stmt=tx.prepare(SQL)?;persist_prepared(tx,&stmt,j)
+}
+fn persist_prepared(tx:&mut impl GenericClient,stmt:&Statement,j:&Value)->Result<u64>{
  let day=j["serviceDate"].as_str().ok_or("serviceDate")?;
  let id=j["journeyId"].as_str().ok_or("journeyId")?;
  let states=j["states"].as_array().ok_or("states")?;
@@ -25,15 +28,16 @@ pub fn persist_stops(tx:&mut impl GenericClient,j:&Value)->Result<u64>{
     "evidence_selected_idempotency_key":s["selectedIdempotencyKey"],"stop_relationship":s["stopRelationship"],
     "canonical_algorithm_version":j["algorithmVersion"],"repair_version":j["repairVersion"],"matching_method":j["matchingMethod"],"matching_version":j["matchingVersion"]}));
   }
-  total+=tx.execute(SQL,&[&day,&id,&serde_json::to_string(&records)?])?;
+  total+=tx.execute(stmt,&[&day,&id,&serde_json::to_string(&records)?])?;
  }
  Ok(total)
 }
 const SNAPSHOT:&str="SELECT COALESCE(jsonb_agg(to_jsonb(s)-'updated_at' ORDER BY service_date,journey_id,stop_sequence),'[]'::jsonb)::text FROM core.journey_stop s";
 pub fn run(f:&Value)->Result<Value>{
  let mut pg=crate::evidence_writer::connect_local()?;let mut tx=pg.transaction()?;
+ let stmt=tx.prepare(SQL)?;
  let mut changes=Vec::new();
- for j in f["writes"].as_array().ok_or("writes")?{changes.push(persist_stops(&mut tx,j)?);}
+ for j in f["writes"].as_array().ok_or("writes")?{changes.push(persist_prepared(&mut tx,&stmt,j)?);}
  let rows:Value=serde_json::from_str(&tx.query_one(SNAPSHOT,&[])?.get::<_,String>(0))?;
  tx.rollback()?;Ok(json!({"changes":changes,"rows":rows}))
 }
