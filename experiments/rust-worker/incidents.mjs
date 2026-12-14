@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join,resolve } from 'node:path';
-import { IncidentTracker,PostgresIncidentStore } from '../../packages/gtfs-realtime/dist/alerts.js';
 const binary=resolve('crates/worker-native/target/release/atodotren-native');
-const snapshot="SELECT COALESCE(jsonb_agg(jsonb_build_object('key',incident_key,'open',is_open,'count',occurrence_count,'notified',last_notified_at IS NOT NULL,'details',details) ORDER BY incident_key),'[]'::jsonb)::text AS snapshot FROM operations.notification_incident WHERE incident_key LIKE 'native-fixture.%'";
 function fixture(){
  const observations=[];
  const add=(name,active,extra={})=>observations.push({incidentKey:'native-fixture.'+name,active,threshold:3,title:'Fixture',body:name,...extra});
@@ -19,34 +17,40 @@ function fixture(){
 }
 export async function incidentsBenchmark(pool,output){
  const f=fixture(),file=join(output,'incidents-fixture.json');writeFileSync(file,JSON.stringify(f));
- const db=await pool.connect();let expected;
- try{
-  await db.query('BEGIN');
-  let o,deliveries;
-  const proxy={query:async(sql,args)=>{
-   const q=sql.trim(),action=q.startsWith('SELECT')?'read':q.startsWith('INSERT')?'save':q.includes('SET\n        last_notified_at')?'mark':'close';
-   if(o.fault===action)throw Error('fixture error');
-   if(o.fault==='zero-'+action)return {rowCount:0,rows:[]};
-   return db.query(sql,args);
-  }};
-  const make=()=>new IncidentTracker({store:new PostgresIncidentStore(proxy),transports:[0,1].map(channel=>({name:'fixture-'+channel,send:async m=>{
-   const success=!(o.failChannels??[]).includes(channel);deliveries.push({channel,recovery:m.recovery,success});if(!success)throw Error('fixture delivery failure');
-  }}))});
-  let tracker=make();const observations=[];
-  for(o of f.observations){if(o.restart)tracker=make();deliveries=[];observations.push({disposition:await tracker.observe(o),deliveries});}
-  expected={observations,rows:JSON.parse((await db.query(snapshot)).rows[0].snapshot)};
-  await db.query('ROLLBACK');
- }finally{db.release();}
+ // Explicit external contract: each observation's disposition and exact
+ // delivery attempts, including failed writes, restart and per-channel retries.
+ const attempt=(channel,recovery,success=true)=>({channel,recovery,success});
+ const active=[attempt(0,false),attempt(1,false)];
+ const recovery=[attempt(0,true),attempt(1,true)];
+ const partial=[attempt(0,false),attempt(1,false,false)];
+ const row=(disposition,deliveries=[])=>({disposition,deliveries});
+ const observations=[
+  // Threshold: recover before notification, then notify once and restart.
+  row('opened'),row('opened'),row('recovered'),
+  row('opened'),row('opened'),row('notified',active),row('opened'),row('recovered',recovery),row('none'),
+  // Partial transport failure: retry only the unsuccessful channel.
+  row('opened',partial),row('notified',[attempt(1,false)]),
+  row('opened',[attempt(0,true,false),attempt(1,true)]),row('recovered',[attempt(0,true)]),
+  // Delivery marker and close write failure must not duplicate delivery.
+  row('opened',active),row('notified'),row('opened',recovery),row('recovered'),row('none'),
+  // Failed/zero-row save: do not deliver before durable persistence.
+  row('opened'),row('opened'),row('notified',active),row('recovered',recovery),
+  // Hysteresis: ambiguous recovery resets the consecutive count.
+  row('notified',active),row('opened'),row('opened'),row('opened'),row('opened'),row('recovered',recovery),
+  // Recovery is sent only to the channel that received the active episode.
+  row('opened',partial),row('recovered',[attempt(0,true)]),
+ ];
+ const rows=[
+  ['hysteresis',1,true],['marker',2,true],['partial',2,true],
+  ['partial-recovery',1,false],['save',3,true],['threshold',4,true],
+ ].map(([name,count,notified])=>({key:'native-fixture.'+name,open:false,count,notified,details:{title:'Fixture',body:name}}));
+ const expected={observations,rows};
  const r=spawnSync(binary,['incidents',file,'1'],{encoding:'utf8',timeout:30000});
  assert.equal(r.status,0,r.stderr);
  const native=JSON.parse(r.stdout);
  assert.deepEqual(native.result,expected);
- assert.equal(expected.observations[0].deliveries.length,0);
- assert.equal(expected.observations[1].deliveries.length,0);
- assert.equal(expected.observations[6].deliveries.length,0);
- assert.ok(expected.rows.every(r=>!r.open));
  assert.equal((await pool.query("SELECT count(*)::int AS n FROM operations.notification_incident WHERE incident_key LIKE 'native-fixture.%'")).rows[0].n,0);
  writeFileSync(join(output,'incidents-report.json'),JSON.stringify(native,null,2));
- console.log('PERSISTED INCIDENT EPISODES AND PARTIAL DELIVERY PARITY OK '+f.observations.length);
+ console.log('PERSISTED INCIDENT EPISODES AND PARTIAL DELIVERY CONTRACT OK '+f.observations.length);
  return native;
 }
