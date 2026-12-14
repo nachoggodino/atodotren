@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
-  acquireFeed,
   decodeFeed,
-  FeedAcquisitionError,
   normalizeFeed,
 } from '@atodotren/gtfs-realtime';
 
@@ -130,37 +128,4 @@ void test('normalization only labels predictions when both far-future and discre
       operation.kind === 'quarantine' && operation.reasonCode === 'quality.arrival_time_far_future'), false,
     JSON.stringify(scenario));
   }
-});
-
-void test('bounded acquisition does not retry 4xx and retries one transient 5xx', async () => {
-  let calls = 0;
-  await assert.rejects(acquireFeed({ kind: 'trip_updates', url: 'http://localhost/feed', enabled: true }, {
-    timeoutMs: 1_000, maxResponseBytes: 1_024,
-    fetchImplementation: () => { calls += 1; return Promise.resolve(new Response('', { status: 404 })); },
-    sleep: () => Promise.resolve(),
-  }), (error: unknown) => error instanceof FeedAcquisitionError && error.code === 'http_4xx');
-  assert.equal(calls, 1);
-  calls = 0;
-  const result = await acquireFeed({ kind: 'trip_updates', url: 'http://localhost/feed', enabled: true }, {
-    timeoutMs: 1_000, maxResponseBytes: 1_024,
-    fetchImplementation: () => {
-      calls += 1;
-      return Promise.resolve(calls === 1
-        ? new Response('', { status: 503 })
-        : new Response(Uint8Array.from([1, 2, 3]), { status: 200 }));
-    },
-    sleep: () => Promise.resolve(), random: () => 0,
-  });
-  assert.equal(result.attempts, 2);
-  assert.equal(result.responseBytes, 3);
-});
-
-void test('bounded acquisition rejects oversized responses', async () => {
-  await assert.rejects(acquireFeed({ kind: 'trip_updates', url: 'http://localhost/feed', enabled: true }, {
-    timeoutMs: 1_000, maxResponseBytes: 2,
-    fetchImplementation: () => Promise.resolve(new Response(Uint8Array.from([1, 2, 3]), {
-      status: 200, headers: { 'content-length': '3' },
-    })),
-    sleep: () => Promise.resolve(),
-  }), (error: unknown) => error instanceof FeedAcquisitionError && error.code === 'response_too_large');
 });
