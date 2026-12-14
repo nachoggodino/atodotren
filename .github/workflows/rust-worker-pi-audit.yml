@@ -1,4 +1,4 @@
-name: Experimental prebuilt Pi resource audit
+name: Native prebuilt Pi resource audit
 on:
   workflow_dispatch:
 permissions:

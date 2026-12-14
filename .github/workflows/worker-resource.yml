@@ -1,4 +1,4 @@
-name: Worker resource audit
+name: TypeScript reference resource audit
 
 on:
   push:

@@ -1,7 +1,7 @@
 name: Native archive compatibility (PR 40)
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/src/archive_spool.rs'
       - 'crates/worker-native/src/archive_producer.rs'
@@ -10,6 +10,8 @@ on:
       - 'crates/worker-native/Cargo.lock'
       - 'experiments/rust-worker/archive-interop.mjs'
       - '.github/workflows/rust-worker-archive.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

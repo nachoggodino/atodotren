@@ -1,8 +1,10 @@
-name: Experimental public Renfe feed replay
+name: Native public Renfe feed replay
 on:
+  pull_request:
+    branches: [main]
   workflow_dispatch:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - '.github/workflows/rust-worker-real-feed.yml'
       - 'experiments/rust-worker/worker-core.mjs'

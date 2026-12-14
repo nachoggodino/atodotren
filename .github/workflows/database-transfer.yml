@@ -1,4 +1,4 @@
-name: Database transfer audit
+name: Database transfer reference and auxiliary audit
 
 on:
   push:

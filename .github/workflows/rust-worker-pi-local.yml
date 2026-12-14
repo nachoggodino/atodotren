@@ -1,4 +1,4 @@
-name: Experimental local Pi build and resource audit
+name: Native local Pi build and resource audit
 on:
   workflow_dispatch:
 permissions:

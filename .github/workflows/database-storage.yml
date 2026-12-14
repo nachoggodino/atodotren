@@ -1,4 +1,4 @@
-name: Database storage audit
+name: Database storage reference audit
 
 on:
   push:

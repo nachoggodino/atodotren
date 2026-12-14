@@ -1,7 +1,7 @@
 name: Native runtime regression
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/**'
       - 'experiments/rust-worker/*.mjs'
@@ -67,11 +67,11 @@ jobs:
       - name: Check audit harness syntax and native source layout
         run: |
           test -f crates/worker-native/Cargo.toml
-          test ! -e experiments/rust-worker/lab
+          test ! -e experiments/rust-worker/lab.mjs
           for file in experiments/rust-worker/*.mjs; do node --check "$file"; done
           for file in experiments/rust-worker/*.sh; do bash -n "$file"; done
           bash -n scripts/build-native-candidate.sh
-      - name: Build both implementations once
+      - name: Build the native runtime and TypeScript reference
         id: build
         run: |
           npm ci
