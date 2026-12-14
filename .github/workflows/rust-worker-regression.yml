@@ -110,6 +110,9 @@ jobs:
       - name: Telegram durable state
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh telegram-state
+      - name: Telegram report semantics
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tests/native-runtime/with-postgres.sh telegram-report
       - name: Static cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh static-index

@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync,writeFileSync } from 'node:fs';
+import { mkdtemp,rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { resolve,join } from 'node:path';
+import { Pool } from 'pg';
+import { ReportingService } from '@atodotren/worker/reporting-service';
+import { statusReport,incidentsReport,trainsReport,trainReport,pilotReport } from '@atodotren/worker/reporting-operations';
+import { parseTelegramCommand } from '@atodotren/worker/telegram-commands';
+import { prepareDatabase,workerPool,importFixture,prepareFeeds,shiftDate,localAuditUrl } from '../helpers/resource-audit-workload.mjs';
+import { seedNativeHistory,finalizeNativeHistory } from '../helpers/native-history-fixture.mjs';
+
+const output=resolve('rust-telegram-report');
+const binary=resolve('crates/worker-native/target/release/atodotren-native');
+function run(name,now,actions){
+  const file=join(output,name+'.json');
+  writeFileSync(file,JSON.stringify({now:now.toISOString(),actions}));
+  const r=spawnSync(binary,['telegram-report',file,'1'],{encoding:'utf8',timeout:90_000,maxBuffer:16*1024*1024});
+  assert.equal(r.status,0,r.error?.message??r.stderr);
+  return JSON.parse(r.stdout).result;
+}
+// Raw PG bigint values are strings in node-postgres, JSON numbers in native
+// SQL row_to_json. Compare value semantics without requiring its driver encoding.
+// Preserve ID/string semantics for command parsing and all constructed reports.
+function canonicalRaw(value){
+  if(value instanceof Date)return value.toISOString();
+  if(Array.isArray(value))return value.map(canonicalRaw);
+  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,canonicalRaw(v)]));
+  if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(value)&&Number.isFinite(Date.parse(value)))return new Date(value).toISOString();
+  if(typeof value==='string'&&/^-?\d+$/.test(value)&&Number.isSafeInteger(Number(value)))return Number(value);
+  return value;
+}
+function compare(actual,expected,label){
+  if(expected instanceof Date)return assert.equal(canonicalRaw(actual),canonicalRaw(expected),label);
+  if(typeof expected==='number')return assert.equal(actual,expected,label);
+  if(Array.isArray(expected)){
+    assert.equal(actual.length,expected.length,label);
+    expected.forEach((v,i)=>compare(actual[i],v,label+'.'+i));return;
+  }
+  if(expected&&typeof expected==='object'){
+    assert.deepEqual(Object.keys(actual).sort(),Object.keys(expected).sort(),label);
+    for(const [key,value] of Object.entries(expected))compare(actual[key],value,label+'.'+key);
+    return;
+  }
+  assert.equal(actual,expected,label);
+}
+async function report(){
+  mkdirSync(output,{recursive:true});
+  const directory=await mkdtemp(join(tmpdir(),'telegram-report-'));
+  const admin=await prepareDatabase();
+  const worker=workerPool();
+  const pool=new Pool({connectionString:localAuditUrl('TEST_TELEGRAM_DATABASE_URL'),ssl:false,max:2,statement_timeout:5000});
+  try{
+    const today=(await admin.query("SELECT (clock_timestamp() AT TIME ZONE 'Europe/Madrid')::date::text AS date")).rows[0].date;
+    const date=shiftDate(today,-1),now=new Date(today+'T05:30:00Z');
+    await importFixture(worker,directory);
+    const workerUrl=localAuditUrl('TEST_WORKER_DATABASE_URL');
+    const workload=prepareFeeds({date,scenario:'running',trains:120,count:1});
+    await seedNativeHistory({databaseUrl:workerUrl,directory,label:'telegram-reports',workload});
+    await finalizeNativeHistory({databaseUrl:workerUrl,directory,serviceDate:date,now,expectedJourneys:120});
+    const reporting=new ReportingService(pool,()=>now);
+    const candidates=await reporting.lineCandidates('C1');
+    const stations=await reporting.stationCandidates('Átocha');
+    assert.ok(candidates.length>0&&stations.length>0);
+    const line=candidates[0].id,station=stations[0].id;
+    const commands=['/daily yesterday','/station Nuevos Ministerios','/line@my_bot C1 '+date,
+      '/trains C1','/train live:123','/help','/sql SELECT 1','/daily 2024-01-01','/daily 2026-02-30','/line yesterday'];
+    const actions=commands.map(text=>({op:'parse',text}));
+    const expected=commands.map(text=>{
+      try{return {ok:parseTelegramCommand(text,now)};}catch(e){return {error:e.message};}
+    });
+    const journey=(await admin.query("SELECT service_date::text||':'||id::text AS id FROM core.journey WHERE service_date=$1 ORDER BY id LIMIT 1",[date])).rows[0].id;
+    // Freeze representative resource samples spanning a Madrid service-day boundary.
+    await admin.query("INSERT INTO operations.telegram_resource_sample(sampled_at,database_bytes) VALUES ($1,1000000),($2,1500000)",
+      [date+'T12:00:00Z',today+'T05:00:00Z']);
+    const queries=[
+      [{op:'lineCandidates',query:'C1'},()=>reporting.lineCandidates('C1')],
+      [{op:'lineCandidates',query:'C-1'},()=>reporting.lineCandidates('C-1')],
+      [{op:'stationCandidates',query:'Átocha'},()=>reporting.stationCandidates('Átocha')],
+      [{op:'stationCandidates',query:'not-a-station'},()=>reporting.stationCandidates('not-a-station')],
+      [{op:'daily',date},()=>reporting.daily(date)],
+      [{op:'daily',date:shiftDate(date,-7)},()=>reporting.daily(shiftDate(date,-7))],
+      [{op:'line',id:line,date},()=>reporting.line(line,date)],
+      [{op:'station',id:station,date},()=>reporting.station(station,date)],
+      [{op:'line',id:999999999,date},()=>reporting.line(999999999,date)],
+      [{op:'station',id:999999999,date},()=>reporting.station(999999999,date)],
+      [{op:'status'},()=>statusReport(reporting)],
+      [{op:'incidents'},()=>incidentsReport(reporting)],
+      [{op:'trains',id:line},()=>trainsReport(reporting,line)],
+      [{op:'train',trainId:journey},()=>trainReport(reporting,journey)],
+      [{op:'train',trainId:'live:not-found'},()=>trainReport(reporting,'live:not-found')],
+      [{op:'pilot'},()=>pilotReport(reporting)]
+    ];
+    for(const [action,fn] of queries){actions.push(action);expected.push(await fn());}
+    const actual=run('report-contract',now,actions);
+    assert.equal(actual.length,expected.length);
+    for(const [i,action] of actions.entries()){
+      // Raw operational rows have driver-specific timestamp and bigint formats.
+      if(['status','incidents','train'].includes(action.op)){
+        assert.deepEqual(canonicalRaw(actual[i]),canonicalRaw(expected[i]),action.op);
+      }else if(action.op==='pilot'){
+        // DB size can change due to actual connection/setup activity; assert
+        // all other facts, and require a positive measured DB size in both.
+        assert.ok(actual[i].databaseBytes>0&&expected[i].databaseBytes>0);
+        compare({...actual[i],databaseBytes:expected[i].databaseBytes},expected[i],action.op);
+      }else compare(actual[i],expected[i],action.op);
+    }
+    const daily=actual[commands.length+4];
+    assert.equal(daily.finalization.status,'verified');
+    assert.ok(daily.metrics.scheduledStopOpportunities>0);
+    assert.ok(daily.metrics.usableObservations>0);
+    const pilot=actual.at(-1);
+    assert.equal(pilot.serviceDays,1);assert.equal(pilot.measuredDatabaseGrowthBytes,500000);
+    assert.ok(pilot.projectedVariableGrowth14DaysBytes>0);
+    writeFileSync(join(output,'reporting-report.json'),JSON.stringify({actions:actions.length,day:date,verified:true,metrics:daily.metrics,lookup:candidates.length},null,2));
+    console.log('NATIVE TELEGRAM REPORT CONTRACT OK: bounded parsing, real lookup, finalized and empty aggregates, operational views, train identity and pilot growth');
+  }finally{await pool.end();await worker.end();await admin.end();await rm(directory,{recursive:true,force:true});}
+}
+await report();
