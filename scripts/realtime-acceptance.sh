@@ -6,7 +6,7 @@ set -Eeuo pipefail
 [[ "${ATODOTREN_REFERENCE_ACCEPTANCE:-}" == true ]] || { echo 'Set ATODOTREN_REFERENCE_ACCEPTANCE=true for isolated reference acceptance only.' >&2; exit 2; }
 
 environment_file="${1:-.env}"
-project_name="atodotren-reference-acceptance-$"
+project_name="atodotren-reference-acceptance-${BASHPID}"
 hours="${ATODOTREN_ACCEPTANCE_HOURS:-48}"
 minimum_poll_ratio="${ATODOTREN_ACCEPTANCE_MIN_POLL_RATIO:-0.90}"
 minimum_success_coverage="${ATODOTREN_ACCEPTANCE_MIN_SUCCESS_COVERAGE:-0.90}"
