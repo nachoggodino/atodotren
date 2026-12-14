@@ -101,6 +101,14 @@ impl RuntimeDb{
   let config=config(&url,&mode,timeout,application)?;
   Ok(Self{config,mode,ca,statement_ms})
  }
+ // Telegram uses its own least-privilege role and a five-second reporting
+ // statement budget. The worker's configuration remains unchanged.
+ pub fn telegram_from_env()->Result<Self>{
+  let mut db=Self::from_env("atodotren-telegram")?;
+  db.statement_ms=env_integer("DATABASE_STATEMENT_TIMEOUT_MS",5000,1,i32::MAX as u64)?.min(5000);
+  validate_neon_role(&db.config,&db.mode,"atodotren_telegram")?;
+  Ok(db)
+ }
  pub fn connect(&self)->Result<Client>{
   connect(&self.config,&self.mode,self.ca.as_deref(),self.statement_ms)
  }
@@ -117,18 +125,25 @@ impl RuntimeDb{
  }
 }
 
-fn validate_neon(c:&Config,mode:&str)->Result<()>{
+fn validate_neon(c:&Config,mode:&str)->Result<()>{validate_neon_role(c,mode,"atodotren_worker")}
+fn validate_neon_role(c:&Config,mode:&str,role:&str)->Result<()>{
  let direct_neon=matches!(c.get_hosts(),[Host::Tcp(h)] if h.ends_with(".neon.tech")&&!h.split('.').next().unwrap_or("").ends_with("-pooler"));
- if !direct_neon||!c.get_hostaddrs().is_empty()||c.get_user()!=Some("atodotren_worker")||
+ if !direct_neon||!c.get_hostaddrs().is_empty()||c.get_user()!=Some(role)||
     c.get_dbname().is_none_or(|d|d.is_empty()||d=="atodotren_audit")||!matches!(mode,"require"|"verify-full")||
     c.get_ssl_mode()!=SslMode::Require{
-  return Err("production candidate requires a direct Neon TLS endpoint and the atodotren_worker login".into())
+  return Err(format!("production candidate requires a direct Neon TLS endpoint and the {role} login").into())
  }
  Ok(())
 }
 #[cfg(test)]
 mod profile_tests{
  use super::*;
+ #[test]fn telegram_neon_contract(){
+  for (host,user,mode,allowed) in [("ep-test.eu-west-2.aws.neon.tech","atodotren_telegram","require",true),("ep-test-pooler.eu-west-2.aws.neon.tech","atodotren_telegram","require",false),("ep-test.eu-west-2.aws.neon.tech","atodotren_worker","require",false),("ep-test.eu-west-2.aws.neon.tech","atodotren_telegram","disable",false),("127.0.0.1","atodotren_telegram","require",false)]{
+   let c=config(&format!("postgresql://{user}:placeholder@{host}/example"),mode,5000,"test").unwrap();
+   assert_eq!(validate_neon_role(&c,mode,"atodotren_telegram").is_ok(),allowed);
+  }
+ }
  #[test]fn neon_contract(){
   for (url,mode,allowed) in [
    ("postgresql://atodotren_worker:p@ep-test.eu-west-2.aws.neon.tech/db?sslmode=require","require",true),

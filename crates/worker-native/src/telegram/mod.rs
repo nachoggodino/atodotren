@@ -9,9 +9,12 @@ pub mod notifications;
 pub mod monitor;
 pub mod service;
 pub mod commands;
+#[cfg(not(feature="production-candidate"))]
 use serde_json::{Value,json};
+#[cfg(not(feature="production-candidate"))]
 use transport::{BotApi,Failure};
 
+#[cfg(not(feature="production-candidate"))]
 pub fn run(f:&Value)->Result<Value,Box<dyn std::error::Error>> {
     // Audit-only entrypoint. Even an altered fixture cannot contact a real bot.
     let api=BotApi::new(f["base"].as_str().ok_or("missing fixture base")?,"fake-token",true)
@@ -34,6 +37,7 @@ pub fn run(f:&Value)->Result<Value,Box<dyn std::error::Error>> {
 }
 // Keep policy reachable by the audit as well as native unit tests; this is the
 // future daemon's policy, not a second production service.
+#[cfg(not(feature="production-candidate"))]
 pub fn run_policy(f:&Value)->Result<Value,Box<dyn std::error::Error>> {
     let mut backoff=policy::PollBackoff::default();
     let mut out=Vec::new();
@@ -55,6 +59,7 @@ pub fn run_policy(f:&Value)->Result<Value,Box<dyn std::error::Error>> {
     Ok(json!(out))
 }
 
+#[cfg(not(feature="production-candidate"))]
 pub fn run_format(f:&Value)->Result<Value,Box<dyn std::error::Error>>{
     let mut out=Vec::new();
     for a in f["actions"].as_array().ok_or("actions")?{

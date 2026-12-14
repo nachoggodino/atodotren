@@ -1,5 +1,5 @@
 //! Native Telegram transport. No automatic retries of non-idempotent sends.
-//! Until the complete daemon is validated this module is linked only in the audit binary.
+//! Production and audit entrypoints share the transport; endpoints are profile-bound.
 use reqwest::{blocking::Client, Url};
 use serde_json::{json, Value};
 use std::{io::Read, time::Duration};

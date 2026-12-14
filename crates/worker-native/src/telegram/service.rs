@@ -1,6 +1,6 @@
 //! Telegram daemon orchestration. The audit entrypoint runs the same poll and
 //! maintenance loops against a disposable database and loopback Bot API.
-//! Production configuration and packaging are intentionally not enabled yet.
+//! The production entrypoint shares these loops and uses verified Neon TLS.
 use super::{commands,monitor,notifications,policy,report_core::{self,Result},resources::Collector,state::{self,Store},transport::BotApi};
 use crate::shutdown;
 use chrono::Utc;
@@ -39,14 +39,27 @@ fn db_unavailable(error:&(dyn std::error::Error+'static))->bool{
     }
     false
 }
-struct Config {
+pub(super) struct Config {
     user:String,chat:String,version:String,poll_timeout:u64,
     maintenance_interval:Duration, database_retry:Duration,
     thresholds:Value, notification:notifications::NotificationConfig,
     monitor:monitor::Config, health:PathBuf,
     fixed_now:Option<chrono::DateTime<Utc>>,
+    database:Option<crate::db_connection::RuntimeDb>, retention_days:i32, callback_ttl_ms:i64,
 }
-impl Config{fn now(&self)->chrono::DateTime<Utc>{self.fixed_now.unwrap_or_else(Utc::now)}}
+impl Config{
+    fn now(&self)->chrono::DateTime<Utc>{self.fixed_now.unwrap_or_else(Utc::now)}
+    fn connect(&self)->Result<Store>{
+        if let Some(db)=&self.database{
+            Store::new(db.connect()?,self.version.clone(),self.retention_days,self.callback_ttl_ms)
+        }else{
+            #[cfg(not(feature="production-candidate"))]
+            {state::connect_local()}
+            #[cfg(feature="production-candidate")]
+            {Err("missing production Telegram database".into())}
+        }
+    }
+}
 fn process(store:&mut Store,api:&BotApi,collector:&Mutex<Collector>,config:&Config,update:&Value,id:i64,fallback:&mut Fallback)->Result<Outcome>{
     if !policy::authorized(update,&config.user,&config.chat){return Ok(Outcome::Handled);}
     if let Some((key,message_id))=fallback.sent.get(&id){
@@ -130,8 +143,8 @@ fn jitter()->f64{
     if rustls::crypto::ring::default_provider().secure_random.fill(&mut bytes).is_err(){return 0.0;}
     f64::from(u32::from_ne_bytes(bytes))/f64::from(u32::MAX)
 }
-fn connect_locked()->Result<Store>{
-    let mut store=state::connect_local()?;
+fn connect_locked(config:&Config)->Result<Store>{
+    let mut store=config.connect()?;
     if !store.acquire_lock()?{return Err("another Telegram instance owns the advisory lock".into());}
     Ok(store)
 }
@@ -140,7 +153,7 @@ fn maintenance_loop(api:&BotApi,config:&Config,collector:&Mutex<Collector>,stop:
     let mut store=None;
     let mut monitor=monitor::Monitor::default();
     while !shutdown::requested(stop){
-        if store.is_none(){store=state::connect_local().ok();}
+        if store.is_none(){store=config.connect().ok();}
         let available=store.as_mut().is_some_and(|s|s.report_rows("SELECT '{\"ok\":1}'::text",&[]).is_ok());
         if !available{store=None;}
         // Process-local PostgreSQL notice remains available during an outage.
@@ -174,7 +187,7 @@ fn polling_loop(store:Store,api:&BotApi,config:&Config,collector:&Mutex<Collecto
         if session.is_none(){
             // The previous session cannot own the lock anymore. Reconnect
             // before a new getUpdates call, never advance an uncommitted offset.
-            match connect_locked(){
+            match connect_locked(config){
                 Ok(mut next)=>{offset=next.next_update_id()?;session=Some(next);owned.store(true,Ordering::Release);reconnects+=1;},
                 Err(error) if error.to_string()=="another Telegram instance owns the advisory lock"=>return Err(error),
                 Err(_)=>{shutdown::wait(config.database_retry,stop);continue;}
@@ -215,6 +228,7 @@ fn polling_loop(store:Store,api:&BotApi,config:&Config,collector:&Mutex<Collecto
     // Session drop releases the lock even after PostgreSQL disconnect.
     Ok(json!({"polls":polls,"handled":handled,"reconnects":reconnects,"pollFailures":failures,"offset":offset}))
 }
+#[cfg(not(feature="production-candidate"))]
 pub fn run(f:&Value)->Result<Value>{
     // All credentials and host choices are fixed to the existing isolated CI
     // fixtures, never inherited from live Telegram or Neon configuration.
@@ -228,14 +242,23 @@ pub fn run(f:&Value)->Result<Value>{
             ready:240,target:300,blocked:390,ingestion_consecutive:3,spool_backlog_ms:300_000,thresholds},
         monitor:monitor::Config{postgres_consecutive:3,stale_ms:120_000,cpu_ratio:0.9,cpu_duration_ms:900_000,memory_ratio:0.85,memory_duration_ms:600_000,disk_warning_ratio:0.15,disk_critical_ratio:0.08,static_age_days:8.0},
         health:PathBuf::from(f["health"].as_str().ok_or("health path")?),
-        fixed_now:f["fixedNow"].as_str().map(chrono::DateTime::parse_from_rfc3339).transpose()?.map(|at|at.with_timezone(&Utc))};
-    let store=connect_locked()?;
+        fixed_now:f["fixedNow"].as_str().map(chrono::DateTime::parse_from_rfc3339).transpose()?.map(|at|at.with_timezone(&Utc)),
+        database:None,retention_days:45,callback_ttl_ms:60_000};
+    serve(config,api,Collector::new("/nonexistent/telegram-fixture.sqlite".into(),None),max_polls)
+}
+fn serve(config:Config,api:BotApi,collector:Collector,max_polls:usize)->Result<Value>{
+    let stop=shutdown::install()?;
+    match std::fs::remove_file(&config.health){
+        Ok(())=>{},
+        Err(error) if error.kind()==std::io::ErrorKind::NotFound=>{},
+        Err(_)=>return Err("Telegram health marker could not be reset".into())
+    }
+    let store=connect_locked(&config)?;
     api.assert_long_polling_available().map_err(|e|e.name())?;
     api.register_commands(&config.chat).map_err(|e|e.name())?;
     health(&config.health);
-    let stop=shutdown::install()?;
     let owned=AtomicBool::new(true);
-    let collector=Mutex::new(Collector::new("/nonexistent/telegram-fixture.sqlite".into(),None));
+    let collector=Mutex::new(collector);
     let started=Instant::now();
     let result=thread::scope(|scope|{
         let maintenance=scope.spawn(||maintenance_loop(&api,&config,&collector,&stop,&owned));
@@ -246,3 +269,127 @@ pub fn run(f:&Value)->Result<Value>{
     })?;
     Ok(json!({"loop":result,"elapsedMs":started.elapsed().as_millis()}))
 }
+
+
+// The production binary only permits the live service via an explicit
+// production profile. Audit fixture commands are never available in it.
+#[cfg(feature="production-candidate")]
+mod production {
+    use super::*;
+    use crate::{db_connection::{RuntimeDb,env_integer},runtime_profile::Profile};
+    use std::env;
+    const HEALTH_PATH:&str="/tmp/atodotren-telegram-health.json";
+    const TEST_TEXT:&str="Atodotren TEST notification · manual one-shot Telegram delivery check. No operational incident was created.";
+    fn value(key:&str)->Option<String>{env::var(key).ok().map(|s|s.trim().to_owned()).filter(|s|!s.is_empty())}
+    fn flag(key:&str)->Result<bool>{match value(key).as_deref(){None|Some("false")=>Ok(false),Some("true")=>Ok(true),_=>Err(format!("invalid {key}").into())}}
+    fn integer(key:&str,default:u64,min:u64,max:u64)->Result<u64>{env_integer(key,default,min,max)}
+    fn ratio(key:&str,default:f64)->Result<f64>{
+        let n=match value(key){Some(s)=>s.parse::<f64>().map_err(|_|format!("invalid {key}"))?,None=>default};
+        if !(0.0..=1.0).contains(&n){return Err(format!("invalid {key}").into());}
+        Ok(n)
+    }
+    fn minute(key:&str,default:&str)->Result<u32>{
+        let s=value(key).unwrap_or_else(||default.into());
+        let bytes=s.as_bytes();
+        if bytes.len()!=5||bytes[2]!=b':'||!bytes.iter().enumerate().all(|(i,b)|i==2||b.is_ascii_digit()){
+            return Err(format!("invalid {key}").into());
+        }
+        let h:u32=s[..2].parse()?;let m:u32=s[3..].parse()?;
+        if h>23||m>59{return Err(format!("invalid {key}").into());}
+        Ok(h*60+m)
+    }
+    fn id(key:&str)->Result<String>{
+        let raw=value(key).ok_or_else(||format!("{key} required"))?;
+        let n=raw.parse::<i64>().map_err(|_|format!("invalid {key}"))?;
+        if n==0||n.unsigned_abs()>9_007_199_254_740_991||n.to_string()!=raw{return Err(format!("invalid {key}").into());}
+        Ok(raw)
+    }
+    fn profile()->Result<()>{
+        if !Profile::from_env()?.production(){return Err("Telegram requires the production profile".into());}
+        Ok(())
+    }
+    fn delivery()->Result<(BotApi,String,String)>{
+        let token=value("TELEGRAM_BOT_TOKEN").ok_or("TELEGRAM_BOT_TOKEN required")?;
+        let user=id("TELEGRAM_ALLOWED_USER_ID")?;let chat=id("TELEGRAM_PRIVATE_CHAT_ID")?;
+        let base=value("TELEGRAM_API_BASE_URL").unwrap_or_else(||"https://api.telegram.org".into());
+        let api=BotApi::new(&base,&token,false).map_err(|e|e.name())?;
+        Ok((api,user,chat))
+    }
+    fn load()->Result<(Config,BotApi,Collector)>{
+        let (api,user,chat)=delivery()?;
+        let database=RuntimeDb::telegram_from_env()?;
+        let version=value("TELEGRAM_REPORT_VERSION").unwrap_or_else(||"pilot-v1".into());
+        if !(1..=40).contains(&version.len())||!version.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'.'|b'-')){
+            return Err("invalid TELEGRAM_REPORT_VERSION".into());
+        }
+        let ready=minute("TELEGRAM_DIGEST_READY_TIME","04:00")?;
+        let target=minute("TELEGRAM_DIGEST_TARGET_TIME","05:00")?;
+        let blocked=minute("TELEGRAM_DIGEST_BLOCKED_TIME","06:30")?;
+        if !(ready<target&&target<blocked){return Err("invalid Telegram digest order".into());}
+        let cpu=ratio("TELEGRAM_ALERT_CPU_RATIO",0.9)?;
+        let memory=ratio("TELEGRAM_ALERT_MEMORY_RATIO",0.85)?;
+        let warning=ratio("TELEGRAM_ALERT_DISK_WARNING_RATIO",0.15)?;
+        let critical=ratio("TELEGRAM_ALERT_DISK_CRITICAL_RATIO",0.08)?;
+        if critical>=warning{return Err("invalid Telegram disk threshold order".into());}
+        let thresholds=json!({"cpuRatio":cpu,"memoryRatio":memory,"diskWarningRatio":warning,"diskCriticalRatio":critical});
+        let host=if flag("TELEGRAM_HOST_METRICS_ENABLED")?{
+            let proc=PathBuf::from(value("TELEGRAM_HOST_PROC_PATH").ok_or("TELEGRAM_HOST_PROC_PATH required")?);
+            let root=PathBuf::from(value("TELEGRAM_HOST_ROOT_PATH").ok_or("TELEGRAM_HOST_ROOT_PATH required")?);
+            if !proc.is_absolute()||!root.is_absolute(){return Err("Telegram host metrics require absolute read-only mount paths".into());}
+            Some((proc,root))
+        }else{None};
+        let notification=notifications::NotificationConfig{chat:chat.clone(),report_version:version.clone(),
+            ready,target,blocked,ingestion_consecutive:integer("INGEST_ALERT_FAILURE_THRESHOLD",3,1,100)? as u32,
+            spool_backlog_ms:integer("TELEGRAM_ALERT_SPOOL_BACKLOG_MS",300000,60000,3600000)? as i64,
+            thresholds:thresholds.clone()};
+        let monitor=monitor::Config{
+            postgres_consecutive:integer("TELEGRAM_ALERT_POSTGRES_CONSECUTIVE",3,1,20)? as u32,
+            stale_ms:integer("INGEST_STALE_AFTER_MS",120000,1,86400000)? as i64,
+            cpu_ratio:cpu,cpu_duration_ms:integer("TELEGRAM_ALERT_CPU_DURATION_MS",900000,60000,3600000)? as i64,
+            memory_ratio:memory,memory_duration_ms:integer("TELEGRAM_ALERT_MEMORY_DURATION_MS",600000,60000,3600000)? as i64,
+            disk_warning_ratio:warning,disk_critical_ratio:critical,static_age_days:integer("TELEGRAM_ALERT_STATIC_AGE_DAYS",8,1,30)? as f64};
+        let config=Config{user,chat,version,poll_timeout:integer("TELEGRAM_POLL_TIMEOUT_SECONDS",25,1,50)?,
+            maintenance_interval:Duration::from_secs(60),database_retry:Duration::from_millis(DATABASE_RETRY_MS),
+            thresholds,notification,monitor,health:HEALTH_PATH.into(),fixed_now:None,database:Some(database),
+            retention_days:integer("TELEGRAM_STATE_RETENTION_DAYS",45,7,180)? as i32,
+            callback_ttl_ms:integer("TELEGRAM_CALLBACK_TTL_MS",600000,60000,3600000)? as i64};
+        Ok((config,api,Collector::new("/spool/realtime.sqlite".into(),host)))
+    }
+    pub fn config_check()->Result<Value>{
+        profile()?;
+        let enabled=flag("TELEGRAM_OPERATIONS_ENABLED")?;
+        if !enabled{return Ok(json!({"ok":true,"service":"telegram","enabled":false}));}
+        let (c,_,_)=load()?;
+        Ok(json!({"ok":true,"service":"telegram","enabled":true,"pollTimeoutSeconds":c.poll_timeout,
+            "reportVersion":c.version,"retentionDays":c.retention_days,"callbackTtlMs":c.callback_ttl_ms,"digestMinutes":[c.notification.ready,c.notification.target,c.notification.blocked]}))
+    }
+    pub fn healthcheck()->Result<Value>{
+        profile()?;
+        if !flag("TELEGRAM_OPERATIONS_ENABLED")?{return Ok(json!({"ok":true,"service":"telegram","enabled":false}));}
+        let raw=std::fs::read(HEALTH_PATH)?;
+        let marker:Value=serde_json::from_slice(&raw)?;
+        let at=marker["lastProgressAtMs"].as_i64().ok_or("invalid Telegram health marker")?;
+        let age=Utc::now().timestamp_millis().checked_sub(at).ok_or("invalid Telegram health age")?;
+        let maximum=integer("TELEGRAM_POLL_TIMEOUT_SECONDS",25,1,50)?*1000+30000;
+        if age<0||age as u64>maximum{return Err("Telegram polling progress stale".into());}
+        Ok(json!({"ok":true,"service":"telegram","ageMs":age,"maximumAgeMs":maximum}))
+    }
+    pub fn start()->Result<Value>{
+        profile()?;
+        if !flag("TELEGRAM_OPERATIONS_ENABLED")?{
+            let stop=shutdown::install()?;log("telegram.disabled");
+            while !shutdown::requested(&stop){shutdown::wait(Duration::from_secs(60),&stop);}
+            return Ok(json!({"service":"telegram","enabled":false}));
+        }
+        let (config,api,collector)=load()?;
+        serve(config,api,collector,usize::MAX)
+    }
+    pub fn test_notification()->Result<Value>{
+        profile()?;
+        let (api,_,chat)=delivery()?;
+        api.send_message(&chat,TEST_TEXT,&json!({"disableNotification":false})).map_err(|e|e.name())?;
+        Ok(json!({"ok":true,"service":"telegram","testNotification":true}))
+    }
+}
+#[cfg(feature="production-candidate")]
+pub use production::{config_check,healthcheck,start,test_notification};
