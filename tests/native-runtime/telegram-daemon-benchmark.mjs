@@ -112,8 +112,8 @@ async function benchmark(){
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try{
-    const today=(await admin.query("SELECT (clock_timestamp() AT TIME ZONE 'Europe/Madrid')::date::text AS date")).rows[0].date;
-    const date=shiftDate(today,-1),fixedNow=today+'T01:00:00.000Z';
+    const clock=(await admin.query("SELECT clock_timestamp() AS now,(clock_timestamp() AT TIME ZONE 'Europe/Madrid')::date::text AS date")).rows[0];
+    const today=clock.date,date=shiftDate(today,-1),fixedNow=clock.now.toISOString();
     await importFixture(worker,directory);
     const workerUrl=localAuditUrl('TEST_WORKER_DATABASE_URL');
     await seedNativeHistory({databaseUrl:workerUrl,directory,label:'telegram-daemon',workload:prepareFeeds({date,scenario:'running',trains:12,count:1})});
@@ -125,8 +125,15 @@ async function benchmark(){
     const results=[];let reference=null;
     for(let i=0;i<3;i++)for(const runtime of (i%2===0?['typescript','rust']:['rust','typescript'])){
       await admin.query("TRUNCATE operations.telegram_delivery,operations.telegram_callback,operations.telegram_monitor_episode,operations.telegram_resource_sample; UPDATE operations.telegram_checkpoint SET next_update_id=0; DELETE FROM operations.notification_incident; UPDATE operations.ingest_health SET last_durable_cycle_at=clock_timestamp(),last_postgres_cycle_at=clock_timestamp(),consecutive_failures=0");
-      // Both daemons receive identical reporting timestamps; resource values
-      // themselves are intentionally real and may differ by runtime.
+      // Freeze reporting near the actual wall clock: the existing /resources
+      // command timestamps its sample with the collector's real clock, while
+      // the maintenance loop receives the injected reporting clock. Both must
+      // lie in the same one-hour sampling window.
+      assert.ok(Math.abs(Date.now()-Date.parse(fixedNow))<30*60_000,'benchmark clock drift');
+      // A previously delivered digest avoids time-of-day dependent extra
+      // sends. Both runtimes must respect the same durable marker.
+      const digestKey='digest:'+date+':pilot-v1';
+      await admin.query(`INSERT INTO operations.telegram_delivery (delivery_key,delivery_type,service_date,report_version,attempt_count,first_attempt_at,last_attempt_at,delivered_at,telegram_message_id,expires_at) VALUES ($1,'digest_normal',$2,'pilot-v1',1,clock_timestamp(),clock_timestamp(),clock_timestamp(),999,clock_timestamp()+interval '45 days')`,[digestKey,date]);
       await admin.query("UPDATE operations.ingest_health SET last_durable_cycle_at=$1,last_postgres_cycle_at=$1",[fixedNow]);
       requests=[];messages=[];polls=0;nextId=1000;
       const meter=await createPostgresMeter(localAuditUrl('TEST_TELEGRAM_DATABASE_URL'));
@@ -141,12 +148,15 @@ async function benchmark(){
         assert.match(messages[1],/System status/);assert.match(messages[5],/Pilot progress/);assert.match(messages[7],/System resources/);
         const comparable=messages.map((text,index)=>[5,7].includes(index)?text.split('\n')[0]:text);
         if(reference===null)reference=comparable;else assert.deepEqual(comparable,reference,'equivalent bot responses');
-        const {rows}=await admin.query("SELECT source_update_id::int AS id,attempt_count,delivered_at IS NOT NULL AS delivered FROM operations.telegram_delivery ORDER BY source_update_id");
+        const {rows}=await admin.query("SELECT source_update_id::int AS id,attempt_count,delivered_at IS NOT NULL AS delivered FROM operations.telegram_delivery WHERE delivery_type='command' ORDER BY source_update_id");
         assert.deepEqual(rows,commands.slice(0,-1).map((_,j)=>({id:100+j,attempt_count:1,delivered:true})));
         const checkpoint=Number((await admin.query("SELECT next_update_id FROM operations.telegram_checkpoint WHERE singleton")).rows[0].next_update_id);
         assert.equal(checkpoint,100+commands.length);
-        const resourceSamples=(await admin.query("SELECT count(*)::int AS n FROM operations.telegram_resource_sample")).rows[0].n;
-        assert.equal(resourceSamples,1);
+        const samples=(await admin.query("SELECT sampled_at FROM operations.telegram_resource_sample ORDER BY sampled_at")).rows;
+        const resourceSamples=samples.length;
+        assert.equal(resourceSamples,1,`${runtime}: command and maintenance share the hourly sample gate`);
+        assert.ok(Math.abs(samples[0].sampled_at.getTime()-Date.parse(fixedNow))<30*60_000);
+        assert.deepEqual((await admin.query("SELECT delivery_key,attempt_count,telegram_message_id::int AS message_id FROM operations.telegram_delivery WHERE delivery_type LIKE 'digest_%' ORDER BY delivery_key")).rows,[{delivery_key:digestKey,attempt_count:1,message_id:999}],`${runtime}: previously delivered digest stays unchanged`);
         assert.ok(wire.connections>0&&wire.sentBytes>0&&wire.receivedBytes>0);
         results.push({runtime,...metrics,wire,polls,messages:messages.length,checkpoint,resourceSamples});
       }finally{await meter.close();}
