@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { performance } from 'node:perf_hooks';
 import { arch, cpus } from 'node:os';
 import { prepareDatabase, workerPool, importFixture, buildTransferFixture, prepareFeeds,
   localAuditUrl, shiftDate, writeAuditReport, cycles, tripCount, stopsPerTrip } from '../tests/helpers/resource-audit-workload.mjs';
