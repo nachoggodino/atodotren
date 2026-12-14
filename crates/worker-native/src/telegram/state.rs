@@ -182,8 +182,8 @@ pub(super) fn connect_local()->Result<Store>{
         return Err("refusing non-disposable Telegram database".into());
     }
     cfg.ssl_mode(postgres::config::SslMode::Disable).connect_timeout(Duration::from_secs(3)).application_name("native-telegram-state-audit");
-    let mut client=cfg.connect(NoTls).map_err(|_|"disposable Telegram database unavailable")?;
-    client.batch_execute("SET statement_timeout='5s'")?;
+    crate::db_connection::telegram_startup_timeout(&mut cfg,5000)?;
+    let client=cfg.connect(NoTls).map_err(|_|"disposable Telegram database unavailable")?;
     Store::new(client,"pilot-v1".into(),45,60_000)
 }
 #[cfg(not(feature="production-candidate"))]
@@ -197,6 +197,7 @@ pub fn run(f:&Value)->Result<Value>{
             Some("lock")=>json!(state.acquire_lock()?),
             Some("competingLock")=>{let mut other=connect_local()?;json!(other.acquire_lock()?)},
             Some("unlock")=>{state.release_lock()?;Value::Null},
+            Some("statementTimeout")=>json!(state.client.query_one("SHOW statement_timeout",&[])?.try_get::<_,String>(0)?),
             Some("offset")=>json!(state.next_update_id()?),
             Some("confirm")=>{state.confirm_update(id.ok_or("update id")?)?;Value::Null},
             Some("reserve")=>json!(state.reserve(key,a["kind"].as_str().ok_or("kind")?,id,a["date"].as_str())?),

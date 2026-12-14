@@ -51,7 +51,7 @@ impl Config{
     fn now(&self)->chrono::DateTime<Utc>{self.fixed_now.unwrap_or_else(Utc::now)}
     fn connect(&self)->Result<Store>{
         if let Some(db)=&self.database{
-            Store::new(db.connect()?,self.version.clone(),self.retention_days,self.callback_ttl_ms)
+            Store::new(db.connect_telegram()?,self.version.clone(),self.retention_days,self.callback_ttl_ms)
         }else{
             #[cfg(not(feature="production-candidate"))]
             {state::connect_local()}

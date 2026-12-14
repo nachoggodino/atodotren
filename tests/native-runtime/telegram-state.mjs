@@ -27,6 +27,7 @@ async function report(){
   mkdirSync(output,{recursive:true});
   const admin=await prepareDatabase();
   try{
+    assert.deepEqual(run('statement-budget',[{op:'statementTimeout'}]),['5s'],'Telegram startup timeout is enforced by PostgreSQL');
     const {rows:[clock]}=await admin.query("SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint::text AS now");
     const now=Number(clock.now),hour=3_600_000;
     const target={kind:'line',action:'trains',entityId:'1',reportDate:'2026-08-22'};

@@ -31,9 +31,8 @@ fn config(url:&str,mode:&str,timeout_ms:u64,application:&str)->Result<Config>{
  cfg.connect_timeout(Duration::from_millis(timeout_ms)).application_name(application);
  Ok(cfg)
 }
-fn connect(cfg:&Config,mode:&str,ca:Option<&Path>,statement_ms:u64)->Result<Client>{
- if statement_ms==0||statement_ms>i32::MAX as u64{return Err("invalid statement timeout".into())}
- let mut client=if mode=="disable"{
+fn open_session(cfg:&Config,mode:&str,ca:Option<&Path>)->Result<Client>{
+ let client=if mode=="disable"{
   if ca.is_some(){return Err("CA requires verify-full".into())}
   cfg.connect(NoTls)?
  }else{
@@ -43,6 +42,11 @@ fn connect(cfg:&Config,mode:&str,ca:Option<&Path>,statement_ms:u64)->Result<Clie
    .with_no_client_auth();
   cfg.connect(MakeRustlsConnect::new(tls))?
  };
+ Ok(client)
+}
+fn connect(cfg:&Config,mode:&str,ca:Option<&Path>,statement_ms:u64)->Result<Client>{
+ if statement_ms==0||statement_ms>i32::MAX as u64{return Err("invalid statement timeout".into())}
+ let mut client=open_session(cfg,mode,ca)?;
  client.query_one("SELECT set_config('statement_timeout',$1,false)",&[&statement_ms.to_string()])?;
  Ok(client)
 }
@@ -81,6 +85,14 @@ mod tests{
  }
 }
 
+// Telegram uses the startup parameter just as the previous pg driver did.
+ // Preserve other startup options; the explicit reporting budget comes last.
+ pub(crate) fn telegram_startup_timeout(cfg:&mut Config,statement_ms:u64)->Result<()>{
+  if !(1..=5000).contains(&statement_ms){return Err("invalid Telegram statement timeout".into())}
+  let options=format!("{} -c statement_timeout={statement_ms}",cfg.get_options().unwrap_or(""));
+  cfg.options(options.trim_start());
+  Ok(())
+ }
 pub struct RuntimeDb{config:Config,mode:String,ca:Option<std::path::PathBuf>,statement_ms:u64}
 fn env_value(key:&str)->Option<String>{std::env::var(key).ok().filter(|v|!v.trim().is_empty())}
 pub fn env_integer(key:&str,default:u64,min:u64,max:u64)->Result<u64>{
@@ -121,6 +133,11 @@ impl RuntimeDb{
  pub fn connect(&self)->Result<Client>{
   connect(&self.config,&self.mode,self.ca.as_deref(),self.statement_ms)
  }
+ pub fn connect_telegram(&self)->Result<Client>{
+  let mut cfg=self.config.clone();
+  telegram_startup_timeout(&mut cfg,self.statement_ms)?;
+  open_session(&cfg,&self.mode,self.ca.as_deref())
+ }
  pub fn require_profile(&self,profile:crate::runtime_profile::Profile)->Result<()>{
   if !profile.production(){return self.require_audit_target()}
   validate_neon(&self.config,&self.mode)
@@ -147,6 +164,13 @@ fn validate_neon_role(c:&Config,mode:&str,role:&str)->Result<()>{
 #[cfg(test)]
 mod profile_tests{
  use super::*;
+ #[test]fn telegram_startup_budget_preserves_options(){
+  let mut cfg=Config::new();
+  cfg.options("-c lock_timeout=1500 -c statement_timeout=0");
+  telegram_startup_timeout(&mut cfg,5000).unwrap();
+  assert_eq!(cfg.get_options(),Some("-c lock_timeout=1500 -c statement_timeout=0 -c statement_timeout=5000"));
+  assert!(telegram_startup_timeout(&mut cfg,5001).is_err());
+ }
  #[test]fn telegram_neon_contract(){
   for (host,user,mode,allowed) in [("ep-test.eu-west-2.aws.neon.tech","atodotren_telegram","require",true),("ep-test-pooler.eu-west-2.aws.neon.tech","atodotren_telegram","require",false),("ep-test.eu-west-2.aws.neon.tech","atodotren_worker","require",false),("ep-test.eu-west-2.aws.neon.tech","atodotren_telegram","disable",false),("127.0.0.1","atodotren_telegram","require",false)]{
    let c=config(&format!("postgresql://{user}:placeholder@{host}/example"),mode,5000,"test").unwrap();
