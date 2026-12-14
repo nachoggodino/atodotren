@@ -6,9 +6,10 @@ import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { Pool } from 'pg';
 import { ReportingService } from '@atodotren/worker/reporting-service';
+import { TelegramStateStore } from '@atodotren/worker/telegram-state';
 import { statusReport,incidentsReport,trainsReport,trainReport,pilotReport } from '@atodotren/worker/reporting-operations';
 import { formatTelegramReport,formatTelegramResources,formatTelegramIncident,telegramHelpText } from '@atodotren/worker/telegram-format';
-import { parseTelegramCommand } from '@atodotren/worker/telegram-commands';
+import { executeTelegramCommand,executeCallback,parseTelegramCommand } from '@atodotren/worker/telegram-commands';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds,shiftDate,localAuditUrl } from '../helpers/resource-audit-workload.mjs';
 import { seedNativeHistory,finalizeNativeHistory } from '../helpers/native-history-fixture.mjs';
 
@@ -139,6 +140,44 @@ async function report(){
     const rendered=run('format-contract',now,formatActions,'telegram-format');
     assert.deepEqual(rendered,formatExpected,'Telegram HTML output contract');
     assert.ok(rendered.every(text=>text.length<=4000),'bounded representative message text');
+    const state=new TelegramStateStore({pool,reportVersion:'pilot-v1',retentionDays:45,callbackTtlMs:60000});
+    const routeCommands=['/help','/status','/incidents','/daily '+date,'/line C1 '+date,
+      '/station Atocha '+date,'/line not-a-line','/trains C1','/train '+journey,'/sql SELECT 1','/station a '+date];
+    const routeActions=routeCommands.map(text=>({op:'command',text}));
+    const routeExpected=[];
+    for(const text of routeCommands){
+      try{
+        const command=parseTelegramCommand(text,now);
+        routeExpected.push({ok:await executeTelegramCommand({command,reporting,state,resourceThresholds:thresholds,resources:{}})});
+      }catch(e){routeExpected.push({error:e.message});}
+    }
+    const routeActual=run('command-contract',now,routeActions,'telegram-commands');
+    const withoutCallbackIds=value=>value.ok?.buttons?{ok:{...value.ok,
+      buttons:value.ok.buttons.map(row=>row.map(button=>({...button,callback_data:'opaque'})))}}:value;
+    assert.deepEqual(routeActual.map(withoutCallbackIds),routeExpected.map(withoutCallbackIds),'complete command response');
+    const choices=routeActual.at(-1).ok.buttons;
+    assert.ok(choices.length>=2&&choices.length<=5);
+    const chosen=choices[0][0].callback_data;
+    assert.match(chosen,/^r:[A-Za-z0-9_-]{16}$/);
+    const callbackResponse=run('callback-contract',now,[
+      {op:'callback',data:chosen},{op:'callback',data:'invalid'},{op:'callback',data:'r:nonexistent12345'}
+    ],'telegram-commands');
+    for(const [i,data] of [chosen,'invalid','r:nonexistent12345'].entries()){
+      const expected=await executeCallback({callbackData:data,reporting,state});
+      assert.deepEqual(callbackResponse[i],{ok:expected});
+    }
+    const resourceActions=Array.from({length:14},()=>({op:'collect'}));
+    resourceActions.push({op:'command',text:'/resources'});
+    // Resource fixture uses the actual local filesystem and actual reporting
+    // role. Don't compare live CPU/RSS values across unrelated processes.
+    const resourceResults=run('resource-contract',now,resourceActions,'telegram-commands');
+    const samples=resourceResults.slice(0,14).map(r=>r.ok);
+    assert.equal(samples[0].sample.telegramProcessCpuRatio.available,false);
+    assert.equal(samples.at(-1).sample.telegramProcessCpuRatio.available,true);
+    assert.equal(samples.at(-1).trend.length,12);
+    assert.ok(samples.every(r=>r.sample.databaseBytes.available&&r.sample.databaseBytes.value>0&&r.sample.telegramProcessRssBytes.value>0));
+    assert.ok(samples.every(r=>r.sample.workerContainerMemoryRatio.available===false&&r.sample.hostCpuRatio.available===false));
+    assert.match(resourceResults.at(-1).ok.text,/System resources/);
     const daily=actual[commands.length+4];
     assert.equal(daily.finalization.status,'verified');
     assert.ok(daily.metrics.scheduledStopOpportunities>0);

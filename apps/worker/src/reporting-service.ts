@@ -89,11 +89,11 @@ export class ReportingService {
         WHERE service_date BETWEEN $1::date - 6 AND $1::date ORDER BY service_date`, [serviceDate]),
       this.#pool.query<NamedSummaryRow>(`SELECT * FROM operations.report_line_summary
         WHERE service_date = $1::date AND valid_delay_observations >= $2
-        ORDER BY punctual_count::numeric / NULLIF(valid_delay_observations, 0), valid_delay_observations DESC LIMIT 1`,
+        ORDER BY punctual_count::numeric / NULLIF(valid_delay_observations, 0), valid_delay_observations DESC, line_id LIMIT 1`,
       [serviceDate, MIN_WORST_LINE_OBSERVATIONS]),
       this.#pool.query<NamedSummaryRow>(`SELECT * FROM operations.report_station_summary
         WHERE service_date = $1::date AND valid_delay_observations >= $2
-        ORDER BY punctual_count::numeric / NULLIF(valid_delay_observations, 0), valid_delay_observations DESC LIMIT 1`,
+        ORDER BY punctual_count::numeric / NULLIF(valid_delay_observations, 0), valid_delay_observations DESC, station_id LIMIT 1`,
       [serviceDate, MIN_WORST_STATION_OBSERVATIONS]),
       this.#pool.query<Record<string, unknown>>(`SELECT service_date, aggregate_algorithm_version, status, finalized_at
         FROM operations.report_finalization WHERE service_date = $1::date
