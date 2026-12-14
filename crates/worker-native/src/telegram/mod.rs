@@ -3,6 +3,7 @@ mod policy;
 pub mod state;
 mod report_core;
 pub mod report;
+mod format;
 use serde_json::{Value,json};
 use transport::{BotApi,Failure};
 
@@ -45,6 +46,21 @@ pub fn run_policy(f:&Value)->Result<Value,Box<dyn std::error::Error>> {
             _=>return Err("unknown policy action".into())
         };
         out.push(value);
+    }
+    Ok(json!(out))
+}
+
+pub fn run_format(f:&Value)->Result<Value,Box<dyn std::error::Error>>{
+    let mut out=Vec::new();
+    for a in f["actions"].as_array().ok_or("actions")?{
+        let result=match a["op"].as_str(){
+            Some("report")=>format::report(&a["report"]),
+            Some("resources")=>format::resources(&a["sample"],&a["trend"],&a["thresholds"]),
+            Some("incident")=>format::incident(&a["incident"]),
+            Some("help")=>format::help().to_owned(),
+            _=>return Err("unknown Telegram format action".into())
+        };
+        out.push(result);
     }
     Ok(json!(out))
 }
