@@ -16,7 +16,7 @@ import {
 } from '@atodotren/db';
 import {
   createSmtpTransport,
-  OutageSpool,
+  inspectSpool,
   testNotificationChannels,
 } from '@atodotren/gtfs-realtime';
 import {
@@ -361,12 +361,9 @@ export async function runDoctorCommand(
   });
   const shutdown = createShutdownManager({ logger, timeoutMs: config.shutdownTimeoutMs });
   let connection: DatabaseConnection | undefined;
-  let spool: OutageSpool | undefined;
   try {
     connection = await (dependencies.connect ?? createDatabaseConnection)(config.database, logger);
     await shutdown.register('database-pool', async () => connection?.close());
-    spool = new OutageSpool(config.spool.path, config.spool.maxBytes, config.spool.maxBacklogMs);
-    await shutdown.register('sqlite-spool', () => spool?.close());
     if (shutdown.signal.aborted) {
       return 0;
     }
@@ -382,14 +379,7 @@ export async function runDoctorCommand(
           { kind: 'service_alerts', ...config.realtime.serviceAlerts },
         ],
         pollFreshnessMs: config.operations.staleAfterMs,
-        spool: {
-          path: config.spool.path,
-          writable: true,
-          sizeBytes: spool.sizeBytes(),
-          maxBytes: config.spool.maxBytes,
-          pendingCount: spool.stats().pendingCount,
-          droppedCount: spool.stats().droppedCount,
-        },
+        spool: inspectSpool(config.spool.path, config.spool.maxBytes),
         heartbeatConfigured: config.operations.heartbeatUrl !== undefined,
       },
     });

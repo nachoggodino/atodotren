@@ -1,6 +1,6 @@
 import { gzipSync } from 'node:zlib';
 
-import type { Pool, PoolClient, QueryResult } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 
 import { checksum, FILTERED_PAYLOAD_CODEC } from './normalize.js';
 import { acceptEvidence, EVIDENCE_BATCH_SIZE, insertEvidenceBatch } from './evidence-writer.js';
@@ -231,34 +231,4 @@ export async function persistBatch(
   } finally {
     client.release();
   }
-}
-
-export async function updateIngestHealth(
-  pool: Pool,
-  values: {
-    readonly durableAt?: string;
-    readonly postgresAt?: string;
-    readonly heartbeatAt?: string;
-    readonly consecutiveFailures: number;
-    readonly failureCode?: string;
-    readonly spoolPendingCount: number;
-    readonly spoolBytes: number;
-    readonly spoolDroppedCount: number;
-  },
-): Promise<QueryResult> {
-  return pool.query(`
-    UPDATE operations.ingest_health SET
-      last_durable_cycle_at = COALESCE($1, last_durable_cycle_at),
-      last_postgres_cycle_at = COALESCE($2, last_postgres_cycle_at),
-      last_heartbeat_at = COALESCE($3, last_heartbeat_at),
-      consecutive_failures = $4,
-      last_failure_code = $5,
-      spool_pending_count = $6,
-      spool_bytes = $7,
-      spool_dropped_count = $8,
-      updated_at = clock_timestamp()
-    WHERE singleton
-  `, [values.durableAt ?? null, values.postgresAt ?? null, values.heartbeatAt ?? null,
-    values.consecutiveFailures, values.failureCode ?? null, values.spoolPendingCount,
-    values.spoolBytes, values.spoolDroppedCount]);
 }
