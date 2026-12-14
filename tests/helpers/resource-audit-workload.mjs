@@ -103,8 +103,8 @@ function runningFeed(kind, clock, date, trains, cycle, rotate) {
   return protobufTypes.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0', timestamp }, entity }).finish();
 }
 
-export function prepareFeeds({ date, scenario, trains = 12, rotate = false, count = cycles }) {
-  const start = Date.parse(date + (scenario === 'night-empty' ? 'T02:00:00Z' : scenario === 'night-alerts' ? 'T03:00:00Z' : 'T10:00:00Z'));
+export function prepareFeeds({ date, scenario, trains = 12, rotate = false, count = cycles, startHourUtc = 10 }) {
+  const start = Date.parse(date + (scenario === 'night-empty' ? 'T02:00:00Z' : scenario === 'night-alerts' ? 'T03:00:00Z' : 'T' + String(startHourUtc).padStart(2, '0') + ':00:00Z'));
   const feeds = Array.from({ length: count }, (_, cycle) => Object.fromEntries(endpoints.map(({ kind }) => [
     kind, scenario === 'running' ? runningFeed(kind, start + cycle * cycleMs, date, trains, cycle, rotate)
       : feedFor(scenario, kind, start + cycle * cycleMs, date),

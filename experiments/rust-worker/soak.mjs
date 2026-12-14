@@ -1,4 +1,4 @@
-// Concurrent worker + maintenance audit with isolated PostgreSQL per runtime.
+// Concurrent native worker + maintenance audit with a frozen, verified reference.
 import assert from 'node:assert/strict';
 import { spawn,spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -9,10 +9,6 @@ import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds,stopsPerTrip,buildTransferFixture } from '../../tests/helpers/resource-audit-workload.mjs';
-import { OutageSpool,runIngest } from '@atodotren/gtfs-realtime';
-import { runMaintenance } from '@atodotren/worker/maintenance';
-import { canonicalizeJourneys,closeJourneys } from '@atodotren/canonical-journeys';
-import { aggregateDirty } from '@atodotren/worker/analytics';
 const metricKeys=['journeysCreated','journeysUpdated','journeysClosed','journeyStopsMaterialized','scopesAttempted','succeeded','noops','failed'];
 
 const output=resolve('rust-soak-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
@@ -28,31 +24,6 @@ const interval=numberEnv('SOAK_INTERVAL_MS',1000,100,10000);
 const maintenanceInterval=numberEnv('SOAK_MAINTENANCE_INTERVAL_MS',2000,1000,30000);
 const clockTicks=Number(spawnSync('getconf',['CLK_TCK'],{encoding:'utf8'}).stdout.trim());
 assert.ok(clockTicks>0);
-async function tsChild(settings,kind){
- const pool=workerPool(),controller=new AbortController();
- process.on('SIGTERM',()=>controller.abort());process.on('SIGINT',()=>controller.abort());
- try{
-  if(kind==='maintenance'){
-   let counts={};
-   const measured=fn=>async opts=>{const report=await fn(opts);counts=Object.fromEntries(metricKeys.filter(k=>Number.isSafeInteger(report[k])).map(k=>[k,report[k]]));return report;};
-   const report=await runMaintenance({pool,intervalMs:settings.maintenanceInterval,finalizeAfter:settings.after,finalizeBefore:settings.before,pilotRetention:false,signal:controller.signal,
-    canonicalize:measured(canonicalizeJourneys),closeJourneys:measured(closeJourneys),aggregate:measured(aggregateDirty),
-    onEvent:(event,fields)=>{if(event==='maintenance.operation_completed'||event==='maintenance.operation_failed'){
-     console.error(JSON.stringify({event:'maintenance.operation',kind:fields.kind,durationMs:fields.durationMs,success:event==='maintenance.operation_completed',counts}));counts={};
-    }}});
-   console.log(JSON.stringify(report));
-  }else{
-   const spool=new OutageSpool(settings.spool,64*1024*1024);
-   try{
-    const report=await runIngest({pool,spool,cycles:settings.cycles,signal:controller.signal,config:{
-     endpoints:settings.endpoints,requestTimeoutMs:5000,maxResponseBytes:33554432,cycleIntervalMs:settings.interval,alertIntervalMs:1,
-     failureThreshold:3,matchingRateMinimum:0.02,matchingRateRecoveryMinimum:0.05,matchingRecoveryThreshold:3,malformedRateMaximum:0.25,spoolWarningRatio:0.75,staleAfterMs:120000,
-    }});
-    console.log(JSON.stringify({report,spoolPending:spool.stats().pendingCount,spoolDropped:spool.stats().droppedCount}));
-   }finally{spool.close();}
-  }
- }finally{await pool.end();}
-}
 function proc(pid,pss){
  try{
   const stat=readFileSync('/proc/'+pid+'/stat','utf8');const f=stat.slice(stat.lastIndexOf(')')+2).trim().split(/\s+/);
@@ -131,7 +102,7 @@ async function storageSnapshot(admin){
  return Object.fromEntries(result.rows.map(row=>[row.schema,Number(row.bytes)]));
 }
 async function audit(){
- assert.ok(['ts','rust','rust-archive'].includes(runtime));
+ assert.ok(['rust','rust-archive'].includes(runtime));
  const archiveEnabled=runtime==='rust-archive';
  mkdirSync(output,{recursive:true});
  const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'native-soak-'));
@@ -148,7 +119,10 @@ async function audit(){
   // Keep the entire synthetic running workload open, regardless of runner
   // wall clock. Closure and finalization have independent differential tests.
   const date=(await admin.query('SELECT (current_date+1)::text AS date')).rows[0].date;
-  const workload=prepareFeeds({date,scenario:'running',trains,count:cycles});
+  // Match the source baseline's 11:00 Madrid civil time even in summer.
+  const madridHour=Number(new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Madrid',hour:'2-digit',hourCycle:'h23'}).format(new Date(date+'T10:00:00Z')));
+  const startHourUtc=10-(madridHour-11);
+  const workload=prepareFeeds({date,scenario:'running',trains,count:cycles,startHourUtc});
   const counts={trip_updates:0,vehicle_positions:0,service_alerts:0};
   server=createServer((req,res)=>{
    const kind=req.url.slice(1);
@@ -162,8 +136,6 @@ async function audit(){
   const [after,before]=local==='00'?['12:00','12:01']:['00:00','00:01'];
   const spool=join(dir,'worker.sqlite');
   const endpoints=Object.keys(counts).map(kind=>({kind,enabled:true,url:'http://127.0.0.1:'+server.address().port+'/'+kind}));
-  const settings={cycles,interval,maintenanceInterval,after,before,spool,endpoints};
-  const file=join(dir,'settings.json');writeFileSync(file,JSON.stringify(settings));
   const env={...process.env,ATODOTREN_NATIVE_EXPERIMENT:'true',DATABASE_URL:process.env.TEST_WORKER_DATABASE_URL,DATABASE_SSL_MODE:'disable',DATABASE_CA_CERT_PATH:'',
    GTFS_RT_TRIP_UPDATES_ENABLED:'true',GTFS_RT_VEHICLE_POSITIONS_ENABLED:'true',GTFS_RT_SERVICE_ALERTS_ENABLED:'true',
    GTFS_RT_TRIP_UPDATES_URL:endpoints[0].url,GTFS_RT_VEHICLE_POSITIONS_URL:endpoints[1].url,GTFS_RT_SERVICE_ALERTS_URL:endpoints[2].url,
@@ -172,8 +144,8 @@ async function audit(){
   const start=performance.now(),samples=[];
   const workerEnv=workerMeter?{...env,DATABASE_URL:workerMeter.url,TEST_WORKER_DATABASE_URL:workerMeter.url}:env;
   const maintenanceEnv=maintenanceMeter?{...env,DATABASE_URL:maintenanceMeter.url,TEST_WORKER_DATABASE_URL:maintenanceMeter.url}:env;
-  worker=runtime.startsWith('rust')?launch(binary,['ingest'],{...workerEnv,ATODOTREN_AUDIT_CYCLES:String(cycles)}):launch(process.execPath,[process.argv[1],'child','worker',file],workerEnv);
-  maintenance=runtime.startsWith('rust')?launch(binary,['maintain'],maintenanceEnv):launch(process.execPath,[process.argv[1],'child','maintenance',file],maintenanceEnv);
+  worker=launch(binary,['ingest'],{...workerEnv,ATODOTREN_AUDIT_CYCLES:String(cycles)});
+  maintenance=launch(binary,['maintain'],maintenanceEnv);
   const workerCpu=new Map();
   timer=setInterval(()=>{
    const elapsedMs=performance.now()-start,pss=samples.length%10===0;
@@ -221,6 +193,7 @@ async function audit(){
   assert.equal(q.cyclesAttempted,cycles);assert.equal(q.successfulCycles,cycles);
   assert.deepEqual(counts,{trip_updates:cycles,vehicle_positions:cycles,service_alerts:cycles});
   assert.equal(q.postgresPersistedFeeds,cycles*3);assert.equal(q.matchedMadrid,cycles*trains*2);
+  assert.equal(q.responseBytes,workload.feeds.reduce((sum,feed)=>sum+Object.values(feed).reduce((n,b)=>n+b.length,0),0));
   assert.equal(q.unmatched,0);assert.equal(q.invalid,0);assert.equal(w.spoolPending,0);assert.equal(w.spoolDropped,0);
   if(archiveEnabled){
    const a=q.archive;assert.equal(a.accepted,cycles*3);assert.equal(a.committed,cycles*3);assert.equal(a.rejected,0);assert.equal(a.pending,0);
@@ -287,58 +260,79 @@ async function audit(){
  }
 }
 if(role==='check'){
- assert.equal(typeof prepareDatabase,'function');assert.equal(typeof importFixture,'function');assert.equal(typeof runIngest,'function');assert.equal(typeof runMaintenance,'function');
+ assert.equal(typeof prepareDatabase,'function');assert.equal(typeof importFixture,'function');
  const dir=await mkdtemp(join(tmpdir(),'audit-check-'));
  try{const fixture=await buildTransferFixture(dir);assert.ok(readFileSync(fixture).length>0);}finally{await rm(dir,{recursive:true,force:true});}
  const f=prepareFeeds({date:'2026-12-10',scenario:'running',trains:12,count:1});assert.ok(f.feeds[0].trip_updates.length>0);
  const r=spawnSync(binary,['--version'],{encoding:'utf8'});assert.equal(r.status,0,r.stderr);console.log('AUDIT HARNESS IMPORTS AND NATIVE BINARY OK');
-}else if(role==='child')await tsChild(JSON.parse(readFileSync(process.argv[4],'utf8')),runtime);
-else if(role==='report'){
- const ts=JSON.parse(readFileSync(join(output,'ts.json'),'utf8')),rust=JSON.parse(readFileSync(join(output,process.env.SOAK_COMPARE_ARCHIVE==='true'?'rust-archive.json':'rust.json'),'utf8'));
- assert.deepEqual(rust.rows,ts.rows,'committed row counts differ');
- assert.equal(rust.serviceDate,ts.serviceDate,'fixture service dates differ');
- assert.match(ts.semanticDigest,/^[a-f0-9]{64}$/);assert.equal(rust.semanticDigest,ts.semanticDigest,'canonical stop semantics differ');
- for(const k of ['cycles','trains','interval','maintenanceInterval'])assert.equal(rust[k],ts[k],k);
- for(const k of ['evidenceInserted','evidenceRepeated','matchedMadrid','responseBytes'])assert.equal(rust.workerReport[k],ts.workerReport[k],k);
- const rows=['# Concurrent worker + maintenance resource audit'+(rust.runtime==='rust-archive'?' (native archive enabled; TS archive disabled)':''),'',ts.cycles+' cycles, '+ts.trains+' trains, '+ts.interval+' ms cadence, independent fresh local PostgreSQL instances. CPU values sampled from /proc are lower bounds; combined peak is measured at the same instant, not the sum of separate peaks. Warm median excludes first 10 seconds. Running fixture uses tomorrow’s service date so wall-clock closure cannot distort the workload. Deterministic canonical stop semantic digest: '+ts.semanticDigest+'.','',
- '| Scope | Metric | TS | Rust | Reduction |','|---|---|---:|---:|---:|'];
- for(const scope of ['worker','maintenance','combined'])for(const [key,label] of [['peakRssMiB','Peak RSS MiB'],['warmMedianRssMiB','Warm median RSS MiB'],['warmMedianPssMiB','Warm median PSS MiB'],['warmFirstMedianRssMiB','Early warm RSS MiB'],['warmLastMedianRssMiB','Late warm RSS MiB'],['cpuMs','Sampled CPU ms']]){
-  const a=ts.resources[scope][key],b=rust.resources[scope][key];
-  rows.push('| '+[scope,label,a?.toFixed(2)??'n/a',b?.toFixed(2)??'n/a',a&&b!==null?((1-b/a)*100).toFixed(1)+'%':'n/a'].join(' | ')+' |');
+}else if(role==='report'){
+ const archive=process.env.SOAK_COMPARE_ARCHIVE==='true';
+ const native=JSON.parse(readFileSync(join(output,archive?'rust-archive.json':'rust.json'),'utf8'));
+ const baseline=JSON.parse(readFileSync(new URL('../../tests/fixtures/native-soak-baseline.json',import.meta.url),'utf8'));
+ assert.equal(baseline.workloadVersion,1);
+ const key=process.arch+'-'+native.cycles+'-'+native.trains;
+ const ref=baseline.scenarios[key];
+ const sameCadence=ref&&native.interval===ref.interval&&native.maintenanceInterval===ref.maintenanceInterval;
+ if(process.env.SOAK_REQUIRE_BASELINE==='true')assert.ok(sameCadence,'Missing exact CI workload reference '+key);
+ const lines=['# Native worker + maintenance resource audit','',native.cycles+' cycles, '+native.trains+' trains, '+native.interval+' ms cadence. CPU sampled from /proc excludes PostgreSQL and is diagnostic. Warm median excludes the first 10 seconds.','', 'Canonical semantic digest: '+native.semanticDigest,''];
+ const violations=[];
+ const limit=(label,actual,ceiling)=>{
+  assert.ok(Number.isFinite(actual)&&Number.isFinite(ceiling),label+' missing metric');
+  if(actual>ceiling)violations.push(label+': '+actual+' > '+ceiling);
+ };
+ if(sameCadence){
+  assert.deepEqual(native.rows,ref.rust.rows,'committed row counts differ from the frozen TS/Rust parity reference');
+  assert.equal(native.semanticDigest,ref.rust.semanticDigest,'canonical stop semantics differ from the frozen reference');
+  for(const k of ['evidenceInserted','evidenceRepeated','matchedMadrid'])assert.equal(native.workerReport[k],ref.rust.workerReport[k],k);
+  // Response bytes are checked against the exact generated input, not a
+  // historical timestamp encoding. Runtime resource values are diagnostic.
+  lines.push('Frozen reference: '+baseline.sourceCommit+' / job '+ref.sourceJob,'');
  }
- rows.push('', 'Maintenance cycles: TS '+ts.maintenanceReport.cyclesAttempted+', Rust '+rust.maintenanceReport.cyclesAttempted+'. CPU totals are not equivalent per-operation measurements.');
- rows.push('', '## Maintenance operation timings (wall time, not CPU)', '', '| Operation | Metric | TS | Rust |','|---|---|---:|---:|');
- for(const kind of ['canonicalize','close-journeys','aggregate','finalize','pilot-retention']){
-  const a=ts.maintenanceOperations?.[kind],b=rust.maintenanceOperations?.[kind];if(!a&&!b)continue;
-  const vals=o=>o?{attempts:o.attempts,totalWallMs:o.totalWallMs,meanWallMs:o.totalWallMs/o.attempts,maxWallMs:o.maxWallMs,...o.counts}:{};
-  const x=vals(a),y=vals(b);
-  for(const k of new Set([...Object.keys(x),...Object.keys(y)]))rows.push('| '+[kind,k,x[k]?.toFixed(2)??'n/a',y[k]?.toFixed(2)??'n/a'].join(' | ')+' |');
+ lines.push('| Scope | Metric | Historical TS | Native baseline | Current Rust |','|---|---|---:|---:|---:|');
+ for(const scope of ['worker','maintenance','combined'])for(const [k,label] of [['peakRssMiB','Peak RSS MiB'],['warmMedianRssMiB','Warm median RSS MiB'],['warmMedianPssMiB','Warm median PSS MiB'],['warmFirstMedianRssMiB','Early warm RSS MiB'],['warmLastMedianRssMiB','Late warm RSS MiB'],['cpuMs','Sampled CPU ms']]){
+  const fmt=v=>v?.toFixed(2)??'n/a';
+  lines.push('| '+[scope,label,fmt(sameCadence?ref.typescript.resources[scope][k]:null),fmt(sameCadence?ref.rust.resources[scope][k]:null),fmt(native.resources[scope][k])].join(' | ')+' |');
  }
- rows.push('', 'Operation counts may differ due to concurrent evidence arriving between canonicalization cycles. Wall time includes database I/O and waits; it is not process CPU.');
- if(ts.database||rust.database){
-  assert.ok(ts.database&&rust.database,'both runtimes must have database measurements');
-  rows.push('','## PostgreSQL wire transfer (service connections only, local plaintext protocol)','',
-   '| Service | Metric | TS reference | Rust |','|---|---|---:|---:|');
-  for(const scope of ['worker','maintenance'])for(const key of ['sentBytes','receivedBytes','dataRows','dataRowBytes','serverMessages','connections']){
-   rows.push('| '+[scope,key,ts.database.wire[scope][key],rust.database.wire[scope][key]].join(' | ')+' |');
+ lines.push('','Maintenance cycles: '+native.maintenanceReport.cyclesAttempted,'','## Maintenance operation timings (wall time, not CPU)','','| Operation | Metric | Current Rust |','|---|---|---:|');
+ for(const [kind,o] of Object.entries(native.maintenanceOperations)){
+  for(const [k,v] of Object.entries({attempts:o.attempts,totalWallMs:o.totalWallMs,meanWallMs:o.totalWallMs/o.attempts,maxWallMs:o.maxWallMs,...o.counts}))lines.push('| '+[kind,k,v.toFixed(2)].join(' | ')+' |');
+ }
+ if(process.env.SOAK_REQUIRE_BASELINE==='true')assert.ok(native.database,'CI must measure database transfer and storage');
+ if(native.database){
+  lines.push('','## PostgreSQL wire transfer (local plaintext, service connections only)','','| Service | Metric | Historical TS | Native baseline | Current Rust |','|---|---|---:|---:|---:|');
+  for(const scope of ['worker','maintenance'])for(const k of ['sentBytes','receivedBytes','dataRows','dataRowBytes','serverMessages','connections']){
+   const current=native.database.wire[scope][k],previous=sameCadence?ref.rust.database.wire[scope][k]:null;
+   lines.push('| '+[scope,k,sameCadence?ref.typescript.database.wire[scope][k]:'n/a',previous??'n/a',current].join(' | ')+' |');
+   // Fixed worker workload: generous initial bounds, pending repeated samples.
+   // Concurrent maintenance can perform different numbers of iterations.
+   if(sameCadence&&!archive&&scope==='worker'&&['sentBytes','receivedBytes','dataRows','serverMessages'].includes(k))
+    limit(scope+' '+k,current,Math.ceil(previous*1.10)+1024);
   }
-  rows.push('','## Physical database growth (allocated bytes, including indexes and TOAST)','',
-   '| Schema | TS reference | Rust |','|---|---:|---:|');
-  for(const schema of new Set([...Object.keys(ts.database.storageGrowth),...Object.keys(rust.database.storageGrowth)])){
-   rows.push('| '+[schema,ts.database.storageGrowth[schema]??0,rust.database.storageGrowth[schema]??0].join(' | ')+' |');
+  lines.push('','## Physical database growth (allocated bytes)','','| Schema | Historical TS | Native baseline | Current Rust |','|---|---:|---:|---:|');
+  for(const [schema,value] of Object.entries(native.database.storageGrowth))lines.push('| '+[schema,sameCadence?ref.typescript.database.storageGrowth[schema]:'n/a',sameCadence?ref.rust.database.storageGrowth[schema]:'n/a',value].join(' | ')+' |');
+  if(sameCadence&&!archive){
+   const sum=o=>Object.values(o).reduce((a,b)=>a+b,0);
+   limit('total physical storage growth',sum(native.database.storageGrowth),Math.ceil(sum(ref.rust.database.storageGrowth)*1.20)+1048576);
   }
-  rows.push('','These measurements establish a native reference; no numeric regression threshold is claimed until repeatability has been validated. Maintenance iteration counts may differ.');
+  lines.push('','Initial enforced ceilings: worker wire metrics +10% and 1 KiB; total storage growth +20% and 1 MiB. Maintenance wire and process resources remain diagnostic pending repeatability. These are local protocol bytes, not provider billing.');
  }
- if(rust.runtime==='rust-archive'){
+ if(archive){
   const base=JSON.parse(readFileSync(join(output,'rust.json'),'utf8'));
-  assert.equal(base.semanticDigest,rust.semanticDigest);assert.deepEqual(base.rows,rust.rows);
-  rows.push('','## Native archive overhead (worker process tree + maintenance, uploader excluded)','',
-   '| Metric | Native without archive | Native with archive | Difference |','|---|---:|---:|---:|');
-  for(const key of ['peakRssMiB','warmMedianRssMiB','warmMedianPssMiB','cpuMs']){
-   const x=base.resources.combined[key],y=rust.resources.combined[key];
-   rows.push('| '+[key,x?.toFixed(2)??'n/a',y?.toFixed(2)??'n/a',x!==null&&y!==null?(y-x).toFixed(2):'n/a'].join(' | ')+' |');
+  assert.equal(base.semanticDigest,native.semanticDigest);assert.deepEqual(base.rows,native.rows);
+  for(const k of ['cycles','trains','interval','maintenanceInterval','serviceDate'])assert.equal(base[k],native[k],k);
+  for(const k of ['evidenceInserted','evidenceRepeated','matchedMadrid','responseBytes'])assert.equal(base.workerReport[k],native.workerReport[k],k);
+  lines.push('','## Native archive overhead (uploader excluded)','','| Metric | Without archive | With archive | Difference |','|---|---:|---:|---:|');
+  for(const k of ['peakRssMiB','warmMedianRssMiB','warmMedianPssMiB','cpuMs']){
+   const x=base.resources.combined[k],y=native.resources.combined[k];
+   lines.push('| '+[k,x?.toFixed(2)??'n/a',y?.toFixed(2)??'n/a',x!==null&&y!==null?(y-x).toFixed(2):'n/a'].join(' | ')+' |');
   }
  }
- const md=rows.join('\n')+'\n';writeFileSync(join(output,rust.runtime==='rust-archive'?'archive-report.md':'report.md'),md);console.log(md);
+ if(!sameCadence)lines.push('','Custom workload: no comparable frozen reference; numeric ceilings are not applied.');
+ lines.push('','Budget violations: '+violations.length,...violations.map(v=>'- '+v));
+ const md=lines.join('\n')+'\n';
+ writeFileSync(join(output,archive?'archive-report.md':'report.md'),md);
+ console.log(md);
  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
-}else await audit();
+ assert.deepEqual(violations,[],'native regression budgets');
+}else if(role==='audit')await audit();
+else throw Error('usage: soak.mjs check|audit rust|rust-archive|report');

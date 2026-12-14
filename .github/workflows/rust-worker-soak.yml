@@ -6,6 +6,7 @@ on:
       - 'crates/worker-native/**'
       - 'experiments/rust-worker/soak*'
       - 'tests/helpers/**'
+      - 'tests/fixtures/native-soak-baseline.json'
       - 'migrations/**'
       - 'packages/**'
       - 'apps/worker/**'
@@ -20,7 +21,7 @@ concurrency:
   group: native-soak-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  compare:
+  audit:
     strategy:
       fail-fast: false
       matrix:
@@ -47,6 +48,7 @@ jobs:
       SOAK_CYCLES: ${{ matrix.cycles }}
       SOAK_TRAINS: ${{ matrix.trains }}
       SOAK_METER: 'true'
+      SOAK_REQUIRE_BASELINE: 'true'
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -55,9 +57,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
-      - name: Run both runtimes against isolated databases
+      - name: Run native runtime against the frozen parity reference
         run: |
-          bash experiments/rust-worker/soak.sh ts
           bash experiments/rust-worker/soak.sh rust
           node experiments/rust-worker/soak.mjs report
       - name: Measure native archive overhead and validate all original payloads

@@ -67,7 +67,7 @@ watch_host(){
  done
 }
 watch_host & watch=$!
-for runtime in ts rust; do
+for runtime in rust; do
  dbid=$(d create --name "$db" --network none --memory 768m --memory-swap 768m --cpus 0.75 --pids-limit 128 --shm-size 128m \
   --env POSTGRES_DB=atodotren_audit --env POSTGRES_USER=postgres --env POSTGRES_PASSWORD="$password" \
   --env ATODOTREN_WORKER_PASSWORD="$password" --env ATODOTREN_TELEGRAM_PASSWORD="$password" --env ATODOTREN_WEB_PASSWORD="$password" \
