@@ -1,6 +1,6 @@
 # Production Rust runtime
 
-Ingestion and automatic maintenance run in Rust in production on ARM64 since 2026-12-14. The initial revision was `1532147f80e2196e0b2d276d5d86ff80d0945c90`; maintenance was independently updated to `6987a292322d547ebc64d37d65d126297d8214da` for historical finalization. TypeScript is retained for Telegram, static import, migrations, manual repair and administration, and isolated reference tests. PostgreSQL remains the authority for analytics and verification. No change of schema or retention policy is implied by runtime releases.
+Ingestion and automatic maintenance run in Rust in production on ARM64 since 2026-12-14. The initial revision was `1532147f80e2196e0b2d276d5d86ff80d0945c90`; maintenance was independently updated to `6987a292322d547ebc64d37d65d126297d8214da` for historical finalization. TypeScript is retained for Telegram, static import, migrations, manual repair and administration, and historical-schema fixtures. PostgreSQL remains the authority for analytics and verification. No change of schema or retention policy is implied by runtime releases.
 
 ## Build and validate
 
@@ -10,7 +10,7 @@ Use an independent clean checkout of the exact green SHA:
 
 The script archives tracked sources, compiles locked dependencies using a versioned Rust builder, and produces `atodotren-native:candidate-<sha>`. The existing tag/feature/overlay names are deployment interfaces, not an experimental status. Record architecture, revision label and image IDs. Base tags are not immutable digests. The build does not start live services. Monitor Pi resources during compilation. Use `ATODOTREN_BUILD_USE_SUDO=1` only if explicitly authorized.
 
-Require green native regression (AMD64/ARM64), packaging, production profile, real public-feed replay, concurrent soak and relevant repository, security and database audits for the exact revision. Functional parity tests use isolated databases. Real replay covers committed ingestion and canonicalization, not complete historical closure/analytics. No skipped or cancelled gate counts as success.
+Require green native regression (AMD64/ARM64), packaging, production profile, real public-feed replay, concurrent soak and relevant repository, security and database audits for the exact revision. Independent functional contracts use isolated databases. Real replay covers committed ingestion and canonicalization, not complete historical closure/analytics. No skipped or cancelled gate counts as success.
 
 ## Production configuration and deployment
 

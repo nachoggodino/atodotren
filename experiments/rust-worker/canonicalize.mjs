@@ -39,10 +39,12 @@ async function expectedState(pool,date,first,last,cancellation=null){
  const {rows:versions}=await pool.query("SELECT source_trip_id,version::text FROM ingest.journey_evidence_version WHERE service_date=$1::date ORDER BY source_trip_id",[date]);
  assert.equal(versions.length,120);
  const tokens=new Map(versions.map(x=>[x.source_trip_id,x.version]));
- // Explicit service-day midnight in Europe/Madrid; the fixture avoids DST
- // ambiguity by deriving the scheduled instants from its local date.
- const midnight=(await pool.query("SELECT core.service_instant($1::date,0,$2) AS at",[date,ids.timezone])).rows[0].at.getTime();
- const scheduled=seconds=>new Date(midnight+seconds*1000).toISOString();
+ // The SQL service-day conversion is a shared contract, including DST.
+ // Derive every requested instant without reading any canonical output rows.
+ const seconds=[...new Set(Array.from({length:120},(_,i)=>Array.from({length:13},(_,j)=>18000+(320+i)*45+j*120)).flat())];
+ const {rows:times}=await pool.query("SELECT s,core.service_instant($1::date,s,$2) AS at FROM unnest($3::integer[]) s",[date,ids.timezone,seconds]);
+ const schedule=new Map(times.map(row=>[row.s,row.at.toISOString()]));
+ const scheduled=seconds=>{const at=schedule.get(seconds);assert.ok(at);return at;};
  const firstByKey=new Map(first.map(o=>[o.evidenceKey,o]));
  const lastByTrip=new Map();
  for(const o of last){
