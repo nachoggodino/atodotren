@@ -22,7 +22,7 @@ jobs:
       - name: Assemble prebuilt isolated harness
         run: |
           npm ci --omit=dev
-          mkdir -p pi-audit-context/payload/crates/worker-native/target/release pi-audit-context/payload/experiments/rust-worker pi-audit-bundle
+          mkdir -p pi-audit-context/payload/crates/worker-native/target/release pi-audit-context/payload/tests/native-runtime pi-audit-bundle
           cp package.json pi-audit-context/payload/
           cp -a node_modules apps packages migrations pi-audit-context/payload/
           mkdir -p pi-audit-context/payload/tests

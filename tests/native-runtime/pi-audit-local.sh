@@ -104,7 +104,7 @@ run_builder typescript "$node_builder" bash -ec '
  npm run build --silent
  npm run test:compile --silent
  npm ci --omit=dev
- mkdir -p /payload/crates/worker-native/target/release /payload/experiments/rust-worker /payload/tests
+ mkdir -p /payload/crates/worker-native/target/release /payload/tests/native-runtime /payload/tests
  cp package.json /payload/
  cp -a node_modules apps packages migrations /payload/
  cp -a tests/helpers tests/dist tests/fixtures /payload/tests/
