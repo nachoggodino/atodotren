@@ -124,7 +124,7 @@ async function main(){
   assert.notEqual(restricted,timetable);
   await admin.query(restricted);
   try{
-   await admin.query("CREATE FUNCTION operations.audit_finalization_failure() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'fixture-sensitive-message' USING ERRCODE = '57014'; END; $");
+   await admin.query("CREATE FUNCTION operations.audit_finalization_failure() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN RAISE EXCEPTION 'fixture-sensitive-message' USING ERRCODE = '57014'; END; $audit$");
    await admin.query("CREATE TRIGGER audit_finalization_failure BEFORE INSERT ON operations.expected_service_day FOR EACH ROW EXECUTE FUNCTION operations.audit_finalization_failure()");
    try{
     const failed=sample({instants:[nextMorning.toISOString()],pilotRetention:false},'finalize-failed','maintenance').result;
