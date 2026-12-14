@@ -1,12 +1,12 @@
 # Native worker and maintenance
 
-The Rust runtime shares the production PostgreSQL schema, SQLite outage spool and semantic contracts with the TypeScript implementation in `apps/worker`. The latter remains available for rollback, Telegram, static imports, migrations and administration.
+Rust is the production runtime for realtime acquisition and automatic maintenance. PostgreSQL owns shared analytics and verification contracts; the SQLite outage spool is durable and compatible with the administrative tools.
 
-- `src/`: acquisition, decoder, matching, persistence, canonicalization, maintenance, operations and SQL.
-- `src/audit/`: laboratory-only entry point and historical prototypes; excluded from the production-candidate build.
-- `experiments/rust-worker/` at repository root: differential integration tests and benchmark records.
+- `src/`: production acquisition, decoding, matching, persistence, canonicalization, maintenance, operations and SQL.
+- `src/audit/`: isolated test entry point, excluded from production builds.
+- `experiments/rust-worker/`: native integration and benchmark harnesses, not a second production runtime.
 
-Build a local audit executable: `cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml`.
-Build a production candidate from a pinned clean Git checkout: `bash scripts/build-native-candidate.sh <approved-sha>`.
+Build the isolated test executable: `cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml`.
+Build a production image from an exact, clean Git checkout: `bash scripts/build-native-candidate.sh <approved-sha>`.
 
-See [the native release runbook](../../docs/NATIVE_WORKER.md). Production is not authorized by a build.
+See the [production runbook](../../docs/NATIVE_WORKER.md). The explicit profile guard and pinned revision are required. TypeScript remains for static import, Telegram and administrative operations; existing reference tests are not deployment instructions.

@@ -19,7 +19,7 @@ The detailed historical worker/database operations guide that previously occupie
 RENFE GTFS + GTFS-Realtime
           │
           ▼
-  TypeScript ingestion worker ──► bounded SQLite outage spool
+  Rust ingestion worker ──► bounded SQLite outage spool
           │
           ▼
    stock PostgreSQL 16–18
@@ -162,7 +162,7 @@ npm run web:test:e2e
 
 The existing worker/database commands remain documented in [`docs/FOUNDATION_OPERATIONS.md`](docs/FOUNDATION_OPERATIONS.md).
 
-The native worker/maintenance release candidate lives in [`crates/worker-native`](crates/worker-native). Its build, validation, cutover and rollback runbook is [`docs/NATIVE_WORKER.md`](docs/NATIVE_WORKER.md). This is an opt-in candidate, not an automatic production switch.
+Rust is the production runtime for ingestion and automatic maintenance since 2026-12-14. See [`crates/worker-native`](crates/worker-native) and the [operational runbook](docs/NATIVE_WORKER.md). TypeScript remains for Telegram, static import, administrative commands, the web application and reference tests. Historical TypeScript ingestion is not the production deployment target.
 
 ## Live behavior
 
@@ -191,14 +191,15 @@ It does **not** cache the complete historical dataset or timetable matrices. Cac
 The frontend extends, rather than replaces, the existing gates:
 
 - repository whitespace/credential/migration immutability contract;
-- worker strict typecheck, lint and unit tests;
+- TypeScript auxiliary services, reference contracts and unit tests;
+- Rust native runtime regression, packaging, security, public-feed replay and resource soak;
 - web strict typecheck, lint, unit tests and Next production build;
 - PostgreSQL 16.16 and 18.7 worker contracts;
 - PostgreSQL 16.16 and 18.7 public-web role/query/permission contracts;
 - Playwright fixture smoke on desktop and mobile Chromium;
 - Spanish/English, light/dark, reduced-motion, keyboard and accessibility smoke;
 - bounded offline cached/no-cache scenarios;
-- worker amd64 and amd64/arm64 image builds;
+- TypeScript auxiliary image amd64 and amd64/arm64 builds;
 - standalone web amd64 and amd64/arm64 image builds;
 - isolated fake-feed/fake-Telegram Compose smoke (Docker and Python 3; generates a temporary GTFS calendar for the Madrid service date at test startup).
 
