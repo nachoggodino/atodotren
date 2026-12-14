@@ -1,11 +1,18 @@
-name: Experimental concurrent native resource soak
+name: Native runtime resource and database audit
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/**'
       - 'experiments/rust-worker/soak*'
+      - 'tests/helpers/**'
+      - 'migrations/**'
+      - 'packages/**'
+      - 'apps/worker/**'
+      - 'package-lock.json'
       - '.github/workflows/rust-worker-soak.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -39,6 +46,7 @@ jobs:
     env:
       SOAK_CYCLES: ${{ matrix.cycles }}
       SOAK_TRAINS: ${{ matrix.trains }}
+      SOAK_METER: 'true'
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
