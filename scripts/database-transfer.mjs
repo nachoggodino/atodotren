@@ -248,42 +248,17 @@ async function writeReport() {
     '',
     ...report.diagnosticBlockers.map(({ phase, label, status, body }) => '- WEB BLOCKER: ' + phase + ' / ' + label + ' HTTP ' + status + ' — ' + body.replaceAll('\n', ' ').slice(0, 200)),
     '',
-    '### Canonicalization replay experiment',
+    '### Native canonicalization and evidence version study',
     '',
-    '| Variant | DB → client bytes | Client → DB bytes | DataRows | Evidence rows read | Stops written | CPU ms |',
-    '|---|---:|---:|---:|---:|---:|---:|',
-    ...Object.entries(canonicalizationStudy?.totals ?? {}).map(([name,t]) =>
-      '| '+[name,t.receivedBytes,t.sentBytes,t.dataRows,t.evidenceRows,t.stopRowsWritten,Math.round(t.cpuMs)].join(' | ')+' |'),
+    '| Operation | DB → client bytes | Client → DB bytes | DataRows | Created | Updated | Closed | Wall ms |',
+    '|---|---:|---:|---:|---:|---:|---:|---:|',
+    ...(canonicalizationStudy?.samples??[]).map(s=>'| '+[s.label,s.wire.receivedBytes,s.wire.sentBytes,s.wire.dataRows,s.report.journeysCreated,s.report.journeysUpdated,s.report.journeysClosed,s.wallMs.toFixed(1)].join(' | ')+' |'),
     '',
-    canonicalizationStudy?.scope ?? 'Canonicalization experiment incomplete.',
+    canonicalizationStudy?.scope??'Native canonicalization incomplete.',
     '',
-    '### Bounded replay checkpoint',
-    '| Round | Evidence read | Full replay rows | Max page | Peak serialized checkpoint bytes |',
-    '|---|---:|---:|---:|---:|',
-    ...(canonicalizationStudy?.boundedReplay?.samples ?? []).map(s=>'| '+[s.label,s.rowsFetched,s.oracleRows,s.maxPageRows,s.peakCheckpointBytes].join(' | ')+' |'),
+    'Product evidence version concurrency: '+JSON.stringify(canonicalizationStudy?.productConcurrency??null),
     '',
-    '### Isolated canonical reducer memory',
-    '',
-    '| Strategy | Cold peak heap | Warm peak heap | Process peak RSS | Warm evidence rows |',
-    '|---|---:|---:|---:|---:|',
-    ...['full','bounded'].filter(k=>canonicalizationStudy?.memory?.[k]).map(k=>{
-      const m=canonicalizationStudy.memory[k];
-      return '| '+[k,m.rounds[0].memoryPeak.heapUsed,m.rounds[1].memoryPeak.heapUsed,m.processMaxRssBytes,m.rounds[1].rowsFetched].join(' | ')+' |';
-    }),
-    '',
-    '### Transactional evidence version study',
-    '',
-    '| Workload | DB → client bytes | SQL execution ms | WAL bytes | Shared blocks |',
-    '|---|---:|---:|---:|---:|',
-    ...['control','candidate','groupedControl','groupedCandidate'].filter(k=>canonicalizationStudy?.versionStudy?.[k]).map(k=>{
-      const v=canonicalizationStudy.versionStudy[k];
-      return '| '+[k,v.receivedBytes,v.sql.exec_ms.toFixed(1),v.walBytes,v.sql.blocks].join(' | ')+' |';
-    }),
-    '',
-    ...['hash','version'].filter(k=>canonicalizationStudy?.versionStudy?.reads?.[k]).map(k=>{
-      const v=canonicalizationStudy.versionStudy.reads[k];
-      return '- '+k+' validation: '+v.sql.exec_ms.toFixed(1)+' SQL ms, '+v.receivedBytes+' DB → client bytes, '+v.sql.blocks+' shared blocks.';
-    }),
+    'Partition identity: '+JSON.stringify(canonicalizationStudy?.partitionIdentity??null),
     '',
     'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Historical byte ceilings allow small protocol variation; row/call ceilings are structural. Native thresholds must be set from validated repeated native runs.',
     '',
