@@ -27,7 +27,7 @@ impl Fallback{
     fn clear(&mut self,id:i64){self.notices.remove(&id);self.sent.remove(&id);}
 }
 enum Outcome{Handled,Retry(u64),Reconnect}
-fn db_unavailable(error:&dyn std::error::Error)->bool{
+fn db_unavailable(error:&(dyn std::error::Error+'static))->bool{
     if let Some(pg)=error.downcast_ref::<postgres::Error>(){
         if pg.is_closed(){return true;}
         if let Some(code)=pg.code(){
