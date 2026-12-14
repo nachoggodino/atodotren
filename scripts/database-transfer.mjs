@@ -93,7 +93,7 @@ async function nativeIngest(name, date, hour, meteredUrl, sample) {
         assert.equal(event.report.successfulCycles, eventCount);
         assert.equal(event.spoolPending, 0);
         sample('cycle-' + eventCount);
-        child.stdin.write('sampled\\n');
+        child.stdin.write('sampled\n');
       } catch (error) {
         eventError = error;
         child.kill('SIGTERM');
