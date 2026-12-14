@@ -12,7 +12,6 @@ import { nativeAudit, nativeAuditBinary } from '../tests/helpers/native-history-
 import { Client, Pool } from 'pg';
 import { migrateToLatest } from '@atodotren/db';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
-import { loadStaticMatchIndex, matchTrip } from '@atodotren/gtfs-realtime';
 import { auditAdditionalServices, serviceScenarios } from '../tests/helpers/database-transfer-services.mjs';
 import { auditCanonicalization } from '../tests/helpers/canonical-transfer-study.mjs';
 import { createPostgresMeter, difference } from '../tests/helpers/postgres-meter.mjs';
@@ -325,19 +324,29 @@ try {
     assert.equal(imported.result, 'imported', JSON.stringify(imported));
     assert.equal(imported.retained.trips, tripCount);
     assert.equal(imported.retained.stopTimes, tripCount * stopsPerTrip);
-    // Verify the real SQL candidate contract outside the measured workload.
+    // Check native candidate loading outside the metered workload.
     const exact = { tripId: '10TRIP-METER-0320', routeId: '10T0001C1', scheduleRelationship: 'SCHEDULED' };
-    const exactIndex = await loadStaticMatchIndex(seed, [exact]);
-    assert.equal(exactIndex.candidates.length, 1);
-    assert.equal(matchTrip(exactIndex, exact).disposition, 'active-exact-trip');
     const fallback = { tripId: 'unknown', routeId: '10T0001C1', startTime: '09:00:00', scheduleRelationship: 'SCHEDULED' };
-    const fallbackIndex = await loadStaticMatchIndex(seed, [fallback]);
-    assert.equal(fallbackIndex.candidates.length, 1);
-    assert.equal(matchTrip(fallbackIndex, fallback).candidate?.tripId, exact.tripId);
-    const alertIndex = await loadStaticMatchIndex(seed, [], ['10T0001C1'], ['10STOP-A']);
-    assert.equal(alertIndex.candidates.length, 0);
-    assert.ok(alertIndex.alertRoutes.has('10T0001C1'));
-    assert.ok(alertIndex.alertStops.has('10STOP-A'));
+    const [alerts, direct, inferred] = await nativeAudit(workerUrl, directory, 'static-index', { requests: [
+      { now: 0, routes: ['10T0001C1'], stops: ['10STOP-A'] },
+      { now: 1, descriptors: [exact] },
+      { now: 2, descriptors: [fallback] },
+    ] });
+    assert.ok([alerts,direct,inferred].every(r=>r.fallback===false));
+    assert.equal(alerts.index.candidates.length, 0);
+    assert.ok(alerts.index.alertRoutes['10T0001C1']);
+    assert.ok(alerts.index.alertStops['10STOP-A']);
+    assert.equal(direct.index.candidates.length, 1);
+    assert.equal(inferred.index.candidates.length, 1);
+    assert.equal(direct.index.candidates[0].tripId, exact.tripId);
+    assert.deepEqual(inferred.index.candidates, direct.index.candidates);
+    const {matches}=await nativeAudit(workerUrl,directory,'match-full',{
+      ...inferred.index,queries:[{descriptor:exact},{descriptor:fallback}]
+    });
+    assert.deepEqual(matches,[
+      {disposition:'active-exact-trip',candidate:direct.index.candidates[0].fixtureId},
+      {disposition:'active-unique-fallback',candidate:direct.index.candidates[0].fixtureId},
+    ]);
   } finally { await seed.end(); }
 
   // The immutable partition guard is relative to the real DB date. Use that

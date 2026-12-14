@@ -8,7 +8,7 @@ import { cycleMs } from './database-transfer-workload.mjs';
 
 const run = promisify(execFile);
 export const nativeAuditBinary = resolve('crates/worker-native/target/release/atodotren-native');
-const databases = new Set(['/atodotren_audit', '/atodotren_audit_retention', '/atodotren_transfer']);
+const databases = new Set(['/atodotren_audit', '/atodotren_audit_retention', '/atodotren_audit_upgrade', '/atodotren_transfer']);
 
 // Audit-only entry points with an explicit, fixed allowlist. No production
 // environment is inherited; the Rust connector independently validates it.
@@ -17,7 +17,7 @@ export async function nativeAudit(databaseUrl, directory, command, fixture, extr
   assert.equal(url.hostname, '127.0.0.1');
   assert.equal(url.username, 'atodotren_worker');
   assert.ok(databases.has(url.pathname), 'Non-disposable native audit database');
-  assert.ok(['worker-core-committed', 'maintenance', 'analytics', 'canonicalize'].includes(command));
+  assert.ok(['worker-core-committed', 'maintenance', 'analytics', 'canonicalize', 'static-index', 'match-full'].includes(command));
   const file = join(directory, command + '.json');
   await writeFile(file, JSON.stringify(fixture));
   const { stdout } = await run(nativeAuditBinary, [command, file, '1', ...extra], {

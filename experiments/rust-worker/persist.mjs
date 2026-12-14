@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
-import { audit,envelopes,checksum,pb,evidenceRow,stateRow,rowsAsJson } from './fixture-envelopes.mjs';
+import { audit,envelopes,checksum,pb,evidenceRow,stateRow,rowsAsJson,payload,row } from './fixture-envelopes.mjs';
 const output=resolve('rust-persist-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const snapshots={
   evidence:"SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text FROM ingest.stop_evidence e",
@@ -21,25 +21,6 @@ const snapshots={
 };
 // Independent row contracts for the known fixture, not a second writer.
 // Fixed ordering is part of the persisted madrid-json-gzip-v1 wire format.
-const pick=(v,keys)=>Object.fromEntries(keys.split(' ').filter(k=>Object.hasOwn(v,k)).map(k=>[k,v[k]]));
-const trip=t=>pick(t,'tripId routeId startDate startTime scheduleRelationship');
-function payload(batch){
-  const entities=batch.filteredEntities.map(e=>{
-    if(batch.feedKind==='trip_updates')return {
-      ...pick(e,'entityId'),trip:trip(e.trip),
-      stopUpdates:e.stopUpdates.map(s=>pick(s,'stopSequence stopId arrivalTime arrivalDelay relationship')),...pick(e,'timestamp')
-    };
-    if(batch.feedKind==='vehicle_positions')return {
-      ...pick(e,'entityId'),trip:trip(e.trip),...pick(e,'vehicleId timestamp latitude longitude currentStopSequence stopId currentStatus')
-    };
-    return {...pick(e,'entityId'),activePeriods:e.activePeriods.map(p=>pick(p,'start end')),
-      ...pick(e,'cause effect headerText descriptionText url'),
-      targets:e.targets.map(t=>pick(t,'order feedVersionId routeId lineId stopId stationId tripId'))};
-  });
-  return JSON.stringify({version:1,feedKind:batch.feedKind,headerTimestamp:batch.headerTimestamp,entities});
-}
-const snake=k=>k.replace(/[A-Z]/g,c=>'_'+c.toLowerCase());
-const row=(v,keys)=>Object.fromEntries(keys.split(' ').map(k=>[snake(k),v[k]]));
 const ops=(env,kind)=>env.batch.operations.filter(o=>o.kind===kind);
 async function expectedPersistence(pool,f,n){
   const e=f.envelopes, fresh=e.at(-1), counts=[];

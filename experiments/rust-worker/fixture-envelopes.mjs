@@ -21,7 +21,7 @@ export function audit(command,file,fixture,...args){
 }
 // Fixture construction uses the already independently verified native decoder,
 // static index and normalizer. Protobuf is only a fixture encoder/inspector.
-export function envelopes(directory,date,specs){
+export function envelopes(directory,date,specs,providedIndex){
   mkdirSync(directory,{recursive:true});
   const descriptors=[],routes=[],stops=[];
   const feeds=specs.map(({kind,bytes},i)=>{
@@ -39,8 +39,12 @@ export function envelopes(directory,date,specs){
     writeFileSync(join(directory,file),bytes);
     return {file,kind,capturedAt,headerTimestamp,entityTotal:message.entity.length,responseBytes:bytes.length};
   });
-  const [{index,fallback}]=audit('static-index',join(directory,'index.json'),{requests:[{now:0,descriptors,routes,stops,inferenceDates:[date]}]});
-  assert.equal(fallback,false);
+  let index=providedIndex;
+  if(index===undefined){
+    const [result]=audit('static-index',join(directory,'index.json'),{requests:[{now:0,descriptors,routes,stops,inferenceDates:[date]}]});
+    assert.equal(result.fallback,false);
+    index=result.index;
+  }
   const normalized=audit('normalize',join(directory,'normalize.json'),{...index,feeds});
   assert.equal(normalized.length,feeds.length);
   return feeds.map((f,i)=>{
@@ -78,3 +82,24 @@ export async function rowsAsJson(pool,relation,rows,order,omit=[]){
   const sql="SELECT COALESCE(jsonb_agg("+projection+" ORDER BY "+order+"),'[]'::jsonb)::text AS snapshot FROM jsonb_populate_recordset(NULL::"+relation+",$1::jsonb) e";
   return JSON.parse((await pool.query(sql,[JSON.stringify(rows)])).rows[0].snapshot);
 }
+
+// Ordered fixture representation of the durable payload contract.
+const pick=(v,keys)=>Object.fromEntries(keys.split(' ').filter(k=>Object.hasOwn(v,k)).map(k=>[k,v[k]]));
+const trip=t=>pick(t,'tripId routeId startDate startTime scheduleRelationship');
+export function payload(batch){
+  const entities=batch.filteredEntities.map(e=>{
+    if(batch.feedKind==='trip_updates')return {
+      ...pick(e,'entityId'),trip:trip(e.trip),
+      stopUpdates:e.stopUpdates.map(s=>pick(s,'stopSequence stopId arrivalTime arrivalDelay relationship')),...pick(e,'timestamp')
+    };
+    if(batch.feedKind==='vehicle_positions')return {
+      ...pick(e,'entityId'),trip:trip(e.trip),...pick(e,'vehicleId timestamp latitude longitude currentStopSequence stopId currentStatus')
+    };
+    return {...pick(e,'entityId'),activePeriods:e.activePeriods.map(p=>pick(p,'start end')),
+      ...pick(e,'cause effect headerText descriptionText url'),
+      targets:e.targets.map(t=>pick(t,'order feedVersionId routeId lineId stopId stationId tripId'))};
+  });
+  return JSON.stringify({version:1,feedKind:batch.feedKind,headerTimestamp:batch.headerTimestamp,entities});
+}
+const snake=k=>k.replace(/[A-Z]/g,c=>'_'+c.toLowerCase());
+export const row=(v,keys)=>Object.fromEntries(keys.split(' ').map(k=>[snake(k),v[k]]));
