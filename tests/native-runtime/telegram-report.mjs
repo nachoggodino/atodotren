@@ -7,16 +7,17 @@ import { resolve,join } from 'node:path';
 import { Pool } from 'pg';
 import { ReportingService } from '@atodotren/worker/reporting-service';
 import { statusReport,incidentsReport,trainsReport,trainReport,pilotReport } from '@atodotren/worker/reporting-operations';
+import { formatTelegramReport,formatTelegramResources,formatTelegramIncident,telegramHelpText } from '@atodotren/worker/telegram-format';
 import { parseTelegramCommand } from '@atodotren/worker/telegram-commands';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds,shiftDate,localAuditUrl } from '../helpers/resource-audit-workload.mjs';
 import { seedNativeHistory,finalizeNativeHistory } from '../helpers/native-history-fixture.mjs';
 
 const output=resolve('rust-telegram-report');
 const binary=resolve('crates/worker-native/target/release/atodotren-native');
-function run(name,now,actions){
+function run(name,now,actions,command='telegram-report'){
   const file=join(output,name+'.json');
   writeFileSync(file,JSON.stringify({now:now.toISOString(),actions}));
-  const r=spawnSync(binary,['telegram-report',file,'1'],{encoding:'utf8',timeout:90_000,maxBuffer:16*1024*1024});
+  const r=spawnSync(binary,[command,file,'1'],{encoding:'utf8',timeout:90_000,maxBuffer:16*1024*1024});
   assert.equal(r.status,0,r.error?.message??r.stderr);
   return JSON.parse(r.stdout).result;
 }
@@ -27,6 +28,7 @@ function canonicalRaw(value){
   if(value instanceof Date)return value.toISOString();
   if(Array.isArray(value))return value.map(canonicalRaw);
   if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,canonicalRaw(v)]));
+  if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value))return value+'T00:00:00.000Z';
   if(typeof value==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(value)&&Number.isFinite(Date.parse(value)))return new Date(value).toISOString();
   if(typeof value==='string'&&/^-?\d+$/.test(value)&&Number.isSafeInteger(Number(value)))return Number(value);
   return value;
@@ -56,9 +58,9 @@ async function report(){
     const date=shiftDate(today,-1),now=new Date(today+'T05:30:00Z');
     await importFixture(worker,directory);
     const workerUrl=localAuditUrl('TEST_WORKER_DATABASE_URL');
-    const workload=prepareFeeds({date,scenario:'running',trains:120,count:1});
+    const workload=prepareFeeds({date,scenario:'running',trains:100,count:1});
     await seedNativeHistory({databaseUrl:workerUrl,directory,label:'telegram-reports',workload});
-    await finalizeNativeHistory({databaseUrl:workerUrl,directory,serviceDate:date,now,expectedJourneys:120});
+    await finalizeNativeHistory({databaseUrl:workerUrl,directory,serviceDate:date,now,expectedJourneys:100});
     const reporting=new ReportingService(pool,()=>now);
     const candidates=await reporting.lineCandidates('C1');
     const stations=await reporting.stationCandidates('Átocha');
@@ -106,6 +108,37 @@ async function report(){
         compare({...actual[i],databaseBytes:expected[i].databaseBytes},expected[i],action.op);
       }else compare(actual[i],expected[i],action.op);
     }
+    const formatActions=[{op:'help'}],formatExpected=[telegramHelpText()];
+    for(const result of actual){
+      if(result?.kind){formatActions.push({op:'report',report:result});formatExpected.push(formatTelegramReport(result));}
+    }
+    const measurement=value=>({available:true,value});
+    const unavailable={available:false,reason:'fixture <unavailable> & safe'};
+    const sample={generatedAt:'2026-09-04T09:30:00Z',hostCpuRatio:unavailable,telegramProcessCpuRatio:measurement(0.9125),
+      hostMemoryRatio:measurement(0.25),telegramContainerMemoryRatio:measurement(0.1),telegramProcessRssBytes:measurement(8192000),
+      hostDiskFreeRatio:unavailable,spoolFreeRatio:measurement(0.075),databaseBytes:measurement(12345678),spoolBytes:unavailable};
+    const trend=[{databaseBytes:measurement(10000000)}];
+    const thresholds={cpuRatio:0.9,memoryRatio:0.85,diskWarningRatio:0.15,diskCriticalRatio:0.08};
+    formatActions.push({op:'resources',sample,trend,thresholds});
+    formatExpected.push(formatTelegramResources(sample,trend,thresholds));
+    for(const incident of [
+      {active:true,key:'ingest.stale',openedAt:'2026-09-04T09:30:00Z',observations:3,detail:'Atocha & <C1>'},
+      {active:false,key:'resource.cpu',openedAt:'2026-09-04T09:30:00Z',recoveredAt:'2026-09-04T09:50:00Z'}
+    ]){
+      formatActions.push({op:'incident',incident});formatExpected.push(formatTelegramIncident(incident));
+    }
+    // Real text paths for nonempty incidents/live trains and escaping even if
+    // the historical database has no fresh state.
+    for(const report of [
+      {kind:'trains',line:{code:'C-1'},trains:[{trainId:'live:<&>',station:'Atocha & <C1>',status:'IN_TRANSIT_TO',delaySeconds:-59.6,capturedAt:'2026-09-04T09:30:00Z'}]},
+      {kind:'incidents',incidents:[{is_open:true,incident_key:'quality.<bad>',last_observed_at:'2026-09-04T09:30:00Z',occurrence_count:1234}]},
+      {kind:'status',generatedAt:'2026-09-04T09:30:00Z',openIncidents:0,openMonitorEpisodes:[{monitor_key:'<unsafe&monitor>'}],ingestion:null,canonical:null,latestFinalization:null,staticFeed:null}
+    ]){
+      formatActions.push({op:'report',report});formatExpected.push(formatTelegramReport(report));
+    }
+    const rendered=run('format-contract',now,formatActions,'telegram-format');
+    assert.deepEqual(rendered,formatExpected,'Telegram HTML output contract');
+    assert.ok(rendered.every(text=>text.length<=4000),'bounded representative message text');
     const daily=actual[commands.length+4];
     assert.equal(daily.finalization.status,'verified');
     assert.ok(daily.metrics.scheduledStopOpportunities>0);

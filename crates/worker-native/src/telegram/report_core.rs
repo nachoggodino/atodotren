@@ -93,7 +93,7 @@ pub fn num(v:&Value)->f64{
 }
 pub fn nullable_num(v:&Value)->Option<f64>{(!v.is_null()).then(||num(v))}
 pub fn scalar(v:&Value)->String{
-    match v{Value::String(s)=>s.clone(),Value::Null=>"n/a".into(),Value::Number(n)=>n.to_string(),Value::Bool(b)=>b.to_string(),_=>"unavailable".into()}
+    match v{Value::String(s)=>s.clone(),Value::Null=>"n/a".into(),Value::Number(n)=>if n.is_f64(){ryu_js::Buffer::new().format(n.as_f64().unwrap_or(0.0)).to_owned()}else{n.to_string()},Value::Bool(b)=>b.to_string(),_=>"unavailable".into()}
 }
 pub fn instant(v:&Value)->Option<String>{
     v.as_str().map(|s|DateTime::parse_from_rfc3339(s)
