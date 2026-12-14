@@ -1,0 +1,103 @@
+{
+  "workloadVersion": 2,
+  "sourceCommit": "aa639ee195d635516e0dfeb7cd98068858c6d0d3",
+  "sourceRuns": [
+    49263780711,
+    49265266019
+  ],
+  "sourceJobs": [
+    151564334597,
+    151569245912
+  ],
+  "note": "The five native scenarios completed successfully in both jobs; the first overall job subsequently failed in the web seed fixture, and the second entire transfer workflow passed. Same exact structural counts, running sent bytes differed by four. Use maximum observed values, exact row/call ceilings, and +5% plus 1 KiB (64 bytes for warm mean). No production traffic measured.",
+  "scenarios": {
+    "night-empty": {
+      "reference": {
+        "receivedBytes": 118567,
+        "sentBytes": 135899,
+        "dataRows": 64,
+        "sqlCalls": 277,
+        "coldReceivedBytes": 8063,
+        "warmReceivedBytes": 4805
+      },
+      "ceilings": {
+        "receivedBytes": 125520,
+        "sentBytes": 143718,
+        "dataRows": 64,
+        "sqlCalls": 277,
+        "coldReceivedBytes": 9491,
+        "warmReceivedBytes": 5110
+      }
+    },
+    "night-alerts": {
+      "reference": {
+        "receivedBytes": 121755,
+        "sentBytes": 168140,
+        "dataRows": 66,
+        "sqlCalls": 304,
+        "coldReceivedBytes": 8677,
+        "warmReceivedBytes": 4916
+      },
+      "ceilings": {
+        "receivedBytes": 128867,
+        "sentBytes": 177571,
+        "dataRows": 66,
+        "sqlCalls": 304,
+        "coldReceivedBytes": 10135,
+        "warmReceivedBytes": 5226
+      }
+    },
+    "running": {
+      "reference": {
+        "receivedBytes": 239667,
+        "sentBytes": 1373986,
+        "dataRows": 365,
+        "sqlCalls": 1769,
+        "coldReceivedBytes": 24743,
+        "warmReceivedBytes": 9345
+      },
+      "ceilings": {
+        "receivedBytes": 252675,
+        "sentBytes": 1443710,
+        "dataRows": 365,
+        "sqlCalls": 1769,
+        "coldReceivedBytes": 27005,
+        "warmReceivedBytes": 9877
+      }
+    },
+    "maintenance": {
+      "reference": {
+        "receivedBytes": 52365,
+        "sentBytes": 136351,
+        "dataRows": 138,
+        "sqlCalls": 188,
+        "coldReceivedBytes": 52365,
+        "warmReceivedBytes": null
+      },
+      "ceilings": {
+        "receivedBytes": 56008,
+        "sentBytes": 144193,
+        "dataRows": 138,
+        "sqlCalls": 188,
+        "coldReceivedBytes": 56008
+      }
+    },
+    "finalization": {
+      "reference": {
+        "receivedBytes": 3753,
+        "sentBytes": 2730,
+        "dataRows": 6,
+        "sqlCalls": 9,
+        "coldReceivedBytes": 3753,
+        "warmReceivedBytes": null
+      },
+      "ceilings": {
+        "receivedBytes": 4965,
+        "sentBytes": 3891,
+        "dataRows": 6,
+        "sqlCalls": 9,
+        "coldReceivedBytes": 4965
+      }
+    }
+  }
+}

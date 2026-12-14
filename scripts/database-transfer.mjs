@@ -42,6 +42,8 @@ const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-t
 assert.equal(baseline.workloadVersion, workloadVersion, 'Update the reference explicitly when changing workload version');
 const serviceBaseline = JSON.parse(await readFile(new URL('../tests/fixtures/database-transfer-services-baseline.json', import.meta.url), 'utf8'));
 assert.equal(serviceBaseline.workloadVersion, workloadVersion, 'Update additional service reference explicitly when changing workload version');
+const nativeBaseline = JSON.parse(await readFile(new URL('../tests/fixtures/native-transfer-baseline.json', import.meta.url), 'utf8'));
+assert.equal(nativeBaseline.workloadVersion, 2);
 const violations = [];
 const unexpectedWebFailures = [];
 const expectedScenarios = [...Object.keys(baseline.scenarios), ...serviceScenarios];
@@ -163,8 +165,9 @@ async function measure(name, operation, databaseUrl = workerUrl) {
     const budget = baseline.scenarios[name] ?? serviceBaseline.scenarios[name];
     assert.ok(budget || serviceScenarios.includes(name), 'Unknown transfer workload ' + name);
     // Native driver protocol and transaction structure differ from Node pg.
-    // Keep TS ceilings as historical evidence, not equivalent native budgets.
-    const enforced = nativeScenarios.has(name) ? null : budget;
+    // Compare each runtime to its own independently recorded budget.
+    const enforced = nativeScenarios.has(name) ? nativeBaseline.scenarios[name] : budget;
+    if (nativeScenarios.has(name)) assert.ok(enforced, 'Missing native transfer budget for ' + name);
     const exceeded = [];
     for (const [metric, ceiling] of Object.entries(enforced?.ceilings ?? {})) {
       assert.ok(Number.isFinite(measured[metric]) && Number.isFinite(ceiling), 'Invalid budget metric ' + metric);
@@ -172,9 +175,10 @@ async function measure(name, operation, databaseUrl = workerUrl) {
     }
     violations.push(...exceeded.map((violation) => ({ scenario: name, ...violation })));
     const comparison = {
-      measured, reference: budget?.reference ?? null, ceilings: enforced?.ceilings ?? null,
+      measured, reference: enforced?.reference ?? null, ceilings: enforced?.ceilings ?? null,
+      historicalReference: nativeScenarios.has(name) ? budget?.reference ?? null : null,
       historicalCeilings: nativeScenarios.has(name) ? budget?.ceilings ?? null : null,
-      receivedDeltaPercent: budget ? (measured.receivedBytes / budget.reference.receivedBytes - 1) * 100 : null,
+      receivedDeltaPercent: enforced ? (measured.receivedBytes / enforced.reference.receivedBytes - 1) * 100 : null,
       exceeded,
     };
     if (name === 'web') {
@@ -208,6 +212,8 @@ async function writeReport() {
     fixture: { trips: tripCount, stopsPerTrip, runningTrains, cycleMs, cycles },
     measurement: 'PostgreSQL plaintext wire bytes; no TCP/IP, TLS, or provider billing overhead. Setup excluded.',
     baselineSourceCommit: baseline.sourceCommit,
+    nativeBaselineSourceCommit: nativeBaseline.sourceCommit,
+    nativeBaselineSourceRuns: nativeBaseline.sourceRuns,
     serviceBaselineSourceCommit: serviceBaseline.sourceCommit,
     webDiagnosticReference: serviceBaseline.webDiagnostic,
     unexpectedWebFailures,
@@ -244,7 +250,7 @@ async function writeReport() {
     ...scenarios.filter(({ name }) => serviceScenarios.includes(name)).flatMap(({ name, samples }) => samples.map((sample) =>
       '| ' + [name + ' / ' + sample.label, sample.receivedBytes, sample.sentBytes, sample.dataRows].join(' | ') + ' |')),
     '',
-    'Telegram retains its independent enforced budgets. Native ingestion, maintenance and finalization establish new protocol references; their former TypeScript ceilings are diagnostic only. Web transfer is measured without ceilings pending a successful reference; every tested HTTP endpoint must return 200. The earlier failed-request diagnostic reference is retained for provenance.',
+    'Telegram retains its independent enforced budgets. Native ingestion, maintenance and finalization have enforced native protocol budgets; their former TypeScript ceilings are diagnostic only. Web transfer is measured without ceilings pending a successful reference; every tested HTTP endpoint must return 200. The earlier failed-request diagnostic reference is retained for provenance.',
     '',
     ...report.diagnosticBlockers.map(({ phase, label, status, body }) => '- WEB BLOCKER: ' + phase + ' / ' + label + ' HTTP ' + status + ' — ' + body.replaceAll('\n', ' ').slice(0, 200)),
     '',
@@ -260,7 +266,7 @@ async function writeReport() {
     '',
     'Partition identity: '+JSON.stringify(canonicalizationStudy?.partitionIdentity??null),
     '',
-    'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Historical byte ceilings allow small protocol variation; row/call ceilings are structural. Native thresholds must be set from validated repeated native runs.',
+    'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Historical byte ceilings allow small protocol variation; row/call ceilings are structural. Native reference commit: '+nativeBaseline.sourceCommit+'; exact structural ceilings and 5% wire headroom plus a fixed allowance.',
     '',
     ...violations.map(({ scenario, metric, actual, ceiling }) => '- FAIL ' + scenario + ': ' + metric + ' ' + actual + ' > ' + ceiling),
     ...unexpectedWebFailures.map(({ phase, label, status }) => '- FAIL unexpected web error: ' + phase + ' / ' + label + ' HTTP ' + status),
