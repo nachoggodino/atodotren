@@ -9,7 +9,7 @@ fn rows(store:&mut Store,sql:&'static str,params:&[&(dyn ToSql+Sync)])->Result<V
 }
 fn first(mut rows:Vec<Value>)->Value{if rows.is_empty(){Value::Null}else{rows.remove(0)}}
 fn merge(report:&mut Value,fields:Value){report.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());}
-fn candidates(store:&mut Store,input:&str,line:bool)->Result<Value>{
+pub(super) fn candidates(store:&mut Store,input:&str,line:bool)->Result<Value>{
     let query=normalized(input);
     if !(1..=80).contains(&query.len()){return Err("Lookup must contain 1 through 80 normalized characters".into());}
     let compact_query=compact(input);
@@ -42,7 +42,7 @@ fn chart(rows:&[Value],title:&str,hourly:bool)->Value{
     json!({"kind":"line","title":title,"xLabel":if hourly{"Madrid scheduled hour"}else{"Service date"},
         "yLabel":if hourly{"Average delay seconds"}else{"Seconds"},"points":points})
 }
-fn daily(store:&mut Store,date:&str,now:DateTime<Utc>)->Result<Value>{
+pub(super) fn daily(store:&mut Store,date:&str,now:DateTime<Utc>)->Result<Value>{
     let summary=first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_daily_summary WHERE service_date=$1::text::date) r",&[&date])?);
     let trend=rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_daily_summary WHERE service_date BETWEEN $1::text::date-6 AND $1::text::date ORDER BY service_date) r",&[&date])?;
     let line=first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_line_summary WHERE service_date=$1::text::date AND valid_delay_observations>=100 ORDER BY punctual_count::numeric/NULLIF(valid_delay_observations,0),valid_delay_observations DESC LIMIT 1) r",&[&date])?);
@@ -59,7 +59,7 @@ fn daily(store:&mut Store,date:&str,now:DateTime<Utc>)->Result<Value>{
         "chart":chart(&trend,"Seven-day average arrival delay",false)}));
     Ok(result)
 }
-fn scope(store:&mut Store,id:i64,date:&str,now:DateTime<Utc>,line:bool)->Result<Value>{
+pub(super) fn scope(store:&mut Store,id:i64,date:&str,now:DateTime<Utc>,line:bool)->Result<Value>{
     if !(1..=9_007_199_254_740_991).contains(&id){return Err("Invalid positive entity id".into());}
     let (summary_sql,hourly_sql)=if line{
         ("SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_line_summary WHERE service_date=$1::text::date AND line_id=$2::bigint) r",
@@ -81,7 +81,7 @@ fn scope(store:&mut Store,id:i64,date:&str,now:DateTime<Utc>,line:bool)->Result<
     result["chart"]=chart(&hourly,&format!("Hourly delay — {}",if line{summary["public_code"].as_str().unwrap_or(name)}else{name}),true);
     Ok(result)
 }
-fn status(store:&mut Store,now:DateTime<Utc>)->Result<Value>{
+pub(super) fn status(store:&mut Store,now:DateTime<Utc>)->Result<Value>{
     let ingestion=first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_ingest_health LIMIT 1) r",&[])?);
     let canonical=first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_canonical_health LIMIT 1) r",&[])?);
     let finalization=first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_finalization ORDER BY service_date DESC,finalized_at DESC LIMIT 1) r",&[])?);
@@ -92,12 +92,12 @@ fn status(store:&mut Store,now:DateTime<Utc>)->Result<Value>{
     merge(&mut result,json!({"ingestion":ingestion,"canonical":canonical,"latestFinalization":finalization,"staticFeed":feed,"openIncidents":num(&incidents["count"]),"openMonitorEpisodes":monitors}));
     Ok(result)
 }
-fn incidents(store:&mut Store,now:DateTime<Utc>)->Result<Value>{
+pub(super) fn incidents(store:&mut Store,now:DateTime<Utc>)->Result<Value>{
     let records=rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_incident_episode WHERE is_open OR recovered_at>=clock_timestamp()-interval '48 hours' ORDER BY is_open DESC,last_observed_at DESC LIMIT 20) r",&[])?;
     let mut result=base(now,"incidents","ingestion_incident_facts","episode facts");
     result["incidents"]=json!(records);Ok(result)
 }
-fn trains(store:&mut Store,id:i64,now:DateTime<Utc>)->Result<Value>{
+pub(super) fn trains(store:&mut Store,id:i64,now:DateTime<Utc>)->Result<Value>{
     if !(1..=9_007_199_254_740_991).contains(&id){return Err("Invalid positive line id".into());}
     let line=first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT line_id,public_code,name_es FROM operations.report_line_lookup WHERE line_id=$1::bigint LIMIT 1) r",&[&id])?);
     if line.is_null(){return Ok(Value::Null);}
@@ -116,7 +116,7 @@ fn trains(store:&mut Store,id:i64,now:DateTime<Utc>)->Result<Value>{
     merge(&mut result,json!({"line":{"id":id,"name":line["name_es"],"code":line["public_code"]},"trains":mapped}));
     Ok(result)
 }
-fn train(store:&mut Store,id:&str,now:DateTime<Utc>)->Result<Value>{
+pub(super) fn train(store:&mut Store,id:&str,now:DateTime<Utc>)->Result<Value>{
     let record=if let Some(key)=id.strip_prefix("live:"){
         if id.encode_utf16().count()>110{return Err("Train id must be the bounded id returned by /trains".into());}
         first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_vehicle_live WHERE state_key=$1 LIMIT 1) r",&[&key])?)
@@ -130,7 +130,7 @@ fn train(store:&mut Store,id:&str,now:DateTime<Utc>)->Result<Value>{
     let mut result=base(now,"train","canonical_journey_or_live_state","current/recent exact state");
     result["trainId"]=json!(id);result["journey"]=record;Ok(result)
 }
-fn pilot(store:&mut Store,now:DateTime<Utc>)->Result<Value>{
+pub(super) fn pilot(store:&mut Store,now:DateTime<Utc>)->Result<Value>{
     let coverage=first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT min(service_date)::text AS first_date,max(service_date)::text AS last_date,count(DISTINCT service_date)::int AS service_days,sum(poll_count)::bigint AS polls,sum(successful_poll_count)::bigint AS successful_polls,sum(matched_madrid_count)::bigint AS matched_madrid,sum(response_bytes)::bigint AS response_bytes FROM operations.report_feed_coverage coverage WHERE EXISTS(SELECT 1 FROM operations.report_finalization finalization WHERE finalization.service_date=coverage.service_date AND finalization.status='verified')) r",&[])?);
     let size=first(rows(store,"SELECT row_to_json(r)::text FROM (SELECT * FROM operations.report_database_size LIMIT 1) r",&[])?);
     let samples=rows(store,"SELECT row_to_json(r)::text FROM (SELECT sampled_at,database_bytes FROM operations.telegram_resource_sample WHERE database_bytes IS NOT NULL ORDER BY sampled_at DESC LIMIT 720) r",&[])?;

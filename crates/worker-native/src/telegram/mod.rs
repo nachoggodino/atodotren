@@ -4,6 +4,8 @@ pub mod state;
 mod report_core;
 pub mod report;
 mod format;
+mod resources;
+pub mod commands;
 use serde_json::{Value,json};
 use transport::{BotApi,Failure};
 

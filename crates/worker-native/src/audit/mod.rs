@@ -33,6 +33,7 @@ pub fn run(a:&[String]) -> Result<(),Box<dyn std::error::Error>> {
         "db-tls"=>{assert_eq!(repeat,1);result=db_connection::run(&fixture)?;},
         "telegram-transport"=>{assert_eq!(repeat,1);result=crate::telegram::run(&fixture)?;},
         "telegram-format"=>{assert_eq!(repeat,1);result=crate::telegram::run_format(&fixture)?;},
+        "telegram-commands"=>{assert_eq!(repeat,1);result=crate::telegram::commands::run(&fixture)?;},
         "telegram-report"=>{assert_eq!(repeat,1);result=crate::telegram::report::run(&fixture)?;},
         "telegram-state"=>{assert_eq!(repeat,1);result=crate::telegram::state::run(&fixture)?;},
         "telegram-policy"=>{assert_eq!(repeat,1);result=crate::telegram::run_policy(&fixture)?;},
