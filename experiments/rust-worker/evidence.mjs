@@ -1,47 +1,44 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
+import { mkdirSync,writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
 import { decodeFeed,normalizeFeed,loadStaticMatchIndex } from '../../packages/gtfs-realtime/dist/index.js';
 import { closureBenchmark } from './closure.mjs';
 import { canonicalStopsBenchmark } from './canonical-stops.mjs';
 import { replayBenchmark } from './replay.mjs';
-import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
 const output=resolve('rust-evidence-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
-const [mode,path]=process.argv.slice(2);
-const evidenceSql="SELECT COALESCE(jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key),'[]'::jsonb)::text AS snapshot FROM ingest.stop_evidence e";
-const stateSql="SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY evidence_key),'[]'::jsonb)::text AS snapshot FROM ingest.evidence_state e";
-async function runTs(f){
-  const pool=workerPool(),client=await pool.connect();
-  try{
-    await client.query('BEGIN');
-    const counts=[];
-    for(const ops of f.batches){
-      let inserted=0,repeated=0,pending=[];
-      for(const op of ops){
-        if(await acceptEvidence(client,op)){
-          inserted++;pending.push(op);
-          if(pending.length===EVIDENCE_BATCH_SIZE){await insertEvidenceBatch(client,pending);pending=[];}
-        }else repeated++;
-      }
-      await insertEvidenceBatch(client,pending);counts.push({inserted,repeated});
-    }
-    const evidence=JSON.parse((await client.query(evidenceSql)).rows[0].snapshot);
-    const state=JSON.parse((await client.query(stateSql)).rows[0].snapshot);
-    await client.query('ROLLBACK');return {counts,evidence,state};
-  }finally{client.release();await pool.end();}
-}
-function sample(v,file,tag){
-  const time=join(output,tag+'.time');
-  const args=v==='rust'?[binary,'evidence',file,'1']:[process.execPath,process.argv[1],'child',file];
-  const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
-  assert.equal(r.status,0,r.error?.message??r.stderr);
-  const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
-  return {result,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
+// The scenario supplies three distinct revisions per key, then stale and
+// duplicate deliveries. Expected rows are derived from those inputs without
+// executing a second persistence implementation. PostgreSQL only formats types.
+async function expectedEvidence(pool,batches,n){
+  const bytea=hex=>'\\x'+hex;
+  const evidenceKey=op=>bytea(createHash('sha256').update(op.evidenceKey).digest('hex'));
+  const all=batches.slice(0,3).flat();
+  assert.equal(new Set(batches[0].map(evidenceKey)).size,n*3);
+  assert.deepEqual(batches.slice(1,3).map(batch=>batch.map(evidenceKey)),[batches[0].map(evidenceKey),batches[0].map(evidenceKey)]);
+  for(let i=1;i<3;i++)for(let j=0;j<batches[i].length;j++){
+    assert.notEqual(batches[i][j].evidenceChecksum,batches[i-1][j].evidenceChecksum);
+    assert.ok(batches[i][j].capturedAt>batches[i-1][j].capturedAt);
+  }
+  const raw=all.map(op=>({
+    captured_at:op.capturedAt,idempotency_key:bytea(op.idempotencyKey),evidence_key:evidenceKey(op),
+    evidence_checksum:bytea(op.evidenceChecksum),feed_kind:op.feedKind,feed_version_id:op.feedVersionId,
+    source_trip_id:op.sourceTripId,service_date:op.serviceDate,start_time:op.startTime,
+    start_date_source:op.startDateSource,stop_id:op.stopId,stop_sequence:op.stopSequence,station_id:op.stationId,
+    renfe_arrival_time:op.arrivalTime,renfe_arrival_delay:op.arrivalDelay,trip_relationship:op.tripRelationship,
+    stop_relationship:op.stopRelationship,source_timestamp:op.sourceTimestamp,matching_method:op.matchingMethod,
+    matching_version:op.matchingVersion,evidence_classification:op.classification
+  }));
+  const latest=batches[2].map(op=>({evidence_key:evidenceKey(op),evidence_checksum:bytea(op.evidenceChecksum),
+    last_idempotency_key:bytea(op.idempotencyKey),updated_at:op.capturedAt}));
+  const evidence=JSON.parse((await pool.query("SELECT jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key)::text AS snapshot FROM jsonb_populate_recordset(NULL::ingest.stop_evidence,$1::jsonb) e",[JSON.stringify(raw)])).rows[0].snapshot);
+  const state=JSON.parse((await pool.query("SELECT jsonb_agg(to_jsonb(e) ORDER BY evidence_key)::text AS snapshot FROM jsonb_populate_recordset(NULL::ingest.evidence_state,$1::jsonb) e",[JSON.stringify(latest)])).rows[0].snapshot);
+  const counts=[...Array.from({length:3},()=>({inserted:n*3,repeated:0})),...Array.from({length:2},()=>({inserted:0,repeated:n*3})),{inserted:0,repeated:n*6}];
+  return {counts,evidence,state};
 }
 async function report(){
   mkdirSync(output,{recursive:true});
@@ -66,32 +63,20 @@ async function report(){
       batches.push(batches[2],batches[0], [...batches[1],...batches[2]]);
       const file=join(output,'fixture-'+n+'.json');
       writeFileSync(file,JSON.stringify({batches}));
-      let expected;
-      for(let i=0;i<3;i++)for(const v of (i%2===0?['ts','rust']:['rust','ts'])){
-        const {result,...m}=sample(v,file,n+'-'+i+'-'+v);
-        if(expected===undefined)expected=result;
-        assert.deepEqual(result,expected,'database parity '+n+' '+v);
-        assert.ok(result.counts.some(c=>c.repeated>0));
-        assert.ok(result.evidence.length>0);
-        data.push({n,v,...m});
-      }
+      const expected=await expectedEvidence(pool,batches,n);
+      const run=spawnSync(binary,['evidence',file,'1'],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
+      assert.equal(run.status,0,run.error?.message??run.stderr);
+      const {result}=JSON.parse(run.stdout);
+      assert.deepEqual(result,expected,'complete evidence and state contract '+n);
+      data.push({trains:n,counts:result.counts,evidenceRows:result.evidence.length,stateRows:result.state.length});
       assert.equal(Number((await admin.query('SELECT count(*) FROM ingest.stop_evidence')).rows[0].count),0);
-      console.log('REAL SCHEMA PARITY OK '+n);
+      assert.equal(Number((await admin.query('SELECT count(*) FROM ingest.evidence_state')).rows[0].count),0);
+      console.log('EVIDENCE WRITER CONTRACT OK '+n);
     }
-    const lines=['# Native evidence writer — production PostgreSQL schema','','| Trains | Variant | CPU ms | Peak RSS MiB | Work ms |','|---:|---|---:|---:|---:|'];
-    for(const n of [12,120])for(const v of ['ts','rust']){
-      const xs=data.filter(x=>x.n===n&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];
-      lines.push('| '+[n,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');
-    }
-    const md=lines.join('\n')+'\n';
-    writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
-    if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
+    writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
     await replayBenchmark(pool,replayOps);
     await canonicalStopsBenchmark(pool);
     await closureBenchmark(pool);
   }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
-if(mode==='child'){
-  const f=JSON.parse(readFileSync(path,'utf8')),start=performance.now(),result=await runTs(f);
-  console.log(JSON.stringify({workMs:performance.now()-start,result}));
-}else await report();
+await report();
