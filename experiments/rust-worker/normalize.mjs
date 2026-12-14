@@ -38,8 +38,71 @@ function execute(v,path,repeats,tag){
   const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
   return {result,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
 }
+// Extended service days and the two independent anomaly thresholds used to
+// be asserted only by the retired TypeScript unit tests.
+function historicalDateContract(){
+  const dir=join(output,'historical-dates');
+  mkdirSync(dir,{recursive:true});
+  const day='2026-08-17',trip={tripId:'10T1',routeId:'10R1'};
+  const candidates=[{fixtureId:'historical',versionPosition:'active',...trip,
+    firstTimeSeconds:90000,serviceDates:[day],feedVersionId:'10',serviceId:'daily',
+    lineId:'1',branchId:'2',servicePatternId:'3',shapeId:'shape-1',
+    stops:[{stopSequence:1,stopId:'A',stationId:'100',arrivalSeconds:90000},
+      {stopSequence:2,stopId:'B',stationId:'101',arrivalSeconds:90600}]}];
+  const feeds=[];
+  const seconds=v=>Date.parse(v)/1000;
+  function add(kind,at,entity){
+    const file=feeds.length+'.pb',capturedAt=new Date(at).toISOString();
+    writeFileSync(join(dir,file),pb.FeedMessage.encode({
+      header:{gtfsRealtimeVersion:'2.0',timestamp:seconds(at)},entity:[entity]
+    }).finish());
+    feeds.push({file,kind,capturedAt});
+  }
+  const inferredAt='2026-08-17T22:59:30Z',arrival='2026-08-17T23:00:30Z';
+  add('trip_updates',inferredAt,{id:'tu-inferred',tripUpdate:{trip,timestamp:seconds(inferredAt),
+    stopTimeUpdate:[{stopSequence:1,stopId:'A',arrival:{time:seconds(arrival),delay:30}}]}});
+  add('vehicle_positions',arrival,{id:'vp-inferred',vehicle:{trip,vehicle:{id:'vehicle-inferred'},
+    timestamp:seconds(arrival),currentStatus:1,currentStopSequence:1,stopId:'A'}});
+  const scenarios=[
+    {at:'2026-08-17T03:00:00Z',arrival:'2026-08-18T05:00:00Z',delay:-64800,anomaly:true},
+    {at:inferredAt,arrival,delay:30},
+    {at:inferredAt,arrival,delay:-86370},
+    {at:'2026-08-17T03:00:00Z',arrival:'2026-08-18T05:00:00Z',delay:21600},
+    {at:'2026-08-17T03:00:00Z',arrival:'2026-08-17T23:00:00Z',delay:-86400}
+  ];
+  for(const [i,s] of scenarios.entries())add('trip_updates',s.at,{id:'quality-'+i,tripUpdate:{
+    trip:{...trip,startDate:'20260817'},timestamp:seconds(s.at),
+    stopTimeUpdate:[{stopSequence:1,stopId:'A',arrival:{time:seconds(s.arrival),delay:s.delay}}]
+  }});
+  const path=join(dir,'fixture.json');
+  writeFileSync(path,JSON.stringify({candidates,feeds}));
+  const {result}=execute('rust',path,1,'historical-date-contract');
+  assert.equal(result.length,feeds.length);
+  const prediction=result[0].ok.operations.find(o=>o.kind==='stop_evidence');
+  assert.equal(prediction.serviceDate,day);assert.equal(prediction.startDateSource,'inferred');
+  assert.match(prediction.evidenceKey,/:2026-08-17:/);
+  const presence=result[1].ok.operations.find(o=>o.kind==='stop_evidence');
+  assert.equal(presence.classification,'observed_presence');
+  assert.equal(presence.serviceDate,day);assert.equal(presence.startDateSource,'inferred');
+  assert.equal(presence.arrivalTime,undefined);
+  assert.equal(result[1].ok.operations.find(o=>o.kind==='vehicle_state').serviceDate,day);
+  for(const [i,s] of scenarios.entries()){
+    const batch=result[i+2].ok;
+    assert.equal(batch.invalidCount,0);assert.equal(batch.matchedMadridCount,1);
+    assert.equal(batch.operations.filter(o=>o.kind==='stop_evidence').length,1);
+    const anomalies=batch.operations.filter(o=>o.kind==='quarantine');
+    assert.equal(anomalies.length,s.anomaly?1:0);
+    if(s.anomaly){
+      assert.equal(anomalies[0].reasonCode,'quality.arrival_time_far_future');
+      assert.deepEqual(anomalies[0].diagnosticFields,{arrivalLeadSeconds:93600,derivedDelaySeconds:21600,
+        providedDelaySeconds:-64800,discrepancySeconds:-86400});
+    }
+  }
+  console.log('EXTENDED SERVICE DATE AND ARRIVAL QUALITY CONTRACT OK');
+}
 function report(){
   mkdirSync(output,{recursive:true});const data=[];
+  historicalDateContract();
   for(const [n,repeats,edge] of [[12,1,true],[120,6,false],[1200,2,false]]){
     const path=fixture(join(output,'fixture-'+n),n,edge);
     for(let i=0;i<3;i++){

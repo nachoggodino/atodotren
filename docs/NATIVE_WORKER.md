@@ -1,6 +1,6 @@
 # Production Rust runtime
 
-Ingestion and automatic maintenance run in Rust in production on ARM64 since 2026-12-14. The initial revision was `1532147f80e2196e0b2d276d5d86ff80d0945c90`; maintenance was independently updated to `6987a292322d547ebc64d37d65d126297d8214da` for historical finalization. TypeScript is retained for Telegram, static import, migrations, manual repair and administration, and historical-schema fixtures. PostgreSQL remains the authority for analytics and verification. No change of schema or retention policy is implied by runtime releases.
+Ingestion and automatic maintenance run in Rust in production on ARM64 since 2026-12-14. The initial revision was `1532147f80e2196e0b2d276d5d86ff80d0945c90`; maintenance was independently updated to `6987a292322d547ebc64d37d65d126297d8214da` for historical finalization. TypeScript is retained for Telegram, static import, migrations, manual repair and administration, and historical-schema fixtures. The remaining Node administrative doctor inspects SQLite without creating, expiring or modifying the queue. GTFS realtime decoding, matching, normalization and persistence are exclusively native. PostgreSQL remains the authority for analytics and verification. No change of schema or retention policy is implied by runtime releases.
 
 ## Build and validate
 

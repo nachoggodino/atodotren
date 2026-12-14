@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,12 +9,15 @@ import test from 'node:test';
 
 import { migrateToLatest } from '@atodotren/db';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
-import { checksum } from '@atodotren/gtfs-realtime';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
 import { Client, Pool } from 'pg';
 import { connectLegacyEvidenceAdmin } from '../helpers/legacy-evidence-storage.js';
 
 import { createFixtureZip, createStoredZip } from '../helpers/zip.js';
+
+function checksum(parts: readonly (string | number | null)[]): string {
+  return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+}
 
 function requiredEnvironment(name: string): string {
   const value = process.env[name];
