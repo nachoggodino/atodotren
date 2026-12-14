@@ -26,7 +26,7 @@ For recovery of a historical day outside the ordinary window, stop continuous ma
 
 PR #40 is separate. Native archive capture remains disabled when ARCHIVE_SPOOL_PATH is unset. Its local child has bounded IPC and queue, cleared environment, durable staging/ready/quarantine and shared spool quota; it never receives R2 credentials. Do not activate capture/upload without independent archive integration, SSD validation, restore testing and approval. The uploader and Telegram archive monitor remain TypeScript.
 
-Manual repair, rebuild, administrative retention authorization/apply, static import and SQL migrations remain TypeScript. The old TypeScript daemon CLI rejects ingestion and maintenance unless an explicitly enabled local reference fixture is selected; it cannot start those commands against Neon. Do not remove these paths as obsolete runtime code. Review chrono/chrono-tz informational advisories separately with DST/service-date coverage. Do not force npm dependency downgrades.
+Manual repair, rebuild, administrative retention authorization/apply, static import and SQL migrations remain TypeScript. The TypeScript maintenance daemon has been removed. Only historical local ingestion fixtures can explicitly enable the TS ingest command; it cannot connect to Neon. Manual aggregate, finalize, canonical repair and retention commands remain TypeScript. Do not remove these paths as obsolete runtime code. Review chrono/chrono-tz informational advisories separately with DST/service-date coverage. Do not force npm dependency downgrades.
 
 ## Finalization diagnostics
 

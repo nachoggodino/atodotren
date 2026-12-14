@@ -14,16 +14,3 @@ services:
       timeout: 10s
       retries: 3
       start_period: 10s
-  maintenance:
-    image: atodotren-worker:milestone-5
-    entrypoint: ["node", "apps/worker/dist/cli.js"]
-    environment:
-      ATODOTREN_NATIVE_EXPERIMENT: "false"
-      ATODOTREN_NATIVE_PRODUCTION: "false"
-      ATODOTREN_TS_REFERENCE: "true"
-    healthcheck:
-      test: ["CMD", "node", "apps/worker/dist/cli.js", "doctor"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 10s

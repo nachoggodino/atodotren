@@ -2,7 +2,7 @@
 import { executeMilestone5Cli } from './m5-cli.js';
 
 const args = process.argv.slice(2);
-const referenceDaemon = args[0] === 'ingest' || args[0] === 'maintain';
+const referenceDaemon = args[0] === 'ingest';
 
 function isLocalReference(): boolean {
   if (process.env.ATODOTREN_TS_REFERENCE !== 'true') return false;
@@ -17,8 +17,8 @@ function isLocalReference(): boolean {
 
 // The TypeScript CLI retains administrative operations and local reference
 // fixtures. Never start the retired production daemons against Neon.
-if (referenceDaemon && !isLocalReference()) {
-  process.stderr.write('Ingestion and automatic maintenance run in Rust. TypeScript daemon commands require an explicitly enabled local reference fixture.\n');
+if (args[0] === 'maintain' || (referenceDaemon && !isLocalReference())) {
+  process.stderr.write('Ingestion and automatic maintenance run in Rust. Only historical ingestion fixtures may explicitly enable local TypeScript reference execution.\n');
   process.exitCode = 2;
 } else {
   void executeMilestone5Cli(args).then((code) => {
