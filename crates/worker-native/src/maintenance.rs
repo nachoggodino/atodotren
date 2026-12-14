@@ -109,23 +109,39 @@ fn cycle(pg:&mut Client,cache:&mut Checkpoints,clock:impl Fn()->DateTime<Utc>,sc
  })}else{false};
  schedule.complete(&due,finalized,retained);
 }
+// Only the guarded local audit runner accepts a reduced session timeout.
+// This permits a real slow-statement regression without a 30s sleep in CI.
+fn connect_fixture(timeout:Option<u64>)->Result<Client>{
+ let mut pg=crate::evidence_writer::connect_local()?;
+ if let Some(ms)=timeout{pg.query_one("SELECT set_config('statement_timeout',$1,false)",&[&ms.to_string()])?;}
+ Ok(pg)
+}
 pub fn run(f:&Value)->Result<Value>{
  let mut schedule=settings(f)?;
+ let timeout=if f["statementTimeoutMs"].is_null(){None}else{
+  Some(f["statementTimeoutMs"].as_u64().filter(|ms|(1..=30000).contains(ms)).ok_or("invalid audit statement timeout")?)
+ };
  let instants=f["instants"].as_array().ok_or("instants")?;
  if instants.is_empty()||instants.len()>1000{return Err("invalid cycle count".into())}
  let stop=shutdown::install()?;
- let mut pg=Some(crate::evidence_writer::connect_local()?);let mut cache=Checkpoints::default();
+ let mut pg=Some(connect_fixture(timeout)?);let mut cache=Checkpoints::default();
  let mut report=json!({"cyclesAttempted":0,"operationFailures":0,"finalizationAttempts":0,"stoppedBySignal":false});
  let mut events=vec![];
  for instant in instants{
   if shutdown::requested(&stop){break}
   if pg.as_ref().is_some_and(Client::is_closed){pg=None;}
-  if pg.is_none(){pg=crate::evidence_writer::connect_local().ok();}
+  if pg.is_none(){pg=connect_fixture(timeout).ok();}
   if let Some(db)=pg.as_mut(){let now=parse(instant)?;cycle(db,&mut cache,||now,&mut schedule,&mut report,&mut events,&stop);}
   else{report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);events.push(json!({"kind":"connect","success":false}));}
  }
  report["stoppedBySignal"]=json!(shutdown::requested(&stop));
- Ok(json!({"report":report,"events":events}))
+ let mut result=json!({"report":report,"events":events});
+ if timeout.is_some(){
+  let client=pg.as_mut().ok_or("audit database connection lost")?;
+  let row=client.query_one("SELECT setting::bigint FROM pg_settings WHERE name='statement_timeout'",&[])?;
+  result["statementTimeoutMs"]=json!(row.get::<_,i64>(0));
+ }
+ Ok(result)
 }
 #[cfg(test)]
 mod tests{

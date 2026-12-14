@@ -124,28 +124,37 @@ async function main(){
   assert.notEqual(restricted,timetable);
   await admin.query(restricted);
   try{
-   await admin.query("CREATE FUNCTION operations.audit_finalization_failure() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN RAISE EXCEPTION 'fixture-sensitive-message' USING ERRCODE = '57014'; END; $audit$");
+   await admin.query("CREATE FUNCTION operations.audit_finalization_failure() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN IF (SELECT setting::int FROM pg_settings WHERE name='statement_timeout') <> 120000 THEN RAISE EXCEPTION 'unexpected scoped timeout'; END IF; RAISE EXCEPTION 'fixture-sensitive-message' USING ERRCODE = '57014'; END; $audit$");
    await admin.query("CREATE TRIGGER audit_finalization_failure BEFORE INSERT ON operations.expected_service_day FOR EACH ROW EXECUTE FUNCTION operations.audit_finalization_failure()");
    try{
-    const failed=sample({instants:[nextMorning.toISOString()],pilotRetention:false},'finalize-failed','maintenance').result;
+    const failed=sample({instants:[nextMorning.toISOString()],pilotRetention:false,statementTimeoutMs:5000},'finalize-failed','maintenance').result;
+    assert.equal(failed.statementTimeoutMs,5000,'rollback restores session timeout');
     const event=failed.events.find(e=>e.kind==='finalize');
     assert.equal(failed.report.finalizationAttempts,1);assert.equal(failed.report.operationFailures,1);
     assert.equal(event.success,false);assert.equal(event.errorCount,1);
     const stage=event.diagnostics.find(e=>e.stage==='materialize-expected-service-day');
     assert.equal(stage.scope,day);assert.equal(stage.success,false);assert.equal(stage.sqlState,'57014');
+    assert.equal(stage.statementTimeoutMs,120000);
     assert.equal(event.diagnostics[0].stage,'select-service-days');
     assert.ok(!JSON.stringify(event).includes('fixture-sensitive-message'));
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM operations.expected_service_day WHERE service_date=$1::date',[day])).rows[0].n,0);
+    // The next real materialization exceeds the ordinary 5s statement
+    // budget. The trigger checks the effective PostgreSQL setting, and
+    // the same native connection must restore its original timeout.
+    await admin.query("CREATE OR REPLACE FUNCTION operations.audit_finalization_failure() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN IF (SELECT setting::int FROM pg_settings WHERE name='statement_timeout') <> 120000 THEN RAISE EXCEPTION 'unexpected scoped timeout'; END IF; PERFORM pg_sleep(5.5); RETURN NEW; END; $audit$");
+    const recovered=sample({instants:[nextMorning.toISOString()],pilotRetention:false,statementTimeoutMs:5000},'finalize-recovered','maintenance').result;
+    assert.equal(recovered.report.finalizationAttempts,1);assert.equal(recovered.report.operationFailures,0);
+    assert.equal(recovered.statementTimeoutMs,5000,'commit restores session timeout');
+    const recoveredEvent=recovered.events.find(e=>e.kind==='finalize');
+    assert.equal(recoveredEvent.success,true);
+    const slow=recoveredEvent.diagnostics.find(e=>e.stage==='materialize-expected-service-day');
+    assert.equal(slow.statementTimeoutMs,120000);assert.equal(slow.status,'materialized');assert.ok(slow.durationMs>5000);
+    assert.equal(recoveredEvent.diagnostics.find(e=>e.stage==='finalize-service-day').status,'verified');
+    console.log('AUTOMATIC FINALIZATION SCOPED TIMEOUT, FAILURE DIAGNOSTICS AND RECOVERY OK '+JSON.stringify({failed:stage,recovered:slow,restoredTimeoutMs:recovered.statementTimeoutMs}));
    }finally{
     await admin.query('DROP TRIGGER audit_finalization_failure ON operations.expected_service_day');
     await admin.query('DROP FUNCTION operations.audit_finalization_failure()');
    }
-   const recovered=sample({instants:[nextMorning.toISOString()],pilotRetention:false},'finalize-recovered','maintenance').result;
-   assert.equal(recovered.report.finalizationAttempts,1);assert.equal(recovered.report.operationFailures,0);
-   const event=recovered.events.find(e=>e.kind==='finalize');
-   assert.equal(event.success,true);
-   assert.equal(event.diagnostics.find(e=>e.stage==='finalize-service-day').status,'verified');
-   console.log('AUTOMATIC FINALIZATION FAILURE DIAGNOSTICS AND RECOVERY OK');
   }finally{await admin.query(timetable);}
   const final=sample([{kind:'finalize',serviceDate:day,now:nextMorning.toISOString(),limit:7}],'finalize');
 

@@ -24,8 +24,21 @@ fn day(opts:&Value,k:&str)->Result<Option<String>>{
  if parsed.to_string()!=s||(k=="month"&&!s.ends_with("-01")){return Err(format!("invalid {k}").into())}
  Ok(Some(s.to_owned()))
 }
-fn report(pg:&mut Client,sql:&str,args:&[&(dyn ToSql+Sync)])->Result<Value>{
+fn report(pg:&mut impl postgres::GenericClient,sql:&str,args:&[&(dyn ToSql+Sync)])->Result<Value>{
  Ok(serde_json::from_str(&pg.query_one(sql,args)?.get::<_,String>(0))?)
+}
+// The historical timetable materialization can take ~70s on production Neon.
+// Keep the larger limit local to one transaction and below the 3m stop grace.
+// PostgreSQL restores the session timeout on both commit and rollback.
+const MATERIALIZATION_TIMEOUT_MS:u32=120_000;
+fn materialize(pg:&mut Client,d:&str,algo:&str,now:&str,grace:i32)->Result<Value>{
+ let mut tx=pg.transaction()?;
+ tx.query_one("SELECT set_config('statement_timeout',$1,true)",&[&MATERIALIZATION_TIMEOUT_MS.to_string()])?;
+ let result=report(&mut tx,"SELECT operations.materialize_expected_service_day($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&grace]);
+ match result{
+  Ok(v)=>{tx.commit()?;Ok(v)},
+  Err(e)=>{tx.rollback()?;Err(e)}
+ }
 }
 fn selection(pg:&mut Client,explicit:Option<String>,sql:&str,args:&[&(dyn ToSql+Sync)])->Result<Vec<String>>{
  if let Some(d)=explicit{return Ok(vec![d])}
@@ -105,9 +118,14 @@ pub fn finalize_interruptible(pg:&mut Client,opts:&Value,stop:&std::sync::atomic
   Ok(dates)=>for d in dates{
    if crate::shutdown::requested(stop){break}
    let outcome=(||->Result<Value>{
-    stage_report(&mut trace,"materialize-expected-service-day",&d,||report(pg,"SELECT operations.materialize_expected_service_day($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&grace]))?;
+    let materialized=stage_report(&mut trace,"materialize-expected-service-day",&d,||materialize(pg,&d,algo,now,grace));
+    if let Some(item)=trace.last_mut(){item["statementTimeoutMs"]=json!(MATERIALIZATION_TIMEOUT_MS);}
+    materialized?;
+    if crate::shutdown::requested(stop){return Err("finalization interrupted".into())}
     stage_report(&mut trace,"recompute-daily",&d,||report(pg,"SELECT analytics.recompute_daily($1::text::date,$2)::text",&[&d,&algo]))?;
+    if crate::shutdown::requested(stop){return Err("finalization interrupted".into())}
     summaries.push(stage_report(&mut trace,"summarize-operations-date",&d,||report(pg,"SELECT operations.summarize_operations_date($1::text::date)::text",&[&d]))?);
+    if crate::shutdown::requested(stop){return Err("finalization interrupted".into())}
     stage_report(&mut trace,"finalize-service-day",&d,||report(pg,"SELECT operations.finalize_service_day($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&grace]))
    })();
    match outcome{Ok(r)=>{
