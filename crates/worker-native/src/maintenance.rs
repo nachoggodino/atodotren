@@ -1,5 +1,4 @@
-//! Finite maintenance runner for integration tests. No production connection
-//! is permitted by its entrypoint. The scheduler uses Madrid civil time.
+//! Native maintenance runtime and integration-test runner. The scheduler uses Madrid civil time.
 use crate::{analytics,canonicalize,closure,replay::Checkpoints,shutdown};
 use postgres::Client;
 use serde_json::{Value,json};
@@ -32,11 +31,32 @@ impl Schedule{
  }
 }
 fn attempt(kind:&str,report:&mut Value,events:&mut Vec<Value>,operation:impl FnOnce()->Result<Value>)->bool{
- let started=std::time::Instant::now();let result=operation();let ok=result.is_ok();
+ attempt_checked(kind,report,events,operation,|_|true)
+}
+fn attempt_checked(kind:&str,report:&mut Value,events:&mut Vec<Value>,operation:impl FnOnce()->Result<Value>,validate:impl FnOnce(&Value)->bool)->bool{
+ let started=std::time::Instant::now();let result=operation();
+ let ok=result.as_ref().is_ok_and(validate);
  if !ok{report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);}
  let mut counts=json!({});
- if let Ok(ref r)=result{for k in ["journeysCreated","journeysUpdated","journeysClosed","journeyStopsMaterialized","scopesAttempted","succeeded","noops","failed"]{if let Some(n)=r[k].as_u64(){counts[k]=json!(n);}}}
- events.push(json!({"kind":kind,"success":ok,"durationMs":started.elapsed().as_secs_f64()*1000.0,"counts":counts}));ok
+ let mut event=json!({"kind":kind,"success":ok,"durationMs":started.elapsed().as_secs_f64()*1000.0});
+ match &result{
+  Ok(r)=>{
+   for k in ["journeysCreated","journeysUpdated","journeysClosed","journeyStopsMaterialized","scopesAttempted","succeeded","noops","failed"]{if let Some(n)=r[k].as_u64(){counts[k]=json!(n);}}
+   if kind=="finalize"{
+    event["diagnostics"]=r["diagnostics"].clone();
+    event["errorCount"]=json!(r["errors"].as_array().map_or(0,Vec::len));
+   }
+  },
+  Err(e)=>{
+   event["errorClass"]=json!("operation_error");
+   if let Some(pg)=e.downcast_ref::<postgres::Error>(){
+    event["errorClass"]=json!("postgres_error");
+    if let Some(code)=pg.code(){event["sqlState"]=json!(code.code());}
+   }
+  }
+ }
+ event["counts"]=counts;
+ events.push(event);ok
 }
 fn errors_empty(v:&Value)->bool{
  v.as_object().is_some_and(|o|o.is_empty())||v.as_array().is_some_and(|a|a.is_empty())
@@ -79,10 +99,9 @@ fn cycle(pg:&mut Client,cache:&mut Checkpoints,clock:impl Fn()->DateTime<Utc>,sc
  let now=clock();let due=schedule.due(now);
  let finalized=if due.finalize{
   report["finalizationAttempts"]=json!(report["finalizationAttempts"].as_u64().unwrap()+1);
-  attempt("finalize",report,events,||{
-   let r=analytics::finalize_interruptible(pg,&json!({"limit":7,"now":now.to_rfc3339(),"retentionMode":"none"}),stop)?;
-   if !finalize_ok(&r){return Err("finalization incomplete".into())}Ok(r)
-  })
+  attempt_checked("finalize",report,events,||{
+   analytics::finalize_interruptible(pg,&json!({"limit":7,"now":now.to_rfc3339(),"retentionMode":"none"}),stop)
+  },finalize_ok)
  }else{false};
  if shutdown::requested(stop){return}
  let retained=if due.retain{attempt("pilot-retention",report,events,||{
@@ -90,23 +109,39 @@ fn cycle(pg:&mut Client,cache:&mut Checkpoints,clock:impl Fn()->DateTime<Utc>,sc
  })}else{false};
  schedule.complete(&due,finalized,retained);
 }
+// Only the guarded local audit runner accepts a reduced session timeout.
+// This permits a real slow-statement regression without a 30s sleep in CI.
+fn connect_fixture(timeout:Option<u64>)->Result<Client>{
+ let mut pg=crate::evidence_writer::connect_local()?;
+ if let Some(ms)=timeout{pg.query_one("SELECT set_config('statement_timeout',$1,false)",&[&ms.to_string()])?;}
+ Ok(pg)
+}
 pub fn run(f:&Value)->Result<Value>{
  let mut schedule=settings(f)?;
+ let timeout=if f["statementTimeoutMs"].is_null(){None}else{
+  Some(f["statementTimeoutMs"].as_u64().filter(|ms|(1..=30000).contains(ms)).ok_or("invalid audit statement timeout")?)
+ };
  let instants=f["instants"].as_array().ok_or("instants")?;
  if instants.is_empty()||instants.len()>1000{return Err("invalid cycle count".into())}
  let stop=shutdown::install()?;
- let mut pg=Some(crate::evidence_writer::connect_local()?);let mut cache=Checkpoints::default();
+ let mut pg=Some(connect_fixture(timeout)?);let mut cache=Checkpoints::default();
  let mut report=json!({"cyclesAttempted":0,"operationFailures":0,"finalizationAttempts":0,"stoppedBySignal":false});
  let mut events=vec![];
  for instant in instants{
   if shutdown::requested(&stop){break}
   if pg.as_ref().is_some_and(Client::is_closed){pg=None;}
-  if pg.is_none(){pg=crate::evidence_writer::connect_local().ok();}
+  if pg.is_none(){pg=connect_fixture(timeout).ok();}
   if let Some(db)=pg.as_mut(){let now=parse(instant)?;cycle(db,&mut cache,||now,&mut schedule,&mut report,&mut events,&stop);}
   else{report["cyclesAttempted"]=json!(report["cyclesAttempted"].as_u64().unwrap()+1);report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);events.push(json!({"kind":"connect","success":false}));}
  }
  report["stoppedBySignal"]=json!(shutdown::requested(&stop));
- Ok(json!({"report":report,"events":events}))
+ let mut result=json!({"report":report,"events":events});
+ if timeout.is_some(){
+  let client=pg.as_mut().ok_or("audit database connection lost")?;
+  let row=client.query_one("SELECT setting::bigint FROM pg_settings WHERE name='statement_timeout'",&[])?;
+  result["statementTimeoutMs"]=json!(row.get::<_,i64>(0));
+ }
+ Ok(result)
 }
 #[cfg(test)]
 mod tests{
@@ -114,8 +149,7 @@ mod tests{
  #[test]fn bounds(){assert!(Schedule::new("06:30","04:30",true).is_err());assert!(minute("24:00").is_err());assert!(minute("4:30").is_err());}
 }
 
-// Continuous service candidate, intentionally guarded to the CI database until
-// the production deployment contract and the complete operational tests pass.
+// Continuous service with explicit audit/production profile guards.
 pub fn serve(once:bool,check_only:bool)->Result<Value>{
  let profile=crate::runtime_profile::Profile::from_env()?;
  let db=crate::db_connection::RuntimeDb::from_env("atodotren-maintenance-native")?;
