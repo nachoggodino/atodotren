@@ -8,7 +8,6 @@ on:
       - 'docker/worker-native/Dockerfile'
       - 'compose.native-candidate.yaml'
       - 'compose.yaml'
-      - 'compose.reference.yaml'
       - '.github/workflows/rust-worker-production-profile.yml'
   pull_request:
     branches: [main]
@@ -64,7 +63,7 @@ jobs:
           rm /tmp/native-lab-rejected.txt
           echo 'OFFLINE PRODUCTION PROFILE CONTRACT OK'
 
-      - name: Verify native default and isolation of the reference overlay
+      - name: Verify native defaults and exact image pin
         env:
           POSTGRES_DB: atodotren_audit
           POSTGRES_USER: postgres
@@ -76,36 +75,18 @@ jobs:
           export ATODOTREN_NATIVE_IMAGE="atodotren-native:candidate-$GITHUB_SHA"
           docker compose -f compose.yaml config --format json > /tmp/atodotren-base.json
           docker compose -f compose.yaml -f compose.native-candidate.yaml config --format json > /tmp/atodotren-native.json
-          docker compose -f compose.yaml -f compose.reference.yaml config --format json > /tmp/atodotren-reference.json
           python3 - <<'PY'
           import json, os
           a=json.load(open('/tmp/atodotren-base.json'))
           b=json.load(open('/tmp/atodotren-native.json'))
-          c=json.load(open('/tmp/atodotren-reference.json'))
           assert a==b, 'explicit image pin must preserve native defaults'
-          assert a.keys()==c.keys()
-          assert a['services'].keys()==c['services'].keys()
-          for k in a:
-              if k!='services': assert a[k]==c[k], k
-          for name, old in a['services'].items():
-              new=c['services'][name]
-              if name not in ('worker','maintenance'):
-                  assert new==old, name
-                  continue
-              assert old['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
-              assert old['entrypoint']==['/usr/local/bin/atodotren-native']
-              assert old['environment']['ATODOTREN_NATIVE_PRODUCTION']=='true'
-              assert old['environment']['ATODOTREN_NATIVE_EXPERIMENT']=='false'
-              if name=='maintenance':
-                  assert new==old, 'maintenance has no TypeScript reference daemon'
-                  continue
-              assert new['image']=='atodotren-worker:milestone-5'
-              assert new['entrypoint']==['node','apps/worker/dist/cli.js']
-              assert new['environment']['ATODOTREN_NATIVE_PRODUCTION']=='false'
-              assert new['environment']['ATODOTREN_TS_REFERENCE']=='true'
-              assert 'ATODOTREN_TS_REFERENCE' not in old['environment']
-              assert new['command']==old['command']
-              assert new.get('volumes')==old.get('volumes')
-          print('NATIVE DEFAULT / REFERENCE OVERLAY ISOLATION CONTRACT OK')
+          for name, command in [('worker','ingest'),('maintenance','maintain')]:
+              service=a['services'][name]
+              assert service['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
+              assert service['entrypoint']==['/usr/local/bin/atodotren-native']
+              assert service['command']==[command]
+              assert service['environment']['ATODOTREN_NATIVE_PRODUCTION']=='true'
+              assert service['environment']['ATODOTREN_NATIVE_EXPERIMENT']=='false'
+          print('NATIVE COMPOSE IMAGE CONTRACT OK')
           PY
-          rm /tmp/atodotren-base.json /tmp/atodotren-native.json /tmp/atodotren-reference.json
+          rm /tmp/atodotren-base.json /tmp/atodotren-native.json

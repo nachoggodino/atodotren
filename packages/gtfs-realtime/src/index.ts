@@ -7,4 +7,3 @@ export * from './persistence.js';
 export * from './spool.js';
 export * from './static-cache.js';
 export type * from './types.js';
-export * from './worker.js';

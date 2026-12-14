@@ -1,3 +1,4 @@
+import { seedLegacyHistory } from '../tests/helpers/legacy-history-fixture.mjs';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -8,7 +9,7 @@ import { Pool } from 'pg';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 import { DEFAULT_AGGREGATE_ALGORITHM_VERSION as algorithm } from '@atodotren/worker/analytics';
 import { auditHistoryStorage } from '../tests/helpers/history-storage.mjs';
-import { prepareDatabase, localAuditUrl, workerPool, importFixture, prepareFeeds, runAuditIngest,
+import { prepareDatabase, localAuditUrl, workerPool, importFixture, prepareFeeds,
   shiftDate, writeAuditReport, tripCount, stopsPerTrip, installFixtureClock } from '../tests/helpers/resource-audit-workload.mjs';
 
 // Fixed 30-day calendar month in the fixture's published timetable range.
@@ -166,7 +167,7 @@ try {
       statement_timeout:120000,options:'-c atodotren.audit_today='+date});
     const started=performance.now();
     try {
-      const ingest=await runAuditIngest({pool:daily,directory,label:'month-'+day,
+      const ingest=await seedLegacyHistory({pool:daily,directory,label:'month-'+day,
         workload:prepareFeeds({date,scenario:'running',trains:12,count:1})});
       const canonical=await canonicalizeJourneys({pool:daily,serviceDate:date,limit:100});
       assert.deepEqual(canonical.errors,{});

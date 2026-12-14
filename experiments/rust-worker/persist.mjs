@@ -6,8 +6,8 @@ import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { gunzipSync } from 'node:zlib';
-import { prepareDatabase,workerPool,importFixture,prepareFeeds,localAuditUrl } from '../../tests/helpers/resource-audit-workload.mjs';
-import { decodeFeed,normalizeFeed,loadStaticMatchIndex,persistBatch,checksum,OutageSpool,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
+import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
+import { decodeFeed,normalizeFeed,loadStaticMatchIndex,persistBatch,checksum ,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
 const output=resolve('rust-persist-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const [mode,path]=process.argv.slice(2);
 const snapshots={
@@ -112,8 +112,7 @@ async function verifyCommittedReplay(pool,date,dir){
   const workload=prepareFeeds({date,scenario:'running',trains:12,count:3});
   // Use recent capture times even when CI starts late in the UTC day.
   const env=await envelope(pool,'trip_updates',workload.feeds[0].trip_updates,date);
-  const spool=new OutageSpool(spoolPath,64*1024*1024);
-  try{assert.equal(spool.enqueue(env).stored,true);}finally{spool.close();}
+  enqueueNative(env);
   function drain(stopAfterCommit){
     writeFileSync(control,JSON.stringify({stopAfterCommit}));
     const r=spawnSync(binary,['committed-replay',control,'1',spoolPath],{encoding:'utf8',timeout:120000});
@@ -133,34 +132,25 @@ async function verifyCommittedReplay(pool,date,dir){
   const second=drain(false);
   assert.deepEqual(second,{replayed:1,pending:0,dropped:0});
   assert.deepEqual(await snapshot(),committed);
-  const third=new OutageSpool(spoolPath,64*1024*1024);
-  try{assert.equal(third.stats().pendingCount,0);}finally{third.close();}
+  assert.deepEqual(drain(false),{replayed:0,pending:0,dropped:0});
   console.log('ACTUAL COMMIT / ACK GAP PARITY OK');
-  // The actual TypeScript replay CLI must recover a native-written SQLite
-  // record, even when Rust committed the PostgreSQL transaction before dying.
+  // Fresh native processes must recover both committed and uncommitted SQLite entries.
   function enqueueNative(envelope){
     writeFileSync(control,JSON.stringify({maxBytes:64*1024*1024,maxBacklogMs:48*3600*1000,commands:[{op:'enqueue',envelope},{op:'stats'}]}));
     const r=spawnSync(binary,['spool',control,'1',spoolPath],{encoding:'utf8',timeout:120000});
     assert.equal(r.status,0,r.error?.message??r.stderr);
     const [queued,stats]=JSON.parse(r.stdout).result;
     assert.equal(queued.stored,true);assert.equal(stats.pendingCount,1);assert.equal(stats.droppedCount,0);
-    const check=new OutageSpool(spoolPath,64*1024*1024);
-    try{assert.equal(JSON.stringify(check.peek().envelope.batch.filteredEntities),JSON.stringify(envelope.batch.filteredEntities),'native spool must preserve TypeScript filtered-payload property order');}finally{check.close();}
+
   }
-  function replayTs(){
-    const env={PATH:process.env.PATH,TZ:'UTC',NODE_ENV:'test',LOG_LEVEL:'error',DATABASE_URL:localAuditUrl('TEST_WORKER_DATABASE_URL'),DATABASE_SSL_MODE:'disable',SQLITE_SPOOL_PATH:spoolPath,SQLITE_SPOOL_MAX_BYTES:String(64*1024*1024),SQLITE_SPOOL_MAX_BACKLOG_MS:String(48*3600*1000)};
-    const r=spawnSync(process.execPath,['apps/worker/dist/cli.js','replay'],{encoding:'utf8',timeout:120000,env});
-    assert.equal(r.status,0,r.error?.message??r.stderr);
-    const report=JSON.parse(r.stdout);assert.equal(report.command,'replay');assert.equal(report.replayed,1);
-    assert.equal(report.pending,0);assert.equal(report.spool.pendingCount,0);assert.equal(report.spool.droppedCount,0);
-  }
+  function replayNative(){assert.deepEqual(drain(false),{replayed:1,pending:0,dropped:0});}
   enqueueNative(await envelope(pool,'trip_updates',workload.feeds[1].trip_updates,date));
   assert.deepEqual(drain(true),{replayed:0,pending:1,dropped:0});
   const nativeCommitted=await snapshot();assert.equal(nativeCommitted.polls.length,2);
-  replayTs();assert.deepEqual(await snapshot(),nativeCommitted,'TS rollback replay must be idempotent after Rust commit');
-  // A not-yet-committed native record must also survive rollback to TS.
+  replayNative();assert.deepEqual(await snapshot(),nativeCommitted,'native replay must be idempotent after commit');
+  // A not-yet-committed native record must survive restart.
   enqueueNative(await envelope(pool,'trip_updates',workload.feeds[2].trip_updates,date));
-  replayTs();const recovered=await snapshot();assert.equal(recovered.polls.length,3);
+  replayNative();const recovered=await snapshot();assert.equal(recovered.polls.length,3);
   assert.ok(recovered.evidence.length>nativeCommitted.evidence.length);
   assert.deepEqual(drain(false),{replayed:0,pending:0,dropped:0});
   assert.deepEqual(await snapshot(),recovered);
@@ -175,9 +165,9 @@ async function verifyCommittedReplay(pool,date,dir){
     const after=await snapshot();
     assert.equal(after.polls.length,before.polls.length+1);
     assert.equal(after.payloads.length,before.payloads.length+1);
-    replayTs();assert.deepEqual(await snapshot(),after,kind+' rollback must not insert duplicate filtered payloads');
+    replayNative();assert.deepEqual(await snapshot(),after,kind+' replay must not insert duplicate filtered payloads');
   }
-  console.log('NATIVE SQLITE → TYPESCRIPT ROLLBACK WITH COMMITTED AND UNCOMMITTED RECORDS OK (ALL FEED TYPES)');
+  console.log('NATIVE SQLITE RESTART WITH COMMITTED AND UNCOMMITTED RECORDS OK (ALL FEED TYPES)');
 }
 async function report(){
   mkdirSync(output,{recursive:true});

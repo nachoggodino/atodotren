@@ -88,8 +88,7 @@ services:
     restart: "no"
 
   worker:
-    # The verified native image is required for live operation. Local reference
-    # tests explicitly opt into compose.reference.yaml instead.
+    # The verified native image is required for live operation.
     image: ${ATODOTREN_NATIVE_IMAGE:-atodotren-native:unconfigured}
     entrypoint: ["/usr/local/bin/atodotren-native"]
     command: ["ingest"]
@@ -148,8 +147,7 @@ services:
     restart: unless-stopped
 
   maintenance:
-    # The verified native image is required for live operation. Local reference
-    # tests explicitly opt into compose.reference.yaml instead.
+    # The verified native image is required for live operation.
     image: ${ATODOTREN_NATIVE_IMAGE:-atodotren-native:unconfigured}
     entrypoint: ["/usr/local/bin/atodotren-native"]
     command: ["maintain"]

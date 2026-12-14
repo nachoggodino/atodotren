@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { Client, Pool } from 'pg';
 import { migrateToLatest } from '@atodotren/db';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
-import { OutageSpool, runIngest, protobufTypes } from '@atodotren/gtfs-realtime';
+import { protobufTypes } from '@atodotren/gtfs-realtime';
 import { buildTransferFixture, cycles, cycleMs, endpoints, feedFor, tripCount, stopsPerTrip } from './database-transfer-workload.mjs';
 
 export const workloadVersion = 1;
@@ -110,44 +110,6 @@ export function prepareFeeds({ date, scenario, trains = 12, rotate = false, coun
       : feedFor(scenario, kind, start + cycle * cycleMs, date),
   ])));
   return { start, feeds, count, scenario, trains };
-}
-
-export async function runAuditIngest({ pool, directory, label, workload, onCycle = () => {}, onPoll = () => {} }) {
-  const { start, feeds, count, scenario, trains } = workload;
-  const spool = new OutageSpool(join(directory, label + '.sqlite'), 64 * 1024 * 1024);
-  let cycle = 0;
-  let polls = 0;
-  try {
-    const report = await runIngest({
-      pool, spool, cycles: count,
-      config: { endpoints, requestTimeoutMs: 10_000, maxResponseBytes: 32 * 1024 * 1024,
-        cycleIntervalMs: cycleMs, alertIntervalMs: 60_000, failureThreshold: 3,
-        matchingRateMinimum: 0.02, matchingRateRecoveryMinimum: 0.05, matchingRecoveryThreshold: 3,
-        malformedRateMaximum: 0.25, spoolWarningRatio: 0.75, staleAfterMs: 120_000 },
-      now: () => new Date(start + cycle * cycleMs),
-      sleep: async () => { onCycle(cycle); cycle += 1; },
-      fetchImplementation: async (url) => new globalThis.Response(feeds[cycle][new URL(String(url)).pathname.slice(1)], { status: 200 }),
-      onEvent: (event, fields) => {
-        if (event === 'ingest.poll') {
-          polls += 1;
-          assert.equal(fields.resultClass, 'success', label);
-          assert.equal(fields.postgres, true, label);
-          onPoll(fields);
-        }
-      },
-    });
-    onCycle(cycle);
-    assert.equal(report.successfulCycles, count, label);
-    assert.equal(report.postgresPersistedFeeds, count * 2 + Math.ceil(count / 2));
-    assert.equal(polls, report.postgresPersistedFeeds);
-    assert.equal(report.spooledFeeds, 0);
-    assert.equal(spool.stats().pendingCount, 0);
-    assert.equal(report.invalid, 0);
-    assert.equal(report.unmatched, 0);
-    assert.equal(report.matchedMadrid, scenario === 'running' ? count * 2 * trains : scenario === 'night-alerts' ? Math.ceil(count / 2) : 0);
-    if (scenario === 'running') assert.ok(report.evidenceInserted > 0);
-    return report;
-  } finally { spool.close(); }
 }
 
 export async function writeAuditReport(name, report, markdown) {
