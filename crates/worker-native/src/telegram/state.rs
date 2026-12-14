@@ -102,6 +102,12 @@ impl Store {
         let stmt=self.statement(sql)?;
         Ok(self.client.execute(&stmt,params)?)
     }
+    pub(super) fn report_rows(&mut self,sql:&'static str,params:&[&(dyn ToSql+Sync)])->Result<Vec<Value>>{
+        self.query(sql,params)?.into_iter().map(|r|{
+            let text:String=r.try_get(0)?;
+            Ok(serde_json::from_str(&text)?)
+        }).collect()
+    }
     pub fn acquire_lock(&mut self)->Result<bool>{
         if self.owns_lock{return Ok(true);}
         self.owns_lock=self.client.query_one(LOCK,&[])?.try_get(0)?;
@@ -166,7 +172,7 @@ impl Store {
         Ok(serde_json::from_str(&raw)?)
     }
 }
-fn connect_local()->Result<Store>{
+pub(super) fn connect_local()->Result<Store>{
     let url=std::env::var("TEST_TELEGRAM_DATABASE_URL").map_err(|_|"missing disposable Telegram database")?;
     let mut cfg:Config=url.parse().map_err(|_|"invalid disposable Telegram database")?;
     if cfg.get_dbname()!=Some("atodotren_audit")||cfg.get_user()!=Some("atodotren_telegram")||

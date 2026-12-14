@@ -1,6 +1,8 @@
 mod transport;
 mod policy;
 pub mod state;
+mod report_core;
+pub mod report;
 use serde_json::{Value,json};
 use transport::{BotApi,Failure};
 

@@ -32,6 +32,7 @@ pub fn run(a:&[String]) -> Result<(),Box<dyn std::error::Error>> {
         "committed-replay"=>{assert_eq!(repeat,1);result=committed_replay::run(&fixture,std::path::Path::new(&a[4]))?;},
         "db-tls"=>{assert_eq!(repeat,1);result=db_connection::run(&fixture)?;},
         "telegram-transport"=>{assert_eq!(repeat,1);result=crate::telegram::run(&fixture)?;},
+        "telegram-report"=>{assert_eq!(repeat,1);result=crate::telegram::report::run(&fixture)?;},
         "telegram-state"=>{assert_eq!(repeat,1);result=crate::telegram::state::run(&fixture)?;},
         "telegram-policy"=>{assert_eq!(repeat,1);result=crate::telegram::run_policy(&fixture)?;},
         "smtp"=>{assert_eq!(repeat,1);result=smtp::run(&fixture)?;},
