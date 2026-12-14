@@ -58,9 +58,9 @@ jobs:
           if ARCHIVE_SPOOL_PATH=/archive ARCHIVE_SPOOL_MAX_BYTES=1 bin config-check ingest; then exit 1; fi
           if ARCHIVE_SPOOL_PATH=/archive ARCHIVE_SPOOL_MIN_FREE_BYTES=-1 bin config-check ingest; then exit 1; fi
           if bin archive-producer; then exit 1; fi
-          if bin worker-core /unused-fixture 1 /unused-spool > /tmp/native-lab-rejected.txt 2>&1; then exit 1; fi
-          grep -F 'production candidate accepts only' /tmp/native-lab-rejected.txt
-          rm /tmp/native-lab-rejected.txt
+          if bin worker-core /unused-fixture 1 /unused-spool > /tmp/native-audit-rejected.txt 2>&1; then exit 1; fi
+          grep -F 'production runtime accepts only' /tmp/native-audit-rejected.txt
+          rm /tmp/native-audit-rejected.txt
           echo 'OFFLINE PRODUCTION PROFILE CONTRACT OK'
 
       - name: Verify native defaults and exact image pin
