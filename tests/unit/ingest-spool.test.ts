@@ -14,7 +14,7 @@ import {
   type StaticMatchIndex,
 } from '@atodotren/gtfs-realtime';
 
-import { activeTrip, encodeRealtime, previousTrip, realtimePoll, staticIndex } from '../helpers/realtime.js';
+import { activeTrip, encodeRealtime, previousTrip, realtimePoll } from '../helpers/realtime.js';
 
 void test('long-running static cache replaces candidates when active/previous identities change', () => {
   const initial: StaticMatchIndex = {
