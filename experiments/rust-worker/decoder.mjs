@@ -1,3 +1,4 @@
+import { contractDigest } from '../../tests/helpers/native-contract-digest.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
@@ -52,6 +53,7 @@ function report(){
       assert.deepEqual(result,expected,'decoder '+n+' '+v);
       data.push({n,repeats,v,...m});
     }
+    console.log('NATIVE_CONTRACT_REFERENCE '+JSON.stringify({contract:'decoder',size:n,sha256:contractDigest(expected)}));
     console.log('DECODER PARITY OK '+n);
   }
   const lines=['# Native GTFS decoder (three feed types)','','| Entities per running feed | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---:|---|---:|---:|---:|'];

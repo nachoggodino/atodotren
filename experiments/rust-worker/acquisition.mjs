@@ -4,22 +4,9 @@ import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
 import { resolve,join } from 'node:path';
-import { performance } from 'node:perf_hooks';
-import { acquireFeed } from '../../packages/gtfs-realtime/dist/acquisition.js';
 const output=resolve('rust-http-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
-async function ts(f){
- const out=[];
- for(const spec of f.requests){
-  const signal=spec.aborted?AbortSignal.abort():undefined;
-  try{
-   const r=await acquireFeed({kind:'trip_updates',url:spec.url,enabled:true},{timeoutMs:f.timeoutMs,maxResponseBytes:spec.maxBytes,signal,sleep:async()=>{}});
-   out.push({ok:true,status:r.status,attempts:r.attempts,responseBytes:r.responseBytes,body:[...r.body]});
-  }catch(e){out.push({ok:false,code:e.code,attempts:e.attempts,...(e.status===undefined?{}:{status:e.status})});}
- }
- return out;
-}
 async function sample(v,file,tag){
- const time=join(output,tag+'.time'),args=v==='rust'||v==='rust-attempts'?[binary,v==='rust-attempts'?'acquire-attempts':'acquire',file,'1']:[process.execPath,process.argv[1],'child',file];
+ const time=join(output,tag+'.time'),args=[binary,v==='rust-attempts'?'acquire-attempts':'acquire',file,'1'];
  const r=await new Promise((resolve,reject)=>{
   const child=spawn('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args]);
   const stdout=[],stderr=[];
@@ -52,23 +39,23 @@ async function report(){
   const requests=['/ok','/404','/503','/retry','/large-header','/large-stream','/gzip-large','/gzip','/timeout','/reset'].map(path=>({url:base+path,maxBytes:256}));
   // Normal throughput sample includes a reused HTTP client, not one client per poll.
   const throughput=Array.from({length:120},()=>({url:base+'/ok',maxBytes:256}));
+  const ok=attempts=>({ok:true,status:200,attempts,responseBytes:4,body:[1,2,3,4]});
+  const fail=(code,attempts,status)=>({ok:false,code,attempts,...(status===undefined?{}:{status})});
+  const edge=[ok(1),fail('http_4xx',1,404),fail('http_5xx',2,503),ok(2),
+   ...Array.from({length:3},()=>fail('response_too_large',1,200)),ok(1),fail('timeout',2),ok(2)];
   const data=[];
   for(const [name,reqs] of [['edge',requests],['throughput',throughput]]){
    const file=join(output,name+'.json');writeFileSync(file,JSON.stringify({timeoutMs:150,requests:reqs}));
-   let expected;
-   for(let i=0;i<3;i++)for(const v of (i%2===0?['ts','rust']:['rust','ts'])){
+   const expected=name==='edge'?edge:Array.from({length:reqs.length},()=>ok(1));
+   for(let i=0;i<3;i++){
     counts.clear();
-    const {result,...m}=await sample(v,file,name+'-'+i+'-'+v);
-    if(expected===undefined)expected=result;
-    assert.deepEqual(result,expected,name+' acquisition parity '+v);
-    if(name==='edge'){
-     assert.equal(result[1].code,'http_4xx');assert.equal(result[2].attempts,2);assert.equal(result[3].ok,true);
-     assert.equal(result[4].code,'response_too_large');assert.equal(result[5].code,'response_too_large');assert.equal(result[6].code,'response_too_large');
-     assert.deepEqual(result[7].body,[1,2,3,4]);assert.equal(result[8].code,'timeout');assert.equal(result[9].ok,true);
-    }
-    data.push({name,v,...m});
+    const {result,...m}=await sample('rust',file,name+'-'+i+'-rust');
+    assert.deepEqual(result,expected,name+' acquisition contract');
+    if(name==='throughput')assert.equal(counts.get('/ok'),reqs.length);
+    else for(const [index,request] of reqs.entries())assert.equal(counts.get(new URL(request.url).pathname),expected[index].attempts);
+    data.push({name,v:'rust',...m});
    }
-   console.log('HTTP ACQUISITION PARITY OK '+name);
+   console.log('HTTP ACQUISITION CONTRACT OK '+name);
   }
   // This is the native archive observation boundary. Every actual request,
   // including failed retries, is observed once without changing poll outcome.
@@ -82,7 +69,9 @@ async function report(){
    [[200,null,[1,2,3,4]]],[[null,'timeout',null],[null,'timeout',null]],
    [[null,'network_error',null],[200,null,[1,2,3,4]]]
   ];
+  assert.equal(observed.length,edge.length);
   for(const [i,row] of observed.entries()){
+   assert.deepEqual(row.outcome,edge[i]);
    assert.equal(row.attempts.length,row.outcome.attempts);
    assert.deepEqual(row.attempts.map(a=>[a.httpStatus,a.error,a.body]),expected[i]);
    assert.deepEqual(row.attempts.map(a=>a.attempt),Array.from({length:row.attempts.length},(_,n)=>n+1));
@@ -91,10 +80,8 @@ async function report(){
   }
   console.log('ARCHIVE HTTP ATTEMPT OBSERVATION OK: success, retry, error, decoded HTTP compression and exact body');
   const lines=['# Native HTTP acquisition (loopback fixture)','','| Scenario | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---|---|---:|---:|---:|'];
-  for(const name of ['edge','throughput'])for(const v of ['ts','rust']){const xs=data.filter(x=>x.name===name&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];lines.push('| '+[name,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');}
+  for(const name of ['edge','throughput'])for(const v of ['rust']){const xs=data.filter(x=>x.name===name&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];lines.push('| '+[name,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');}
   const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
-if(process.argv[2]==='child'){
- const f=JSON.parse(readFileSync(process.argv[3],'utf8')),start=performance.now(),result=await ts(f);console.log(JSON.stringify({workMs:performance.now()-start,result}));
-}else await report();
+await report();

@@ -1,3 +1,4 @@
+import { contractDigest } from '../../tests/helpers/native-contract-digest.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
@@ -50,6 +51,7 @@ function report(){
       if(expected===undefined)expected=result;
       assert.deepEqual(result,expected,'full matching '+n+' '+v);data.push({n,repeats,v,...m});
     }
+    console.log('NATIVE_CONTRACT_REFERENCE '+JSON.stringify({contract:'temporal',size:n,sha256:contractDigest(expected)}));
     console.log('TEMPORAL PARITY OK '+n);
   }
   const lines=['# Native temporal matching','','| Candidate trip IDs | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---:|---|---:|---:|---:|'];

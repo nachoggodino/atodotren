@@ -1,3 +1,4 @@
+import { contractDigest } from '../../tests/helpers/native-contract-digest.mjs';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -54,6 +55,7 @@ function report(){
       if(expected===undefined)expected=result;
       assert.deepEqual(result,v.endsWith('-stream')?expected.map(digest):expected,'normalized operations and checksums '+n+' '+v);data.push({n,repeats,v,...m});
     }
+    console.log('NATIVE_CONTRACT_REFERENCE '+JSON.stringify({contract:'normalize',size:n,sha256:contractDigest(expected),streamSha256:contractDigest(expected.map(digest))}));
     console.log('NORMALIZATION PARITY OK '+n);
   }
   const lines=['# Native decode + match + normalize','','Stream variants digest each completed feed and release it; all digests must match the full TS output. Both runtimes include digest cost.','','| Trains | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---:|---|---:|---:|---:|'];

@@ -1,4 +1,4 @@
-# Audit harness only; CI builds both runtimes, not the Raspberry Pi.
+# Audit harness only; CI builds the native binary and auxiliary fixture tools, not the Raspberry Pi.
 FROM node:24.24.0-bookworm-slim AS node
 FROM ubuntu:24.04
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
