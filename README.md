@@ -162,7 +162,7 @@ npm run web:test:e2e
 
 The existing worker/database commands remain documented in [`docs/FOUNDATION_OPERATIONS.md`](docs/FOUNDATION_OPERATIONS.md).
 
-Rust is the production runtime for ingestion and automatic maintenance since 2026-12-14. See [`crates/worker-native`](crates/worker-native) and the [operational runbook](docs/NATIVE_WORKER.md). The Telegram service is being migrated in PR #45; see the native runbook for measured results and service-only deployment. TypeScript remains for static import, administrative commands, the web application and selected administrative/integration fixtures. The native runtime owns realtime ingestion, spool writes and automatic maintenance. Native container packaging tests exercise native restarts. For production, use the direct Neon configuration and pinned image documented in the runbook.
+Rust is the production runtime for ingestion and automatic maintenance since 2026-12-14. See [`crates/worker-native`](crates/worker-native) and the [operational runbook](docs/NATIVE_WORKER.md). Telegram operations use the native runtime in Compose; see the native runbook for measured results and service-only deployment. TypeScript remains for static import, administrative commands, the web application and selected administrative/integration fixtures. The native runtime owns realtime ingestion, spool writes and automatic maintenance. Native container packaging tests exercise native restarts. For production, use the direct Neon configuration and pinned image documented in the runbook.
 
 ## Live behavior
 

@@ -6,7 +6,7 @@ Rust is the sole production runtime for realtime ingestion and automatic mainten
 
 Port telegram-ops only. Preserve authorized private-chat commands, callback TTL, durable delivery/checkpoint/incident semantics, digest scheduling in Europe/Madrid, least-privilege reporting role, bounded retry and resource monitoring. No live bot traffic, production changes, schema changes or activation of archive capture during CI. Use existing workflows; measure CPU, peak RSS/PSS and PostgreSQL wire/query budgets against the same fake workload. Start with transport and pure policies, then port durable state, reporting/formatting, resource sampling, scheduler/monitor and service lifecycle. Compare full concurrent daemon behavior and restart/outage recovery before cutover. Retire TypeScript implementation only after native acceptance; no permanent dual runtime.
 
-Integrated benchmark validated on both architectures: see [measured results](NATIVE_WORKER.md#telegram-benchmark). Native Compose/production acceptance and removal of Telegram-only TypeScript remain in scope. Manual administrative reporting stays TypeScript until its own migration.
+Integrated benchmark validated on both architectures: see [measured results](NATIVE_WORKER.md#telegram-benchmark). Native Compose/production acceptance passed and Telegram-only TypeScript is removed. Final cleanup CI and live Pi deployment acceptance remain. Manual administrative reporting stays TypeScript until its own migration.
 
 ## Deferred — separate future branches
 
