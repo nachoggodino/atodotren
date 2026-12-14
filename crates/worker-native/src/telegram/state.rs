@@ -172,6 +172,7 @@ impl Store {
         Ok(serde_json::from_str(&raw)?)
     }
 }
+#[cfg(not(feature="production-candidate"))]
 pub(super) fn connect_local()->Result<Store>{
     let url=std::env::var("TEST_TELEGRAM_DATABASE_URL").map_err(|_|"missing disposable Telegram database")?;
     let mut cfg:Config=url.parse().map_err(|_|"invalid disposable Telegram database")?;
@@ -185,6 +186,7 @@ pub(super) fn connect_local()->Result<Store>{
     client.batch_execute("SET statement_timeout='5s'")?;
     Store::new(client,"pilot-v1".into(),45,60_000)
 }
+#[cfg(not(feature="production-candidate"))]
 pub fn run(f:&Value)->Result<Value>{
     let mut state=connect_local()?;
     let mut out=Vec::new();

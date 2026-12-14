@@ -92,6 +92,7 @@ fn observe(store:&mut Store,api:&BotApi,chat:&str,key:&str,value:f64,active:bool
         "detail":format!("{title}. Current measured value: {value:.3}.")}));
     alert_once(store,api,chat,&format!("monitor:active:{key}:{opened}"),"monitor_active",&text,now)
 }
+#[cfg(not(feature="production-candidate"))]
 pub fn run(f:&Value)->Result<Value>{
     let mut store=super::state::connect_local()?;
     let api=BotApi::new(f["base"].as_str().ok_or("base")?,"fake-token",true).map_err(|_|"invalid local Telegram fixture")?;

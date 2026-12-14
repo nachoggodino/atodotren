@@ -106,6 +106,7 @@ pub fn digest_check(store:&mut Store,api:&BotApi,collector:&mut Collector,config
     }
     Ok(decision)
 }
+#[cfg(not(feature="production-candidate"))]
 pub fn run(f:&Value)->Result<Value>{
     let mut store=super::state::connect_local()?;
     let api=BotApi::new(f["base"].as_str().ok_or("base")?,"fake-token",true).map_err(|_|"invalid local Telegram fixture")?;

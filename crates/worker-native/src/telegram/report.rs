@@ -142,6 +142,7 @@ pub(super) fn pilot(store:&mut Store,now:DateTime<Utc>)->Result<Value>{
         "measuredDatabaseGrowthBytes":delta,"measuredGrowthHours":hours,"projectedVariableGrowth14DaysBytes":projection}));
     Ok(result)
 }
+#[cfg(not(feature="production-candidate"))]
 pub fn run(f:&Value)->Result<Value>{
     let mut store=super::state::connect_local()?;
     let now=DateTime::parse_from_rfc3339(f["now"].as_str().ok_or("now")?)?.with_timezone(&Utc);

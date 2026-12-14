@@ -106,6 +106,7 @@ pub fn callback(store:&mut Store,data:&str,now:DateTime<Utc>)->Result<Value>{
     if result.is_null(){html(format!("⚪ No aggregate data is available for that {}/date.",if line{"line"}else{"station"}))}
     else{formatted(result,true)}
 }
+#[cfg(not(feature="production-candidate"))]
 pub fn run(f:&Value)->Result<Value>{
     let mut store=super::state::connect_local()?;
     let now=DateTime::parse_from_rfc3339(f["now"].as_str().ok_or("now")?)?.with_timezone(&Utc);
