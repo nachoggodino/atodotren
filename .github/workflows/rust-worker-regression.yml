@@ -113,6 +113,9 @@ jobs:
       - name: Telegram report semantics
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh telegram-report
+      - name: Telegram daemon lifecycle
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tests/native-runtime/with-postgres.sh telegram-service
       - name: Static cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh static-index

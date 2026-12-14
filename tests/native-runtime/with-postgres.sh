@@ -2,10 +2,10 @@
 set -Eeuo pipefail
 
 # Always create a disposable database; never use inherited production URLs.
-suite="${1:?usage: with-postgres.sh analytics|canonicalize|evidence|persist|poll-loop|static-index|worker-core|runtime-package|telegram-state|telegram-report}"
+suite="${1:?usage: with-postgres.sh analytics|canonicalize|evidence|persist|poll-loop|static-index|worker-core|runtime-package|telegram-state|telegram-report|telegram-service}"
 shift
 case "$suite" in
-  analytics|canonicalize|evidence|persist|poll-loop|static-index|runtime-package|telegram-state|telegram-report) [[ "$#" == 0 ]] || exit 2 ;;
+  analytics|canonicalize|evidence|persist|poll-loop|static-index|runtime-package|telegram-state|telegram-report|telegram-service) [[ "$#" == 0 ]] || exit 2 ;;
   worker-core) [[ "$#" == 0 || ( "$#" == 2 && "$1" == real ) ]] || exit 2 ;;
   *) exit 2 ;;
 esac

@@ -5,7 +5,7 @@ use super::{commands,monitor,notifications,policy,report_core::{self,Result},res
 use crate::shutdown;
 use chrono::Utc;
 use serde_json::{json,Value};
-use std::{collections::BTreeMap,path::PathBuf,sync::{Arc,Mutex,atomic::{AtomicBool,Ordering}},thread,time::{Duration,Instant}};
+use std::{collections::BTreeMap,path::PathBuf,sync::{Mutex,atomic::{AtomicBool,Ordering}},thread,time::{Duration,Instant}};
 
 const DATABASE_RETRY_MS:u64=5000;
 const UNAVAILABLE_TEXT:&str="Reporting database unavailable. The bot is still polling; retry after PostgreSQL recovers.";
@@ -45,7 +45,7 @@ struct Config {
     thresholds:Value, notification:notifications::NotificationConfig,
     monitor:monitor::Config, health:PathBuf,
 }
-fn process(store:&mut Store,api:&BotApi,collector:&mut Collector,config:&Config,update:&Value,id:i64,fallback:&mut Fallback)->Result<Outcome>{
+fn process(store:&mut Store,api:&BotApi,collector:&Mutex<Collector>,config:&Config,update:&Value,id:i64,fallback:&mut Fallback)->Result<Outcome>{
     if !policy::authorized(update,&config.user,&config.chat){return Ok(Outcome::Handled);}
     if let Some((key,message_id))=fallback.sent.get(&id){
         // A send succeeded before its durable marker. Reconcile it before
@@ -74,7 +74,10 @@ fn process(store:&mut Store,api:&BotApi,collector:&mut Collector,config:&Config,
         commands::callback(store,callback["data"].as_str().unwrap_or(""),now)
     }else{
         match report_core::parse_command(update["message"]["text"].as_str().unwrap_or(""),now){
-            Ok(command)=>commands::execute(store,collector,&config.thresholds,&command,now),
+            Ok(command)=>{
+                let mut collector=collector.lock().map_err(|_|"resource collector lock poisoned")?;
+                commands::execute(store,&mut collector,&config.thresholds,&command,now)
+            },
             Err(error)=>Ok(json!({"text":format!("{error}\nUse /help for supported syntax.")})),
         }
     };
@@ -159,24 +162,25 @@ fn maintenance_loop(api:&BotApi,config:&Config,collector:&Mutex<Collector>,stop:
         shutdown::wait(config.maintenance_interval,stop);
     }
 }
-fn polling_loop(mut store:Store,api:&BotApi,config:&Config,collector:&Mutex<Collector>,stop:&AtomicBool,owned:&AtomicBool,max_polls:usize)->Result<Value>{
-    let mut offset=store.next_update_id()?;
+fn polling_loop(store:Store,api:&BotApi,config:&Config,collector:&Mutex<Collector>,stop:&AtomicBool,owned:&AtomicBool,max_polls:usize)->Result<Value>{
+    let mut session=Some(store);
+    let mut offset=session.as_mut().unwrap().next_update_id()?;
     let mut fallback=Fallback::default();
     let mut backoff=policy::PollBackoff::default();
     let(mut polls,mut handled,mut reconnects,mut failures)=(0,0,0,0);
-    let mut session_valid=true;
     while !shutdown::requested(stop)&&polls<max_polls{
-        if !session_valid{
+        if session.is_none(){
             // The previous session cannot own the lock anymore. Reconnect
             // before a new getUpdates call, never advance an uncommitted offset.
             match connect_locked(){
-                Ok(next)=>{store=next;offset=store.next_update_id()?;owned.store(true,Ordering::Release);session_valid=true;reconnects+=1;},
+                Ok(mut next)=>{offset=next.next_update_id()?;session=Some(next);owned.store(true,Ordering::Release);reconnects+=1;},
                 Err(error) if error.to_string()=="another Telegram instance owns the advisory lock"=>return Err(error),
                 Err(_)=>{shutdown::wait(config.database_retry,stop);continue;}
             }
         }
+        let store=session.as_mut().unwrap();
         if store.report_rows("SELECT '{\"ok\":1}'::text",&[]).is_err(){
-            owned.store(false,Ordering::Release);session_valid=false;continue;
+            owned.store(false,Ordering::Release);session=None;continue;
         }
         polls+=1;
         let updates=match api.get_updates(offset,config.poll_timeout){
@@ -187,10 +191,7 @@ fn polling_loop(mut store:Store,api:&BotApi,config:&Config,collector:&Mutex<Coll
         for update in updates.as_array().ok_or("invalid updates")?{
             if shutdown::requested(stop){break;}
             let Some(id)=update["update_id"].as_i64().filter(|n|*n>=offset&&*n<9_007_199_254_740_991)else{continue};
-            let outcome=match collector.lock(){
-                Ok(mut c)=>process(&mut store,api,&mut c,config,update,id,&mut fallback),
-                Err(_)=>return Err("resource collector lock poisoned".into())
-            };
+            let outcome=process(store,api,collector,config,update,id,&mut fallback);
             let outcome=match outcome{
                 Ok(value)=>value,
                 Err(error) if db_unavailable(error.as_ref())=>Outcome::Reconnect,
@@ -199,12 +200,12 @@ fn polling_loop(mut store:Store,api:&BotApi,config:&Config,collector:&Mutex<Coll
             match outcome{
                 Outcome::Handled=>{
                     if store.confirm_update(id).is_err(){
-                        owned.store(false,Ordering::Release);session_valid=false;break;
+                        owned.store(false,Ordering::Release);session=None;break;
                     }
                     fallback.clear(id);offset=offset.max(id+1);handled+=1;
                 },
                 Outcome::Retry(delay)=>{shutdown::wait(Duration::from_millis(delay),stop);break;},
-                Outcome::Reconnect=>{owned.store(false,Ordering::Release);session_valid=false;break;}
+                Outcome::Reconnect=>{owned.store(false,Ordering::Release);session=None;break;}
             }
         }
     }
@@ -230,7 +231,7 @@ pub fn run(f:&Value)->Result<Value>{
     api.register_commands(&config.chat).map_err(|e|e.name())?;
     health(&config.health);
     let stop=shutdown::install()?;
-    let owned=Arc::new(AtomicBool::new(true));
+    let owned=AtomicBool::new(true);
     let collector=Mutex::new(Collector::new("/nonexistent/telegram-fixture.sqlite".into(),None));
     let started=Instant::now();
     let result=thread::scope(|scope|{
