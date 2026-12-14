@@ -1,4 +1,5 @@
-# Apply LAST to the actual live Compose file set, only after cutover approval.
+# Explicit image pin for existing production installations. Apply after the
+# local Neon override; any service-specific image override comes last.
 services:
   worker:
     image: ${ATODOTREN_NATIVE_IMAGE:?Set the verified native candidate image}

@@ -1,13 +1,17 @@
-name: Experimental production configuration contract
+name: Native production configuration contract
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/**'
       - 'scripts/build-native-candidate.sh'
       - 'docker/worker-native/Dockerfile'
       - 'compose.native-candidate.yaml'
+      - 'compose.yaml'
+      - 'compose.reference.yaml'
       - '.github/workflows/rust-worker-production-profile.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -60,7 +64,7 @@ jobs:
           rm /tmp/native-lab-rejected.txt
           echo 'OFFLINE PRODUCTION PROFILE CONTRACT OK'
 
-      - name: Verify that Compose overlay changes only the two runtime services
+      - name: Verify native default and isolation of the reference overlay
         env:
           POSTGRES_DB: atodotren_audit
           POSTGRES_USER: postgres
@@ -72,29 +76,31 @@ jobs:
           export ATODOTREN_NATIVE_IMAGE="atodotren-native:candidate-$GITHUB_SHA"
           docker compose -f compose.yaml config --format json > /tmp/atodotren-base.json
           docker compose -f compose.yaml -f compose.native-candidate.yaml config --format json > /tmp/atodotren-native.json
+          docker compose -f compose.yaml -f compose.reference.yaml config --format json > /tmp/atodotren-reference.json
           python3 - <<'PY'
           import json, os
           a=json.load(open('/tmp/atodotren-base.json'))
           b=json.load(open('/tmp/atodotren-native.json'))
-          assert a.keys()==b.keys()
-          assert a['services'].keys()==b['services'].keys()
+          c=json.load(open('/tmp/atodotren-reference.json'))
+          assert a==b, 'explicit image pin must preserve native defaults'
+          assert a.keys()==c.keys()
+          assert a['services'].keys()==c['services'].keys()
           for k in a:
-              if k!='services': assert a[k]==b[k], k
+              if k!='services': assert a[k]==c[k], k
           for name, old in a['services'].items():
-              new=b['services'][name]
+              new=c['services'][name]
               if name not in ('worker','maintenance'):
                   assert new==old, name
                   continue
-              assert new['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
-              assert new['entrypoint']==['/usr/local/bin/atodotren-native']
+              assert old['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
+              assert old['entrypoint']==['/usr/local/bin/atodotren-native']
+              assert old['environment']['ATODOTREN_NATIVE_PRODUCTION']=='true'
+              assert old['environment']['ATODOTREN_NATIVE_EXPERIMENT']=='false'
+              assert new['image']=='atodotren-worker:milestone-5'
+              assert new['entrypoint']==['node','apps/worker/dist/cli.js']
+              assert new['environment']['ATODOTREN_NATIVE_PRODUCTION']=='false'
               assert new['command']==old['command']
-              for k in old:
-                  if k not in ('image','entrypoint','command','healthcheck','environment','stop_grace_period'):
-                      assert new[k]==old[k], (name,k)
-              for k,v in old['environment'].items():
-                  if k!='NODE_ENV': assert new['environment'][k]==v, (name,k)
-              assert new['environment']['ATODOTREN_NATIVE_PRODUCTION']=='true'
-              assert new['environment']['ATODOTREN_NATIVE_EXPERIMENT']=='false'
-          print('COMPOSE OVERLAY ISOLATION CONTRACT OK')
+              assert new.get('volumes')==old.get('volumes')
+          print('NATIVE DEFAULT / REFERENCE OVERLAY ISOLATION CONTRACT OK')
           PY
-          rm /tmp/atodotren-base.json /tmp/atodotren-native.json
+          rm /tmp/atodotren-base.json /tmp/atodotren-native.json /tmp/atodotren-reference.json

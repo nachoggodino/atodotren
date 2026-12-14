@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+# Historical TypeScript reference acceptance, not a production deployment.
+# Require an explicit acknowledgement before starting the local stack.
+[[ "${ATODOTREN_REFERENCE_ACCEPTANCE:-}" == true ]] || { echo 'Set ATODOTREN_REFERENCE_ACCEPTANCE=true for isolated reference acceptance only.' >&2; exit 2; }
+
 environment_file="${1:-.env}"
 hours="${ATODOTREN_ACCEPTANCE_HOURS:-48}"
 minimum_poll_ratio="${ATODOTREN_ACCEPTANCE_MIN_POLL_RATIO:-0.90}"
@@ -28,7 +32,7 @@ for ratio_setting in \
 done
 
 compose() {
-  docker compose --env-file "${environment_file}" "$@"
+  docker compose --file compose.yaml --file compose.reference.yaml --env-file "${environment_file}" "$@"
 }
 
 resolved_runtime="$(compose config --format json | node -e "
@@ -215,7 +219,7 @@ printf 'realtime_acceptance_gates %s\n' "${gates}"
 printf 'realtime_acceptance_spool_peak_bytes %s\n' "${spool_peak}"
 printf 'realtime_acceptance_resource_samples\n'
 cat "${metrics_file}"
-echo "The Compose stack remains running for inspection. Stop it with: docker compose --env-file ${environment_file} down"
+echo "The isolated reference Compose stack remains running for inspection. Stop it with: docker compose --file compose.yaml --file compose.reference.yaml --env-file ${environment_file} down"
 
 if [[ "$(node -e "console.log(JSON.parse(process.argv[1]).passed)" "${gates}")" != 'true' ]]; then
   echo 'Realtime acceptance gates failed; inspect realtime_acceptance_gates above.' >&2

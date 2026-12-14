@@ -24,7 +24,7 @@ export FAKE_FEED_SERVICE_DATE="$(TZ=Europe/Madrid date +%Y%m%d)"
 
 cleanup() {
   POSTGRES_PORT=0 docker compose --project-name "${project_name}" --env-file "${environment_file}" \
-    --file compose.yaml --file compose.smoke.yaml down \
+    --file compose.yaml --file compose.reference.yaml --file compose.smoke.yaml down \
     --volumes --remove-orphans >/dev/null 2>&1 || true
   rm -rf -- "${fixture_directory}"
 }
@@ -38,7 +38,7 @@ chmod 644 "${SMOKE_STATIC_FIXTURE}"
 
 compose() {
   POSTGRES_PORT=0 docker compose --project-name "${project_name}" --env-file "${environment_file}" \
-    --file compose.yaml --file compose.smoke.yaml "$@"
+    --file compose.yaml --file compose.reference.yaml --file compose.smoke.yaml "$@"
 }
 
 fake_telegram_count() {

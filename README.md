@@ -162,7 +162,7 @@ npm run web:test:e2e
 
 The existing worker/database commands remain documented in [`docs/FOUNDATION_OPERATIONS.md`](docs/FOUNDATION_OPERATIONS.md).
 
-Rust is the production runtime for ingestion and automatic maintenance since 2026-12-14. See [`crates/worker-native`](crates/worker-native) and the [operational runbook](docs/NATIVE_WORKER.md). TypeScript remains for Telegram, static import, administrative commands, the web application and reference tests. Historical TypeScript ingestion is not the production deployment target.
+Rust is the production runtime for ingestion and automatic maintenance since 2026-12-14. See [`crates/worker-native`](crates/worker-native) and the [operational runbook](docs/NATIVE_WORKER.md). TypeScript remains for Telegram, static import, administrative commands, the web application and reference tests. Historical TypeScript ingestion is not the production deployment target. Compose defaults to the native runtime; local reference tests explicitly select `compose.reference.yaml`. For production, use the direct Neon configuration and pinned image documented in the runbook.
 
 ## Live behavior
 
