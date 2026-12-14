@@ -103,10 +103,19 @@ impl RuntimeDb{
  }
  // Telegram uses its own least-privilege role and a five-second reporting
  // statement budget. The worker's configuration remains unchanged.
- pub fn telegram_from_env()->Result<Self>{
+ pub fn telegram_from_env(profile:crate::runtime_profile::Profile)->Result<Self>{
   let mut db=Self::from_env("atodotren-telegram")?;
   db.statement_ms=env_integer("DATABASE_STATEMENT_TIMEOUT_MS",5000,1,i32::MAX as u64)?.min(5000);
-  validate_neon_role(&db.config,&db.mode,"atodotren_telegram")?;
+  if profile.production(){
+   validate_neon_role(&db.config,&db.mode,"atodotren_telegram")?;
+  }else{
+   if cfg!(feature="production-candidate")||db.mode!="disable"||db.config.get_dbname()!=Some("atodotren_audit")||
+      db.config.get_user()!=Some("atodotren_telegram")||
+      !matches!(db.config.get_hosts(),[Host::Tcp(h)] if h=="127.0.0.1")||
+      db.config.get_hostaddrs().iter().any(|a|!a.is_loopback()){
+    return Err("Telegram audit requires local disposable reporting database".into())
+   }
+  }
   Ok(db)
  }
  pub fn connect(&self)->Result<Client>{

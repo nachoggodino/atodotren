@@ -44,7 +44,6 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
         if a.len()!=2{return Err("usage: doctor".into())}
         serde_json::to_writer(std::io::stdout().lock(),&doctor::serve()?)?;return Ok(());
     }
-    #[cfg(feature="production-candidate")]
     if matches!(a.get(1).map(String::as_str),Some("telegram-ops"))||matches!(a.as_slice(),[_,command,service] if (command=="healthcheck"||command=="config-check")&&service=="telegram"){
         let result=match a.as_slice(){
             [_,command] if command=="telegram-ops"=>telegram::service::start(),

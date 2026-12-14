@@ -111,7 +111,7 @@ jobs:
           a=json.load(open('/tmp/atodotren-base.json'))
           b=json.load(open('/tmp/atodotren-native.json'))
           assert a==b, 'explicit image pin must preserve native defaults'
-          for name, command in [('worker','ingest'),('maintenance','maintain')]:
+          for name, command in [('worker','ingest'),('maintenance','maintain'),('telegram-ops','telegram-ops')]:
               service=a['services'][name]
               assert service['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
               assert service['entrypoint']==['/usr/local/bin/atodotren-native']

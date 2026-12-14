@@ -271,14 +271,14 @@ fn serve(config:Config,api:BotApi,collector:Collector,max_polls:usize)->Result<V
 }
 
 
-// The production binary only permits the live service via an explicit
-// production profile. Audit fixture commands are never available in it.
-#[cfg(feature="production-candidate")]
-mod production {
+// Environment-driven CLI uses the same service in both profiles. The audit
+// binary is loopback-only and uses disposable credentials; the production
+// binary cannot use Telegram audit endpoints.
+mod cli {
     use super::*;
     use crate::{db_connection::{RuntimeDb,env_integer},runtime_profile::Profile};
     use std::env;
-    const HEALTH_PATH:&str="/tmp/atodotren-telegram-health.json";
+    const HEALTH_PATH:&str="/app/health/telegram.json";
     const TEST_TEXT:&str="Atodotren TEST notification · manual one-shot Telegram delivery check. No operational incident was created.";
     fn value(key:&str)->Option<String>{env::var(key).ok().map(|s|s.trim().to_owned()).filter(|s|!s.is_empty())}
     fn flag(key:&str)->Result<bool>{match value(key).as_deref(){None|Some("false")=>Ok(false),Some("true")=>Ok(true),_=>Err(format!("invalid {key}").into())}}
@@ -304,20 +304,22 @@ mod production {
         if n==0||n.unsigned_abs()>9_007_199_254_740_991||n.to_string()!=raw{return Err(format!("invalid {key}").into());}
         Ok(raw)
     }
-    fn profile()->Result<()>{
-        if !Profile::from_env()?.production(){return Err("Telegram requires the production profile".into());}
-        Ok(())
+    fn profile()->Result<Profile>{
+        let p=Profile::from_env()?;
+        if cfg!(feature="production-candidate")&&!p.production(){return Err("Telegram requires the production profile".into());}
+        Ok(p)
     }
-    fn delivery()->Result<(BotApi,String,String)>{
+    fn delivery(profile:Profile)->Result<(BotApi,String,String)>{
         let token=value("TELEGRAM_BOT_TOKEN").ok_or("TELEGRAM_BOT_TOKEN required")?;
         let user=id("TELEGRAM_ALLOWED_USER_ID")?;let chat=id("TELEGRAM_PRIVATE_CHAT_ID")?;
         let base=value("TELEGRAM_API_BASE_URL").unwrap_or_else(||"https://api.telegram.org".into());
-        let api=BotApi::new(&base,&token,false).map_err(|e|e.name())?;
+        if !profile.production()&&token!="ci-fake-token"{return Err("Telegram audit requires fixture token".into());}
+        let api=BotApi::new(&base,&token,!profile.production()).map_err(|e|e.name())?;
         Ok((api,user,chat))
     }
-    fn load()->Result<(Config,BotApi,Collector)>{
-        let (api,user,chat)=delivery()?;
-        let database=RuntimeDb::telegram_from_env()?;
+    fn load(profile:Profile)->Result<(Config,BotApi,Collector)>{
+        let (api,user,chat)=delivery(profile)?;
+        let database=RuntimeDb::telegram_from_env(profile)?;
         let version=value("TELEGRAM_REPORT_VERSION").unwrap_or_else(||"pilot-v1".into());
         if !(1..=40).contains(&version.len())||!version.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||matches!(b,b'_'|b'.'|b'-')){
             return Err("invalid TELEGRAM_REPORT_VERSION".into());
@@ -356,10 +358,10 @@ mod production {
         Ok((config,api,Collector::new("/spool/realtime.sqlite".into(),host)))
     }
     pub fn config_check()->Result<Value>{
-        profile()?;
+        let profile=profile()?;
         let enabled=flag("TELEGRAM_OPERATIONS_ENABLED")?;
         if !enabled{return Ok(json!({"ok":true,"service":"telegram","enabled":false}));}
-        let (c,_,_)=load()?;
+        let (c,_,_)=load(profile)?;
         Ok(json!({"ok":true,"service":"telegram","enabled":true,"pollTimeoutSeconds":c.poll_timeout,
             "reportVersion":c.version,"retentionDays":c.retention_days,"callbackTtlMs":c.callback_ttl_ms,"digestMinutes":[c.notification.ready,c.notification.target,c.notification.blocked]}))
     }
@@ -375,21 +377,20 @@ mod production {
         Ok(json!({"ok":true,"service":"telegram","ageMs":age,"maximumAgeMs":maximum}))
     }
     pub fn start()->Result<Value>{
-        profile()?;
+        let profile=profile()?;
         if !flag("TELEGRAM_OPERATIONS_ENABLED")?{
             let stop=shutdown::install()?;log("telegram.disabled");
             while !shutdown::requested(&stop){shutdown::wait(Duration::from_secs(60),&stop);}
             return Ok(json!({"service":"telegram","enabled":false}));
         }
-        let (config,api,collector)=load()?;
+        let (config,api,collector)=load(profile)?;
         serve(config,api,collector,usize::MAX)
     }
     pub fn test_notification()->Result<Value>{
-        profile()?;
-        let (api,_,chat)=delivery()?;
+        let profile=profile()?;
+        let (api,_,chat)=delivery(profile)?;
         api.send_message(&chat,TEST_TEXT,&json!({"disableNotification":false})).map_err(|e|e.name())?;
         Ok(json!({"ok":true,"service":"telegram","testNotification":true}))
     }
 }
-#[cfg(feature="production-candidate")]
-pub use production::{config_check,healthcheck,start,test_notification};
+pub use cli::{config_check,healthcheck,start,test_notification};
