@@ -68,10 +68,10 @@ async function notifications(admin,today){
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try{
     const base='http://127.0.0.1:'+server.address().port;
-    const run=async(name,actions)=>{
+    const run=async(name,actions,command='telegram-notifications')=>{
       const file=join(output,name+'.json');
       writeFileSync(file,JSON.stringify({base,actions}));
-      const {stdout}=await promisify(execFile)(binary,['telegram-notifications',file,'1'],{timeout:90000,maxBuffer:2*1024*1024});
+      const {stdout}=await promisify(execFile)(binary,[command,file,'1'],{timeout:90000,maxBuffer:2*1024*1024});
       return JSON.parse(stdout).result;
     };
     const digest=at=>({op:'digest',at});
@@ -99,6 +99,32 @@ async function notifications(admin,today){
       {delivery_type:'incident_active',attempt_count:1,delivered:true},
       {delivery_type:'incident_recovery',attempt_count:1,delivered:true}
     ]);
+    const tick=(minutes)=>new Date(Date.parse(at)+minutes*60000).toISOString();
+    const available=value=>({available:true,value});
+    const sample=(minutes,cpu,disk)=>({op:'sample',at:tick(minutes),sample:{
+      hostCpuRatio:available(cpu),hostDiskFreeRatio:available(disk)
+    }});
+    const check=async(name,actions)=>run(name,actions,'telegram-monitor');
+    assert.deepEqual(await check('monitor-before-duration',[sample(0,0.95,0.10),sample(14,0.95,0.10)]),[{ok:null},{ok:null}]);
+    assert.equal(messages.length,4,'no early CPU or warning-only disk alert');
+    assert.deepEqual(await check('monitor-after-restart',[sample(15,0.95,0.05),sample(16,0.95,0.05)]),[{ok:null},{ok:null}]);
+    assert.equal(messages.length,6);
+    assert.match(messages[4],/resource · cpu/);assert.match(messages[5],/resource · disk/);
+    // Missing measurement must not close an episode.
+    assert.deepEqual(await check('monitor-no-data',[{op:'sample',at:tick(17),sample:{}}]),[{ok:null}]);
+    assert.equal((await admin.query("SELECT count(*)::int AS n FROM operations.telegram_monitor_episode WHERE is_open")).rows[0].n,2);
+    assert.deepEqual(await check('monitor-recovery',[sample(18,0.1,0.5),sample(19,0.1,0.5)]),[{ok:null},{ok:null}]);
+    assert.equal(messages.length,8);assert.match(messages[6],/RECOVERED/);assert.match(messages[7],/RECOVERED/);
+    const pg=(minutes,available)=>({op:'postgres',at:tick(minutes),available});
+    assert.deepEqual(await check('monitor-postgres-outage',[pg(20,false),pg(21,false),pg(22,false),pg(23,false),pg(24,true),pg(25,true)]),
+      [{ok:false},{ok:false},{ok:false},{ok:false},{ok:true},{ok:true}]);
+    assert.equal(messages.length,10);assert.match(messages[8],/postgres · unavailable/);assert.match(messages[9],/RECOVERED/);
+    const monitorRows=(await admin.query("SELECT delivery_type,attempt_count,delivered_at IS NOT NULL AS delivered FROM operations.telegram_delivery WHERE delivery_type LIKE 'monitor_%' ORDER BY delivery_type")).rows;
+    assert.deepEqual(monitorRows,[
+      {delivery_type:'monitor_active',attempt_count:1,delivered:true},{delivery_type:'monitor_active',attempt_count:1,delivered:true},
+      {delivery_type:'monitor_recovery',attempt_count:1,delivered:true},{delivery_type:'monitor_recovery',attempt_count:1,delivered:true}
+    ]);
+    console.log('NATIVE TELEGRAM WATCHDOG CONTRACT OK: sustained pressure, warning vs critical, restart, unavailable sample, recovery and local PostgreSQL outage notice');
     console.log('NATIVE TELEGRAM NOTIFICATION CONTRACT OK: normal/provisional digests, restart deduplication, alert threshold, exclusive stale owner and recovery');
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
