@@ -7,7 +7,7 @@ import { URL } from 'node:url';
 import { cycleMs } from './database-transfer-workload.mjs';
 
 const run = promisify(execFile);
-const binary = resolve('crates/worker-native/target/release/atodotren-native');
+export const nativeAuditBinary = resolve('crates/worker-native/target/release/atodotren-native');
 const databases = new Set(['/atodotren_audit', '/atodotren_audit_retention', '/atodotren_transfer']);
 
 // Audit-only entry points with an explicit, fixed allowlist. No production
@@ -20,7 +20,7 @@ export async function nativeAudit(databaseUrl, directory, command, fixture, extr
   assert.ok(['worker-core-committed', 'maintenance', 'analytics', 'canonicalize'].includes(command));
   const file = join(directory, command + '.json');
   await writeFile(file, JSON.stringify(fixture));
-  const { stdout } = await run(binary, [command, file, '1', ...extra], {
+  const { stdout } = await run(nativeAuditBinary, [command, file, '1', ...extra], {
     env: { PATH: process.env.PATH, TZ: 'UTC', TEST_WORKER_DATABASE_URL: url.toString() },
     timeout: 240_000, maxBuffer: 128 * 1024 * 1024
   });

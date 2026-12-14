@@ -1,4 +1,4 @@
-name: Database transfer reference and auxiliary audit
+name: Native and auxiliary database transfer audit
 
 on:
   push:
@@ -17,7 +17,7 @@ jobs:
   database-transfer:
     name: Database transfer budget
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0

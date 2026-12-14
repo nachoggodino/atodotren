@@ -9,7 +9,7 @@ import { URL } from 'node:url';
 import { Pool } from 'pg';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 import { OutageSpool, runIngest } from '@atodotren/gtfs-realtime';
-import { finalizeAnalytics } from '@atodotren/worker/analytics';
+import { nativeAudit } from './native-history-fixture.mjs';
 import { ReportingService } from '@atodotren/worker/reporting-service';
 import { pilotReport, statusReport } from '@atodotren/worker/reporting-operations';
 import { ResourceCollector } from '@atodotren/worker/resources';
@@ -196,8 +196,9 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
     assert.deepEqual(closed.errors, {});
   } finally { await seed.end(); }
 
-  await measure('finalization', async (pool, sample) => {
-    const result = await finalizeAnalytics({ pool, serviceDate: previousDate, now: finalizeAt, limit: 7, retentionMode: 'none' });
+  await measure('finalization', async (_pool, sample, meteredUrl) => {
+    const {reports} = await nativeAudit(meteredUrl, directory, 'analytics', {operations: [{kind: 'finalize', serviceDate: previousDate, now: finalizeAt.toISOString(), limit: 7, retentionMode: 'none'}]});
+    const result = reports[0];
     sample('finalize-one-complete-service-day');
     assert.deepEqual(result.errors, []);
     assert.equal(result.serviceDays.length, 1);

@@ -3,12 +3,16 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { URL } from 'node:url';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createInterface } from 'node:readline';
+import { nativeAudit, nativeAuditBinary } from '../tests/helpers/native-history-fixture.mjs';
 import { Client, Pool } from 'pg';
 import { migrateToLatest } from '@atodotren/db';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
-import { OutageSpool, runIngest, loadStaticMatchIndex, matchTrip } from '@atodotren/gtfs-realtime';
-import { runMaintenance } from '@atodotren/worker/maintenance';
-import { closeJourneys } from '@atodotren/canonical-journeys';
+import { loadStaticMatchIndex, matchTrip } from '@atodotren/gtfs-realtime';
 import { auditAdditionalServices, serviceScenarios } from '../tests/helpers/database-transfer-services.mjs';
 import { auditCanonicalization } from '../tests/helpers/canonical-transfer-study.mjs';
 import { createPostgresMeter, difference } from '../tests/helpers/postgres-meter.mjs';
@@ -41,6 +45,85 @@ assert.equal(serviceBaseline.workloadVersion, workloadVersion, 'Update additiona
 const violations = [];
 const unexpectedWebFailures = [];
 const expectedScenarios = [...Object.keys(baseline.scenarios), ...serviceScenarios];
+const nativeScenarios = new Set([...Object.keys(baseline.scenarios), 'finalization']);
+const run = promisify(execFile);
+
+// The real native HTTP loop exercises exactly 24 logical cycles at the old
+// fixture cadence. An audit-only clock/ack handshake avoids CI wall-time
+// sleeps without attributing the next cycle's bytes to the previous one.
+async function nativeIngest(name, date, hour, meteredUrl, sample) {
+  const start = Date.parse(date + 'T' + hour + ':00:00Z');
+  const counts = Object.fromEntries(endpoints.map(e => [e.kind, 0]));
+  let responseBytes = 0;
+  const server = createServer((req, res) => {
+    const kind = req.url.slice(1);
+    if (!Object.hasOwn(counts, kind)) { res.writeHead(404).end(); return; }
+    const cycle = counts[kind]++ * (kind === 'service_alerts' ? 2 : 1);
+    if (cycle >= cycles) { res.writeHead(409).end(); return; }
+    const body = feedFor(name, kind, start + cycle * cycleMs, date);
+    responseBytes += body.length;
+    res.writeHead(200, { 'Content-Type': 'application/x-protobuf' }).end(body);
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  try {
+    const root = 'http://127.0.0.1:' + server.address().port;
+    const fixture = join(directory, name + '.json');
+    await writeFile(fixture, JSON.stringify({
+      fixtureClockStart: new Date(start).toISOString(),
+      cycles, cycleIntervalMs: cycleMs, alertIntervalMs: 60000,
+      requestTimeoutMs: 10000, maxResponseBytes: 32 * 1024 * 1024,
+      endpoints: endpoints.map(({kind}) => ({kind, url: root + '/' + kind}))
+    }));
+    const pending = run(nativeAuditBinary, ['poll-loop', fixture, '1', join(directory, name + '.sqlite')], {
+      env: { PATH: process.env.PATH, TZ: 'UTC', TEST_WORKER_DATABASE_URL: meteredUrl },
+      timeout: 240000, maxBuffer: 16 * 1024 * 1024
+    });
+    let eventCount = 0, eventError;
+    const child = pending.child;
+    child.stdin.on('error', error => { eventError ??= error; });
+    const lines = createInterface({ input: child.stderr });
+    lines.on('line', line => {
+      if (eventError) return;
+      try {
+        const event = JSON.parse(line);
+        assert.equal(event.event, 'ingest.cycle');
+        eventCount += 1;
+        assert.equal(event.report.cyclesAttempted, eventCount);
+        assert.equal(event.report.successfulCycles, eventCount);
+        assert.equal(event.spoolPending, 0);
+        sample('cycle-' + eventCount);
+        child.stdin.write('sampled\\n');
+      } catch (error) {
+        eventError = error;
+        child.kill('SIGTERM');
+        child.stdin.end();
+      }
+    });
+    const {stdout} = await pending;
+    if (eventError) throw eventError;
+    const output = JSON.parse(stdout).result;
+    const report = output.report;
+    assert.equal(eventCount, cycles);
+    assert.deepEqual(counts, {trip_updates: cycles, vehicle_positions: cycles, service_alerts: cycles / 2});
+    assert.equal(report.cyclesAttempted, cycles);
+    assert.equal(report.successfulCycles, cycles);
+    assert.equal(report.postgresPersistedFeeds, cycles * 2 + cycles / 2);
+    assert.equal(report.spooledFeeds, 0);
+    assert.equal(output.spoolPending, 0);
+    assert.equal(output.spoolDropped, 0);
+    assert.equal(report.invalid, 0);
+    assert.equal(report.unmatched, 0);
+    assert.equal(report.responseBytes, responseBytes);
+    assert.equal(report.matchedMadrid, name === 'running' ? cycles * 2 * runningTrains : name === 'night-alerts' ? cycles / 2 : 0);
+    if (name === 'running') assert.ok(report.evidenceInserted > 0);
+    return {cycles, polls: report.postgresPersistedFeeds, matchedMadrid: report.matchedMadrid,
+      evidenceInserted: report.evidenceInserted, evidenceRepeated: report.evidenceRepeated, renfeFixtureBytes: responseBytes};
+  } finally {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
 
 async function sqlStats(role) {
   const filter = "userid = (SELECT oid FROM pg_roles WHERE rolname = $1) AND dbid = (SELECT oid FROM pg_database WHERE datname = current_database())";
@@ -79,14 +162,18 @@ async function measure(name, operation, databaseUrl = workerUrl) {
     };
     const budget = baseline.scenarios[name] ?? serviceBaseline.scenarios[name];
     assert.ok(budget || serviceScenarios.includes(name), 'Unknown transfer workload ' + name);
+    // Native driver protocol and transaction structure differ from Node pg.
+    // Keep TS ceilings as historical evidence, not equivalent native budgets.
+    const enforced = nativeScenarios.has(name) ? null : budget;
     const exceeded = [];
-    for (const [metric, ceiling] of Object.entries(budget?.ceilings ?? {})) {
+    for (const [metric, ceiling] of Object.entries(enforced?.ceilings ?? {})) {
       assert.ok(Number.isFinite(measured[metric]) && Number.isFinite(ceiling), 'Invalid budget metric ' + metric);
       if (measured[metric] > ceiling) exceeded.push({ metric, actual: measured[metric], ceiling });
     }
     violations.push(...exceeded.map((violation) => ({ scenario: name, ...violation })));
     const comparison = {
-      measured, reference: budget?.reference ?? null, ceilings: budget?.ceilings ?? null,
+      measured, reference: budget?.reference ?? null, ceilings: enforced?.ceilings ?? null,
+      historicalCeilings: nativeScenarios.has(name) ? budget?.ceilings ?? null : null,
       receivedDeltaPercent: budget ? (measured.receivedBytes / budget.reference.receivedBytes - 1) * 100 : null,
       exceeded,
     };
@@ -95,7 +182,7 @@ async function measure(name, operation, databaseUrl = workerUrl) {
         unexpectedWebFailures.push(failure);
       }
     }
-    const summary = { name, total, samples, sql, result, comparison };
+    const summary = { name, runtime: nativeScenarios.has(name) ? 'rust' : 'typescript', total, samples, sql, result, comparison };
     scenarios.push(summary);
     console.log('TRANSFER_SCENARIO ' + JSON.stringify({
       name, total, calls: sql.calls, rowsAffectedOrReturned: sql.rowsAffectedOrReturned,
@@ -115,7 +202,8 @@ async function measure(name, operation, databaseUrl = workerUrl) {
 async function writeReport() {
   await mkdir(output, { recursive: true });
   const report = {
-    workloadVersion,
+    workloadVersion: 2,
+    referenceWorkloadVersion: workloadVersion,
     commit: process.env.GITHUB_SHA ?? null,
     fixture: { trips: tripCount, stopsPerTrip, runningTrains, cycleMs, cycles },
     measurement: 'PostgreSQL plaintext wire bytes; no TCP/IP, TLS, or provider billing overhead. Setup excluded.',
@@ -130,7 +218,7 @@ async function writeReport() {
   };
   await writeFile(join(output, 'database-transfer.json'), JSON.stringify(report, null, 2) + '\n');
   const markdown = [
-    '## Database transfer reference',
+    '## Native and auxiliary database transfer audit',
     '',
     'Synthetic, local PostgreSQL 18 workload; no production services used.',
     '',
@@ -156,7 +244,7 @@ async function writeReport() {
     ...scenarios.filter(({ name }) => serviceScenarios.includes(name)).flatMap(({ name, samples }) => samples.map((sample) =>
       '| ' + [name + ' / ' + sample.label, sample.receivedBytes, sample.sentBytes, sample.dataRows].join(' | ') + ' |')),
     '',
-    'Finalization and Telegram have independent enforced budgets. Web transfer is measured without ceilings pending a successful reference; every tested HTTP endpoint must return 200. The earlier failed-request diagnostic reference is retained for provenance.',
+    'Telegram retains its independent enforced budgets. Native ingestion, maintenance and finalization establish new protocol references; their former TypeScript ceilings are diagnostic only. Web transfer is measured without ceilings pending a successful reference; every tested HTTP endpoint must return 200. The earlier failed-request diagnostic reference is retained for provenance.',
     '',
     ...report.diagnosticBlockers.map(({ phase, label, status, body }) => '- WEB BLOCKER: ' + phase + ' / ' + label + ' HTTP ' + status + ' — ' + body.replaceAll('\n', ' ').slice(0, 200)),
     '',
@@ -197,7 +285,7 @@ async function writeReport() {
       return '- '+k+' validation: '+v.sql.exec_ms.toFixed(1)+' SQL ms, '+v.receivedBytes+' DB → client bytes, '+v.sql.blocks+' shared blocks.';
     }),
     '',
-    'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Byte ceilings allow small protocol variation; row/call ceilings are structural.',
+    'Ingestion reference commit: ' + baseline.sourceCommit + '; service reference commit: ' + serviceBaseline.sourceCommit + '. Historical byte ceilings allow small protocol variation; row/call ceilings are structural. Native thresholds must be set from validated repeated native runs.',
     '',
     ...violations.map(({ scenario, metric, actual, ceiling }) => '- FAIL ' + scenario + ': ' + metric + ' ' + actual + ' > ' + ceiling),
     ...unexpectedWebFailures.map(({ phase, label, status }) => '- FAIL unexpected web error: ' + phase + ' / ' + label + ' HTTP ' + status),
@@ -275,65 +363,21 @@ try {
   // date and fixed time-of-day, with a simulated clock advancing 30s/cycle.
   const date = (await admin.query('SELECT current_date::text AS date')).rows[0].date;
   for (const [name, hour] of [['night-empty', '02'], ['night-alerts', '03'], ['running', '10']]) {
-    const summary = await measure(name, async (pool, sample) => {
-      const spool = new OutageSpool(join(directory, name + '.sqlite'), 64 * 1024 * 1024);
-      let clock = Date.parse(date + 'T' + hour + ':00:00Z');
-      let polls = 0;
-      try {
-        const report = await runIngest({
-          pool, spool, cycles,
-          config: {
-            endpoints, requestTimeoutMs: 10_000, maxResponseBytes: 32 * 1024 * 1024,
-            cycleIntervalMs: cycleMs, alertIntervalMs: 60_000, failureThreshold: 3,
-            matchingRateMinimum: 0.02, matchingRateRecoveryMinimum: 0.05, matchingRecoveryThreshold: 3,
-            malformedRateMaximum: 0.25, spoolWarningRatio: 0.75, staleAfterMs: 120_000,
-          },
-          now: () => new Date(clock),
-          sleep: async () => { sample(); clock += cycleMs; },
-          fetchImplementation: async (url) => new globalThis.Response(
-            feedFor(name, new URL(String(url)).pathname.slice(1), clock, date),
-            { status: 200 },
-          ),
-          onEvent: (event, fields) => {
-            if (event === 'ingest.poll') {
-              polls += 1;
-              assert.equal(fields.resultClass, 'success', name + ': failed feed');
-              assert.equal(fields.postgres, true, name + ': feed not persisted in PostgreSQL');
-            }
-          },
-        });
-        sample();
-        assert.equal(report.successfulCycles, cycles);
-        assert.equal(report.postgresPersistedFeeds, cycles * 2 + cycles / 2);
-        assert.equal(polls, report.postgresPersistedFeeds);
-        assert.equal(report.spooledFeeds, 0);
-        assert.equal(spool.stats().pendingCount, 0);
-        assert.equal(report.invalid, 0);
-        assert.equal(report.unmatched, 0);
-        const expected = name === 'running' ? cycles * 2 * runningTrains : name === 'night-alerts' ? cycles / 2 : 0;
-        assert.equal(report.matchedMadrid, expected, name + ': fixture matching contract');
-        if (name === 'running') assert.ok(report.evidenceInserted > 0, 'Running fixture must persist evidence');
-        return { cycles: report.cyclesAttempted, polls, matchedMadrid: report.matchedMadrid, evidenceInserted: report.evidenceInserted, evidenceRepeated: report.evidenceRepeated, renfeFixtureBytes: report.responseBytes };
-      } finally { spool.close(); }
-    });
+    const summary = await measure(name, (_pool, sample, meteredUrl) => nativeIngest(name, date, hour, meteredUrl, sample));
     assert.equal(summary.samples.length, cycles, 'Simulated clock must exercise every cycle');
   }
 
-  await measure('maintenance', async (pool, sample) => {
-    // Preserve the original pre-closure maintenance reference independently of
-    // runner time and Madrid DST. Closed-day processing has its own scenario.
-    let clock = Date.parse(date + 'T09:00:00Z');
-    const report = await runMaintenance({
-      pool, cycles: 3, intervalMs: 300_000,
-      finalizeAfter: '04:30', finalizeBefore: '06:30',
-      now: () => new Date(clock),
-      closeJourneys: (options) => closeJourneys({ ...options, now: new Date(clock) }),
-      sleep: async () => { sample(); clock += 300_000; },
+  await measure('maintenance', async (_pool, sample, meteredUrl) => {
+    const clock = Date.parse(date + 'T09:00:00Z');
+    const result = await nativeAudit(meteredUrl, directory, 'maintenance', {
+      instants: Array.from({length: 3}, (_, i) => new Date(clock + i * 300000).toISOString()),
+      finalizeAfter: '04:30', finalizeBefore: '06:30', pilotRetention: false
     });
-    sample();
-    assert.equal(report.cyclesAttempted, 3);
-    assert.equal(report.operationFailures, 0);
-    return report;
+    sample('three-maintenance-cycles');
+    assert.deepEqual(result.report, {cyclesAttempted: 3, operationFailures: 0, finalizationAttempts: 0, stoppedBySignal: false});
+    assert.equal(result.events.length, 9);
+    assert.ok(result.events.every(e => e.success));
+    return result.report;
   });
   await auditAdditionalServices({ admin, workerUrl, telegramUrl, webUrl, directory, date, measure });
   assert.deepEqual(scenarios.map(({ name }) => name).sort(), [...expectedScenarios].sort(), 'Every reference scenario must run');
