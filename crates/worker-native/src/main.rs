@@ -27,6 +27,8 @@ mod health;
 
 #[cfg(not(feature="production-candidate"))]
 mod audit;
+#[cfg(not(feature="production-candidate"))]
+mod telegram;
 mod archive_spool;
 mod archive_producer;
 
