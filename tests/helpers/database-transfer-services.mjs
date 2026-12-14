@@ -5,7 +5,6 @@ import { createRequire } from 'node:module';
 import { createConnection, createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { URL } from 'node:url';
 import { Pool } from 'pg';
 import { nativeAudit, seedNativeHistory } from './native-history-fixture.mjs';
 import { ReportingService } from '@atodotren/worker/reporting-service';

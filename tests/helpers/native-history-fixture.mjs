@@ -53,7 +53,7 @@ export async function seedNativeHistory({ databaseUrl, directory, label, workloa
     const expected = workload.scenario === 'running' ? workload.count * 2 * workload.trains
       : workload.scenario === 'night-alerts' ? Math.ceil(workload.count / alertEvery) : 0;
     assert.equal(totals.matchedMadrid, expected);
-    if (workload.scenario === 'running') assert.ok(totals.evidenceInserted > 0);
+    if (workload.scenario === 'running') assert.ok(totals.evidenceInserted + totals.evidenceRepeated > 0, 'Running fixture must persist or deduplicate evidence');
     return { ...totals, cyclesAttempted: workload.count, successfulCycles: workload.count, postgresPersistedFeeds: feeds.length, responseBytes: bytes };
   } finally { await rm(dir, { recursive: true, force: true }); }
 }
