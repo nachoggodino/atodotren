@@ -16,6 +16,7 @@ import {
 } from '@atodotren/db';
 import {
   createSmtpTransport,
+  OutageSpool,
   testNotificationChannels,
 } from '@atodotren/gtfs-realtime';
 import {

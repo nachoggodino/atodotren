@@ -6,7 +6,7 @@ on:
       - 'crates/worker-native/**'
       - 'docker/worker-native/Dockerfile'
       - 'experiments/rust-worker/runtime-package.mjs'
-      - 'experiments/rust-worker/poll-loop.sh'
+      - 'experiments/rust-worker/with-postgres.sh'
       - '.github/workflows/rust-worker-package.yml'
   pull_request:
     branches: [main]
@@ -53,7 +53,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Verify packaged native restart with disposable DB, persistent volume and local feeds
-        run: bash experiments/rust-worker/poll-loop.sh --package
+        run: bash experiments/rust-worker/with-postgres.sh runtime-package
       - name: Export verified runtime for isolated hardware audit
         run: |
           docker save atodotren-native:audit | gzip -1 > rust-package-report/native-runtime.tar.gz

@@ -58,6 +58,8 @@ jobs:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      NATIVE_REGRESSION_PREBUILT: 'true'
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -76,7 +78,7 @@ jobs:
         run: |
           npm ci
           npm run build
-          npm run lint
+          npm run test:compile
           cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Rust unit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -107,25 +109,25 @@ jobs:
         run: bash experiments/rust-worker/db-tls.sh
       - name: Static cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/static-index.sh
+        run: bash experiments/rust-worker/with-postgres.sh static-index
       - name: Evidence and closure
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/evidence.sh
+        run: bash experiments/rust-worker/with-postgres.sh evidence
       - name: Persisted polls
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/persist.sh
+        run: bash experiments/rust-worker/with-postgres.sh persist
       - name: Integrated worker
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/worker-core.sh
+        run: bash experiments/rust-worker/with-postgres.sh worker-core
       - name: HTTP polling loop
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/poll-loop.sh
+        run: bash experiments/rust-worker/with-postgres.sh poll-loop
       - name: Canonicalization
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/canonicalize.sh
+        run: bash experiments/rust-worker/with-postgres.sh canonicalize
       - name: Analytics and retention
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/analytics.sh
+        run: bash experiments/rust-worker/with-postgres.sh analytics
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
