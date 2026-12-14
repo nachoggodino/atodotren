@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawnSync,execFile } from 'node:child_process';
 import { mkdirSync,writeFileSync } from 'node:fs';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { Pool } from 'pg';
+import { createServer } from 'node:http';
+import { promisify } from 'node:util';
+import { Buffer } from 'node:buffer';
 import { ReportingService } from '@atodotren/worker/reporting-service';
 import { TelegramStateStore } from '@atodotren/worker/telegram-state';
 import { statusReport,incidentsReport,trainsReport,trainReport,pilotReport } from '@atodotren/worker/reporting-operations';
@@ -47,6 +50,57 @@ function compare(actual,expected,label){
     return;
   }
   assert.equal(actual,expected,label);
+}
+async function notifications(admin,today){
+  const messages=[];
+  let nextId=900;
+  const server=createServer(async(req,res)=>{
+    assert.equal(req.method,'POST');
+    assert.equal(req.url,'/botfake-token/sendMessage');
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const body=JSON.parse(Buffer.concat(chunks).toString());
+    assert.equal(body.chat_id,'202');assert.equal(body.parse_mode,'HTML');
+    assert.equal(body.disable_notification,false);assert.ok(body.text.length<=4000);
+    messages.push(body.text);
+    res.writeHead(200,{'content-type':'application/json'});
+    res.end(JSON.stringify({ok:true,result:{message_id:nextId++}}));
+  });
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  try{
+    const base='http://127.0.0.1:'+server.address().port;
+    const run=async(name,actions)=>{
+      const file=join(output,name+'.json');
+      writeFileSync(file,JSON.stringify({base,actions}));
+      const {stdout}=await promisify(execFile)(binary,['telegram-notifications',file,'1'],{timeout:90000,maxBuffer:2*1024*1024});
+      return JSON.parse(stdout).result;
+    };
+    const digest=at=>({op:'digest',at});
+    const incident=at=>({op:'incidents',at});
+    // 04:00 UTC is in the normal digest window in both Madrid offsets.
+    const before=today+'T01:00:00Z',normal=today+'T04:00:00Z';
+    assert.deepEqual(await run('normal-digest',[digest(before),digest(normal),digest(normal)]),
+      [{ok:'before-readiness'},{ok:'normal'},{ok:'normal'}]);
+    assert.equal(messages.length,1);assert.match(messages[0],/Daily operations digest/);
+    const tomorrow=shiftDate(today,1);
+    assert.deepEqual(await run('provisional-digest',[digest(tomorrow+'T07:00:00Z'),digest(tomorrow+'T07:00:00Z')]),
+      [{ok:'provisional'},{ok:'provisional'}]);
+    assert.equal(messages.length,2);assert.match(messages[1],/PROVISIONAL DIGEST/);
+    const at=new Date().toISOString();
+    await admin.query("INSERT INTO operations.notification_incident(incident_key,opened_at,last_observed_at,occurrence_count) VALUES ('spool.shedding',$1,$1,1),('ingest.stale',$1,$1,9),('ingest.repeated_failure',$1,$1,2) ON CONFLICT(incident_key) DO UPDATE SET opened_at=EXCLUDED.opened_at,last_observed_at=EXCLUDED.last_observed_at,occurrence_count=EXCLUDED.occurrence_count,is_open=true,recovered_at=NULL",[at]);
+    assert.deepEqual(await run('active-incidents',[incident(at),incident(at)]),[{ok:null},{ok:null}]);
+    assert.equal(messages.length,3);assert.match(messages[2],/ACTIVE INCIDENT/);assert.match(messages[2],/spool · shedding/);
+    await admin.query("UPDATE operations.notification_incident SET is_open=false,recovered_at=clock_timestamp(),last_observed_at=clock_timestamp() WHERE incident_key IN ('spool.shedding','ingest.stale','ingest.repeated_failure')");
+    assert.deepEqual(await run('recovered-incidents',[incident(at),incident(at)]),[{ok:null},{ok:null}]);
+    assert.equal(messages.length,4);assert.match(messages[3],/RECOVERED/);assert.match(messages[3],/spool · shedding/);
+    const {rows}=await admin.query("SELECT delivery_type,attempt_count,delivered_at IS NOT NULL AS delivered FROM operations.telegram_delivery ORDER BY delivery_type");
+    assert.deepEqual(rows,[
+      {delivery_type:'digest_normal',attempt_count:1,delivered:true},
+      {delivery_type:'digest_provisional',attempt_count:1,delivered:true},
+      {delivery_type:'incident_active',attempt_count:1,delivered:true},
+      {delivery_type:'incident_recovery',attempt_count:1,delivered:true}
+    ]);
+    console.log('NATIVE TELEGRAM NOTIFICATION CONTRACT OK: normal/provisional digests, restart deduplication, alert threshold, exclusive stale owner and recovery');
+  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
 async function report(){
   mkdirSync(output,{recursive:true});
@@ -186,6 +240,7 @@ async function report(){
     assert.equal(pilot.serviceDays,1);assert.equal(pilot.measuredDatabaseGrowthBytes,500000);
     assert.ok(pilot.projectedVariableGrowth14DaysBytes>0);
     writeFileSync(join(output,'reporting-report.json'),JSON.stringify({actions:actions.length,day:date,verified:true,metrics:daily.metrics,lookup:candidates.length},null,2));
+    await notifications(admin,today);
     console.log('NATIVE TELEGRAM REPORT CONTRACT OK: bounded parsing, real lookup, finalized and empty aggregates, operational views, train identity and pilot growth');
   }finally{await pool.end();await worker.end();await admin.end();await rm(directory,{recursive:true,force:true});}
 }
