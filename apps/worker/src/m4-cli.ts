@@ -42,9 +42,7 @@ already-authorized known partitions and requires the literal confirmation above.
 Acknowledging an incomplete outage day requires an explicit --service-date.
 `;
 
-export const milestone4RootUsage = rootUsage
-  .replace('Recompute dirty aggregate buckets (planned for a later milestone)', 'Recompute bounded dirty daily aggregate scopes')
-  .replace('Finalize eligible service days (planned for a later milestone)', 'Verify service days, seal months, and gate retention');
+export const milestone4RootUsage = rootUsage;
 
 export interface Milestone4Dependencies extends DispatcherDependencies {
   readonly aggregate?: typeof aggregateDirty;

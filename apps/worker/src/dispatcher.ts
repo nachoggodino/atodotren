@@ -52,11 +52,11 @@ Commands:
   canonicalize   Build or refresh bounded canonical journeys from retained evidence
   close-journeys Close journeys past scheduled end plus the configured grace
   repair-journeys  Explicitly rebuild closed journeys with a new version
-  aggregate       Recompute dirty aggregate buckets
-  finalize        Finalize eligible service days
+  aggregate       Recompute bounded dirty daily aggregate scopes
+  finalize        Verify service days, seal months, and gate retention
   doctor          Validate database contracts and the active Madrid static feed
   test-notifications  Explicitly test configured operational delivery channels
-  report          Emit operational reports
+  report          Emit bounded provider-neutral operational reports
 
 Global options:
   --help           Show this help
