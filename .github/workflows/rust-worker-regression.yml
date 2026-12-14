@@ -92,6 +92,9 @@ jobs:
       - name: HTTP acquisition
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node tests/native-runtime/acquisition.mjs
+      - name: Telegram transport contract and component resource comparison
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node tests/native-runtime/telegram-transport.mjs
       - name: SQLite spool
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node tests/native-runtime/spool.mjs
