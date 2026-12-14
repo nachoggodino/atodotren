@@ -7,4 +7,4 @@ RUN install -d -o 1000 -g 1000 /app/rust-soak-report
 WORKDIR /app
 ENV TZ=UTC
 USER 1000:1000
-ENTRYPOINT ["node","experiments/rust-worker/soak.mjs"]
+ENTRYPOINT ["node","tests/native-runtime/soak.mjs"]

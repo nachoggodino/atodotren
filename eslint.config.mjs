@@ -40,7 +40,7 @@ export default defineConfig(
   },
   {
     // Native-runtime harnesses execute in Node.js, never in the browser.
-    files: ['experiments/rust-worker/**/*.mjs'],
+    files: ['tests/native-runtime/**/*.mjs'],
     languageOptions: {
       globals: {
         AbortController: 'readonly',

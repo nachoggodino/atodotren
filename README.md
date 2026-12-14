@@ -11,7 +11,7 @@ The public interface is deliberately evidence-first: freshness, coverage, incomp
 - Frontend: implemented on `main` and still subject to browser/visual review, representative managed-database acceptance and production PWA verification. A green implementation CI does not by itself accept the public product.
 - Migrations `0001`–`0012` are immutable. Frontend public-read work begins with `0013`.
 
-The detailed historical worker/database operations guide that previously occupied this README is retained verbatim in [`docs/FOUNDATION_OPERATIONS.md`](docs/FOUNDATION_OPERATIONS.md). The current milestone plan is [`MVP_IMPLEMENTATION_PLAN.md`](MVP_IMPLEMENTATION_PLAN.md), and the frontend visual contract is [`DESIGN.md`](DESIGN.md).
+The detailed historical worker/database operations guide that previously occupied this README is retained in [`docs/FOUNDATION_OPERATIONS.md`](docs/FOUNDATION_OPERATIONS.md). The current milestone plan is [`MVP_IMPLEMENTATION_PLAN.md`](MVP_IMPLEMENTATION_PLAN.md), and the frontend visual contract is [`DESIGN.md`](DESIGN.md).
 
 ## Architecture
 
@@ -162,7 +162,7 @@ npm run web:test:e2e
 
 The existing worker/database commands remain documented in [`docs/FOUNDATION_OPERATIONS.md`](docs/FOUNDATION_OPERATIONS.md).
 
-Rust is the production runtime for ingestion and automatic maintenance since 2026-12-14. See [`crates/worker-native`](crates/worker-native) and the [operational runbook](docs/NATIVE_WORKER.md). TypeScript remains for Telegram, static import, administrative commands, the web application and selected administrative/integration fixtures. Both old TS daemons and their Compose overlay have been removed. Native container packaging tests exercise native restarts, not runtime rollback. For production, use the direct Neon configuration and pinned image documented in the runbook.
+Rust is the production runtime for ingestion and automatic maintenance since 2026-12-14. See [`crates/worker-native`](crates/worker-native) and the [operational runbook](docs/NATIVE_WORKER.md). TypeScript remains for Telegram, static import, administrative commands, the web application and selected administrative/integration fixtures. The native runtime owns realtime ingestion, spool writes and automatic maintenance. Native container packaging tests exercise native restarts. For production, use the direct Neon configuration and pinned image documented in the runbook.
 
 ## Live behavior
 

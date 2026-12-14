@@ -1,4 +1,4 @@
-//! Native port of evidence-writer.ts; preserves dedup order, raw batching and binary key functions.
+//! Evidence persistence: dedup order, raw batching and binary key functions.
 use postgres::{Client,GenericClient,NoTls,config::Host,types::ToSql};
 use serde_json::{Value,json};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;

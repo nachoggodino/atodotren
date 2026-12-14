@@ -108,7 +108,7 @@ run_builder typescript "$node_builder" bash -ec '
  cp package.json /payload/
  cp -a node_modules apps packages migrations /payload/
  cp -a tests/helpers tests/dist tests/fixtures /payload/tests/
- cp experiments/rust-worker/soak.mjs /payload/experiments/rust-worker/
+ cp tests/native-runtime/soak.mjs /payload/tests/native-runtime/
  cp crates/worker-native/target/release/atodotren-native /payload/crates/worker-native/target/release/
 '
 # The image runs with an arbitrary non-root host UID; make only the
@@ -116,12 +116,12 @@ run_builder typescript "$node_builder" bash -ec '
 chmod -R a+rX "$payload"
 # Image assembly contains no compilation. Reuse the same audit Dockerfile.
 image="atodotren-pi-audit:$commit"
-d build --label "org.opencontainers.image.revision=$commit" -t "$image" -f "$src/experiments/rust-worker/Dockerfile.pi-audit" "$work/context"
+d build --label "org.opencontainers.image.revision=$commit" -t "$image" -f "$src/tests/native-runtime/Dockerfile.pi-audit" "$work/context"
 cid=$(d create --name "$name-check" --network none --memory 256m --memory-swap 256m --cpus 0.5 --pids-limit 64 "$image" check)
 d start -a "$cid"
 [[ $(d inspect "$cid" --format '{{.State.ExitCode}} {{.State.OOMKilled}}') == '0 false' ]]
 d rm -v "$cid" >/dev/null;cid=""
-cp "$src/experiments/rust-worker/pi-audit.sh" "$src/docker/postgres/init/001-runtime-roles.sh" "$bundle/"
+cp "$src/tests/native-runtime/pi-audit.sh" "$src/docker/postgres/init/001-runtime-roles.sh" "$bundle/"
 # PostgreSQL init executes as its own UID. The private parent stays 0700;
 # only the disposable init file must be readable/executable inside the mount.
 chmod 0755 "$bundle/001-runtime-roles.sh"

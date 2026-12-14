@@ -2,7 +2,13 @@
 set -Eeuo pipefail
 
 # Always create a disposable database; never use inherited production URLs.
-mode="rust-soak"
+suite="${1:?usage: with-postgres.sh analytics|canonicalize|evidence|persist|poll-loop|static-index|worker-core|runtime-package}"
+shift
+case "$suite" in
+  analytics|canonicalize|evidence|persist|poll-loop|static-index|runtime-package) [[ "$#" == 0 ]] || exit 2 ;;
+  worker-core) [[ "$#" == 0 || ( "$#" == 2 && "$1" == real ) ]] || exit 2 ;;
+  *) exit 2 ;;
+esac
 container="atodotren-resource-audit-${BASHPID}"
 password='local-transfer-password'
 cleanup() {
@@ -41,6 +47,12 @@ export TEST_WORKER_DATABASE_URL="postgresql://atodotren_worker:$password@127.0.0
 export TEST_TELEGRAM_DATABASE_URL="postgresql://atodotren_telegram:$password@127.0.0.1:$port/atodotren_audit"
 export TEST_WEB_DATABASE_URL="postgresql://atodotren_web:$password@127.0.0.1:$port/atodotren_audit"
 export TZ=UTC
-npm run build --silent
-npm run test:compile --silent
-node experiments/rust-worker/soak.mjs audit "$1"
+if [[ "${NATIVE_REGRESSION_PREBUILT:-false}" == true ]]; then
+  test -x crates/worker-native/target/release/atodotren-native
+  test -f tests/dist/helpers/zip.js
+else
+  npm run build --silent
+  npm run test:compile --silent
+fi
+if [[ "$suite" == runtime-package ]]; then export ATODOTREN_RUNTIME_PACKAGE_CI=true; fi
+node "tests/native-runtime/$suite.mjs" "$@"

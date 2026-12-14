@@ -7,10 +7,10 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/rust-worker-real-feed.yml'
-      - 'experiments/rust-worker/worker-core.mjs'
-      - 'experiments/rust-worker/with-postgres.sh'
-      - 'experiments/rust-worker/capture-public-feeds.mjs'
-      - 'experiments/rust-worker/canonical-parity.mjs'
+      - 'tests/native-runtime/worker-core.mjs'
+      - 'tests/native-runtime/with-postgres.sh'
+      - 'tests/native-runtime/capture-public-feeds.mjs'
+      - 'tests/native-runtime/canonical-parity.mjs'
       - 'crates/worker-native/**'
 permissions:
   contents: read
@@ -29,17 +29,17 @@ jobs:
           cache: npm
       - name: Validate replay harness syntax before building or capturing feeds
         run: |
-          node --check experiments/rust-worker/worker-core.mjs
-          node --check experiments/rust-worker/capture-public-feeds.mjs
-          node --check experiments/rust-worker/canonical-parity.mjs
-          bash -n experiments/rust-worker/with-postgres.sh
+          node --check tests/native-runtime/worker-core.mjs
+          node --check tests/native-runtime/capture-public-feeds.mjs
+          node --check tests/native-runtime/canonical-parity.mjs
+          bash -n tests/native-runtime/with-postgres.sh
       - run: npm ci
       - run: npm run build --silent
       - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Capture the public timetable and three successive realtime samples
-        run: node experiments/rust-worker/capture-public-feeds.mjs "$RUNNER_TEMP/renfe-corpus"
+        run: node tests/native-runtime/capture-public-feeds.mjs "$RUNNER_TEMP/renfe-corpus"
       - name: Verify native persistence and canonicalization against the captured corpus
-        run: bash experiments/rust-worker/with-postgres.sh worker-core real "$RUNNER_TEMP/renfe-corpus"
+        run: bash tests/native-runtime/with-postgres.sh worker-core real "$RUNNER_TEMP/renfe-corpus"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

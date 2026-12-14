@@ -27,12 +27,12 @@ jobs:
           cp -a node_modules apps packages migrations pi-audit-context/payload/
           mkdir -p pi-audit-context/payload/tests
           cp -a tests/helpers tests/dist tests/fixtures pi-audit-context/payload/tests/
-          cp experiments/rust-worker/soak.mjs pi-audit-context/payload/experiments/rust-worker/
+          cp tests/native-runtime/soak.mjs pi-audit-context/payload/tests/native-runtime/
           cp crates/worker-native/target/release/atodotren-native pi-audit-context/payload/crates/worker-native/target/release/
-          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "atodotren-pi-audit:$GITHUB_SHA" -f experiments/rust-worker/Dockerfile.pi-audit pi-audit-context
+          docker build --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "atodotren-pi-audit:$GITHUB_SHA" -f tests/native-runtime/Dockerfile.pi-audit pi-audit-context
           docker run --rm --network none "atodotren-pi-audit:$GITHUB_SHA" check
           docker save "atodotren-pi-audit:$GITHUB_SHA" | gzip -1 > pi-audit-bundle/pi-audit.tar.gz
-          cp experiments/rust-worker/pi-audit.sh docker/postgres/init/001-runtime-roles.sh pi-audit-bundle/
+          cp tests/native-runtime/pi-audit.sh docker/postgres/init/001-runtime-roles.sh pi-audit-bundle/
           printf '%s\n' "$GITHUB_SHA" > pi-audit-bundle/candidate.txt
           (cd pi-audit-bundle && sha256sum pi-audit.tar.gz pi-audit.sh 001-runtime-roles.sh candidate.txt > pi-audit.sha256)
       - name: Run exact hardware bundle in isolated CI containers

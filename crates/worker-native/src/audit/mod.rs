@@ -1,4 +1,4 @@
-//! Differential and resource-audit CLI; not linked into the production executable.
+//! Isolated regression and resource-audit CLI; not linked into the production executable.
 use crate::{analytics,acquire,canonicalize,closure,committed_replay,db_connection,decoder,evidence_writer,incidents,maintenance,matching,normalizer,persist,poll_loop,replay,smtp,spool,static_index,stop_writer,worker_core};
 mod archive;
 

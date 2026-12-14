@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { nativeAudit } from './native-history-fixture.mjs';
 import { auditDatabaseUrl } from './resource-audit-workload.mjs';
-import { envelopes,checksum,evidenceRow,stateRow,payload,row,bytea } from '../../experiments/rust-worker/fixture-envelopes.mjs';
+import { envelopes,checksum,evidenceRow,stateRow,payload,row,bytea } from '../../tests/native-runtime/fixture-envelopes.mjs';
 
 // The historical schema and simulated-clock study need precisely one immutable
 // running snapshot per day. Insert those rows, not a second ingest runtime.

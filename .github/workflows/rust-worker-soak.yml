@@ -4,7 +4,7 @@ on:
     branches: [main]
     paths:
       - 'crates/worker-native/**'
-      - 'experiments/rust-worker/soak*'
+      - 'tests/native-runtime/soak*'
       - 'tests/helpers/**'
       - 'tests/fixtures/native-soak-baseline.json'
       - 'migrations/**'
@@ -59,13 +59,13 @@ jobs:
       - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Run native runtime against the frozen parity reference
         run: |
-          bash experiments/rust-worker/soak.sh rust
-          node experiments/rust-worker/soak.mjs report
+          bash tests/native-runtime/soak.sh rust
+          node tests/native-runtime/soak.mjs report
       - name: Measure native archive overhead and validate all original payloads
         if: matrix.runner == 'ubuntu-24.04-arm' && matrix.scenario == 'baseline'
         run: |
-          bash experiments/rust-worker/soak.sh rust-archive
-          SOAK_COMPARE_ARCHIVE=true node experiments/rust-worker/soak.mjs report
+          bash tests/native-runtime/soak.sh rust-archive
+          SOAK_COMPARE_ARCHIVE=true node tests/native-runtime/soak.mjs report
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

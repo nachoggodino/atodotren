@@ -57,6 +57,8 @@ cp crates/worker-native/target/release/atodotren-native "${fixture_directory}/na
 cp -a migrations "${fixture_directory}/native-image/"
 docker build -f docker/worker-native/Dockerfile -t "${ATODOTREN_NATIVE_IMAGE}" "${fixture_directory}/native-image"
 compose build migrate
+# This exact image is exercised below; verify the production image excludes the test server.
+docker run --rm --entrypoint sh atodotren-worker:milestone-5 -c 'test ! -e /app/tests/fixtures/fake-telegram-server.mjs'
 # A dynamically published Docker port can change when a stopped container
 # starts again. Keep the same loopback endpoint during the outage/recovery.
 export SMOKE_DB_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
