@@ -2,7 +2,12 @@
 set -Eeuo pipefail
 
 environment_file="${1:-example.env}"
-project_name="atodotren-smoke-$$"
+project_name="atodotren-smoke-${BASHPID}"
+export ATODOTREN_NATIVE_IMAGE="atodotren-native:smoke-${BASHPID}"
+# Never inherit live credentials or database name into this disposable stack.
+export POSTGRES_DB=atodotren_audit POSTGRES_USER=postgres
+export POSTGRES_PASSWORD=local-smoke-password ATODOTREN_WORKER_PASSWORD=local-smoke-password
+export ATODOTREN_TELEGRAM_PASSWORD=local-smoke-password ATODOTREN_WEB_PASSWORD=local-smoke-password
 
 if ! command -v docker >/dev/null 2>&1; then
   echo 'Docker is required for the Compose smoke test; the test was not run.' >&2
@@ -24,8 +29,9 @@ export FAKE_FEED_SERVICE_DATE="$(TZ=Europe/Madrid date +%Y%m%d)"
 
 cleanup() {
   POSTGRES_PORT=0 docker compose --project-name "${project_name}" --env-file "${environment_file}" \
-    --file compose.yaml --file compose.reference.yaml --file compose.smoke.yaml down \
+    --file compose.yaml --file compose.smoke.yaml down \
     --volumes --remove-orphans >/dev/null 2>&1 || true
+  docker image rm "${ATODOTREN_NATIVE_IMAGE}" >/dev/null 2>&1 || true
   rm -rf -- "${fixture_directory}"
 }
 trap cleanup EXIT
@@ -38,14 +44,23 @@ chmod 644 "${SMOKE_STATIC_FIXTURE}"
 
 compose() {
   POSTGRES_PORT=0 docker compose --project-name "${project_name}" --env-file "${environment_file}" \
-    --file compose.yaml --file compose.reference.yaml --file compose.smoke.yaml "$@"
+    --file compose.yaml --file compose.smoke.yaml "$@"
 }
 
 fake_telegram_count() {
   compose exec --no-TTY fake-telegram node -e "fetch('http://localhost:4020/state').then(r=>r.json()).then(s=>console.log(s.sentMessages.length))"
 }
 
-compose build worker migrate static-import telegram-ops
+cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
+mkdir -p "${fixture_directory}/native-image"
+cp crates/worker-native/target/release/atodotren-native "${fixture_directory}/native-image/"
+cp -a migrations "${fixture_directory}/native-image/"
+docker build -f docker/worker-native/Dockerfile -t "${ATODOTREN_NATIVE_IMAGE}" "${fixture_directory}/native-image"
+compose build migrate
+compose up --detach --wait postgres fake-feed
+export SMOKE_DB_PORT="$(compose port postgres 5432 | sed -E 's/.*:([0-9]+)$/\1/')"
+export SMOKE_FEED_PORT="$(compose port fake-feed 4010 | sed -E 's/.*:([0-9]+)$/\1/')"
+[[ "${SMOKE_DB_PORT}" =~ ^[0-9]+$ && "${SMOKE_FEED_PORT}" =~ ^[0-9]+$ ]]
 compose up --detach worker
 for service in role-bootstrap migrate static-import; do
   service_id="$(compose ps --all --quiet "${service}")"
@@ -55,6 +70,12 @@ for service in role-bootstrap migrate static-import; do
     exit 1
   fi
 done
+
+# The auxiliary Node image is only a read-only inspector of the persistent
+# SQLite file; the running Rust worker owns all spool writes.
+spool_pending_count() {
+  compose run --rm --no-deps --user 1000:1000 --entrypoint node spool-init --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('/spool/realtime.sqlite', { readOnly: true }); try { console.log(db.prepare('SELECT count(*) AS n FROM pending_operation').get().n); } finally { db.close(); }"
+}
 
 poll_count='0'
 for _attempt in {1..30}; do
@@ -71,7 +92,7 @@ fi
 compose stop postgres >/dev/null
 spool_pending='0'
 for _attempt in {1..30}; do
-  spool_pending="$(compose exec --no-TTY worker node --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('/spool/realtime.sqlite', { readOnly: true }); console.log(db.prepare('SELECT count(*) AS n FROM pending_operation').get().n);")"
+  spool_pending="$(spool_pending_count)"
   if [[ "${spool_pending}" -gt 0 ]]; then break; fi
   sleep 1
 done
@@ -84,7 +105,7 @@ fi
 compose start postgres >/dev/null
 compose up --detach --wait postgres >/dev/null
 for _attempt in {1..30}; do
-  spool_pending="$(compose exec --no-TTY worker node --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('/spool/realtime.sqlite', { readOnly: true }); console.log(db.prepare('SELECT count(*) AS n FROM pending_operation').get().n);")"
+  spool_pending="$(spool_pending_count)"
   if [[ "${spool_pending}" == '0' ]]; then break; fi
   sleep 1
 done
@@ -110,8 +131,11 @@ if ! grep -q '"result":"unchanged"' <<<"${repeat_report}"; then
   exit 1
 fi
 compose run --rm --no-deps worker doctor
-compose run --rm --no-deps worker aggregate --limit 1
-compose run --rm --no-deps worker finalize --limit 1 --retention
+maintenance_report="$(compose run --rm --no-deps maintenance maintain --once)"
+python3 -c 'import json,sys; r=json.loads(sys.argv[1]); assert r["cyclesAttempted"]==1 and r["operationFailures"]==0 and not r["stoppedBySignal"]' "${maintenance_report}"
+# The manual administrative CLI remains TypeScript; exercise its retention
+# planning contract separately from the native automatic scheduler.
+compose run --rm --no-deps static-import finalize --limit 1 --retention
 
 realtime_state="$(compose exec --no-TTY postgres sh -c 'psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --field-separator=, --command "SELECT (SELECT count(*) FROM ingest.stop_evidence WHERE evidence_classification = '\''reported_prediction'\''), (SELECT count(*) FROM ingest.stop_evidence WHERE evidence_classification = '\''observed_presence'\''), (SELECT count(*) FROM ingest.service_alert), (SELECT count(*) FROM ingest.live_vehicle_state)"')"
 IFS=',' read -r prediction_count presence_count alert_count vehicle_count <<<"${realtime_state}"
@@ -122,7 +146,7 @@ if [[ "${prediction_count}" != '2' || "${presence_count}" != '1' || "${alert_cou
   exit 1
 fi
 
-compose exec --no-TTY worker node --input-type=module -e "import { gunzipSync } from 'node:zlib'; import pg from 'pg'; const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL }); const result = await pool.query('SELECT compressed_payload FROM ingest.filtered_payload'); for (const row of result.rows) { const text = gunzipSync(row.compressed_payload).toString('utf8'); if (text.includes('20TRIP-A') || text.includes('national-trip-update')) process.exitCode = 1; } await pool.end();"
+compose run --rm --no-deps --entrypoint node static-import --input-type=module -e "import { gunzipSync } from 'node:zlib'; import pg from 'pg'; const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL }); const result = await pool.query('SELECT compressed_payload FROM ingest.filtered_payload'); for (const row of result.rows) { const text = gunzipSync(row.compressed_payload).toString('utf8'); if (text.includes('20TRIP-A') || text.includes('national-trip-update')) process.exitCode = 1; } await pool.end();"
 
 madrid_only="$(compose exec --no-TTY postgres sh -c 'psql --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" --tuples-only --no-align --command "SELECT count(*) FROM gtfs_static.route AS route JOIN gtfs_static.feed_version AS version ON version.id = route.feed_version_id WHERE version.status = '\''active'\'' AND route.route_id LIKE '\''20%'\''"')"
 if [[ "${madrid_only}" != '0' ]]; then
@@ -196,4 +220,4 @@ if [[ "${health}" != 'healthy' || "${telegram_health}" != 'healthy' ]]; then
   exit 1
 fi
 
-echo 'Compose smoke passed: startup ordering with idempotent role bootstrap, fake feeds, spool interruption/replay, worker restart, migration/import idempotency, bounded aggregate commands, fake Telegram command round-trip and one-shot test, Telegram restart idempotency, meaningful Telegram freshness health, and sole Telegram ACTIVE/RECOVERY incident delivery.'
+echo 'Compose smoke passed: startup ordering with idempotent role bootstrap, fake feeds, spool interruption/replay, worker restart, migration/import idempotency, native maintenance and administrative retention commands, fake Telegram command round-trip and one-shot test, Telegram restart idempotency, meaningful Telegram freshness health, and sole Telegram ACTIVE/RECOVERY incident delivery.'

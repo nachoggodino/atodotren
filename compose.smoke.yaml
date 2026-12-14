@@ -1,7 +1,13 @@
 services:
+  postgres:
+    ports: !override
+      - '127.0.0.1::5432'
+
   fake-feed:
     image: atodotren-worker:milestone-5
     entrypoint: ["node", "apps/worker/dist/fake-feed-server.js"]
+    ports:
+      - "127.0.0.1::4010"
     environment:
       FAKE_FEED_PORT: 4010
       FAKE_FEED_SERVICE_DATE: "${FAKE_FEED_SERVICE_DATE:?run scripts/compose-smoke.sh}"
@@ -38,12 +44,28 @@ services:
       - "${SMOKE_STATIC_FIXTURE:?run scripts/compose-smoke.sh}:/fixtures/representative-madrid.zip:ro"
 
   worker:
+    # Loopback-only audit profile. Host networking is necessary on Linux
+    # because the audit binary must never accept arbitrary DB/feed hosts.
+    network_mode: host
     command: ["ingest"]
     environment:
       NODE_ENV: test
-      GTFS_RT_TRIP_UPDATES_URL: http://fake-feed:4010/trip_updates.pb
-      GTFS_RT_VEHICLE_POSITIONS_URL: http://fake-feed:4010/vehicle_positions.pb
-      GTFS_RT_SERVICE_ALERTS_URL: http://fake-feed:4010/alerts.pb
+      ATODOTREN_NATIVE_EXPERIMENT: "true"
+      ATODOTREN_NATIVE_PRODUCTION: "false"
+      DATABASE_URL: postgresql://atodotren_worker:${ATODOTREN_WORKER_PASSWORD}@127.0.0.1:${SMOKE_DB_PORT:-1}/atodotren_audit
+      DATABASE_SSL_MODE: disable
+      GTFS_RT_TRIP_UPDATES_URL: http://127.0.0.1:${SMOKE_FEED_PORT:-1}/trip_updates.pb
+      GTFS_RT_VEHICLE_POSITIONS_URL: http://127.0.0.1:${SMOKE_FEED_PORT:-1}/vehicle_positions.pb
+      GTFS_RT_SERVICE_ALERTS_URL: http://127.0.0.1:${SMOKE_FEED_PORT:-1}/alerts.pb
+      GTFS_RT_TRIP_UPDATES_ENABLED: "true"
+      GTFS_RT_VEHICLE_POSITIONS_ENABLED: "true"
+      GTFS_RT_SERVICE_ALERTS_ENABLED: "true"
+      HEARTBEAT_URL: ""
+      SMTP_HOST: ""
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+      SMTP_FROM: ""
+      SMTP_TO: ""
       GTFS_RT_REQUEST_TIMEOUT_MS: 1000
       GTFS_RT_CYCLE_INTERVAL_MS: 500
       GTFS_RT_ALERT_INTERVAL_MS: 1000
@@ -54,6 +76,18 @@ services:
     depends_on:
       fake-feed:
         condition: service_healthy
+
+  maintenance:
+    network_mode: host
+    environment:
+      NODE_ENV: test
+      ATODOTREN_NATIVE_EXPERIMENT: "true"
+      ATODOTREN_NATIVE_PRODUCTION: "false"
+      DATABASE_URL: postgresql://atodotren_worker:${ATODOTREN_WORKER_PASSWORD}@127.0.0.1:${SMOKE_DB_PORT:-1}/atodotren_audit
+      DATABASE_SSL_MODE: disable
+      MAINTENANCE_PILOT_RETENTION: "false"
+      MAINTENANCE_FINALIZE_AFTER: "00:00"
+      MAINTENANCE_FINALIZE_BEFORE: "00:01"
 
   telegram-ops:
     environment:

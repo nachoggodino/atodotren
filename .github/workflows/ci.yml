@@ -322,8 +322,8 @@ jobs:
           .
 
   compose-smoke:
-    name: Compose fake-Telegram smoke
-    runs-on: ubuntu-latest
+    name: Native Compose and fake-Telegram smoke
+    runs-on: ubuntu-24.04
     needs:
       - postgres-contract
       - docker-build
