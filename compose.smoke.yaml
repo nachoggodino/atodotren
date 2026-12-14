@@ -1,7 +1,7 @@
 services:
   postgres:
     ports: !override
-      - '127.0.0.1::5432'
+      - '127.0.0.1:${SMOKE_DB_PORT:-0}:5432'
 
   fake-feed:
     image: atodotren-worker:milestone-5

@@ -57,8 +57,11 @@ cp crates/worker-native/target/release/atodotren-native "${fixture_directory}/na
 cp -a migrations "${fixture_directory}/native-image/"
 docker build -f docker/worker-native/Dockerfile -t "${ATODOTREN_NATIVE_IMAGE}" "${fixture_directory}/native-image"
 compose build migrate
+# A dynamically published Docker port can change when a stopped container
+# starts again. Keep the same loopback endpoint during the outage/recovery.
+export SMOKE_DB_PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1]); s.close()')"
 compose up --detach --wait postgres fake-feed
-export SMOKE_DB_PORT="$(compose port postgres 5432 | sed -E 's/.*:([0-9]+)$/\1/')"
+[[ "$(compose port postgres 5432)" == "127.0.0.1:${SMOKE_DB_PORT}" ]]
 export SMOKE_FEED_PORT="$(compose port fake-feed 4010 | sed -E 's/.*:([0-9]+)$/\1/')"
 [[ "${SMOKE_DB_PORT}" =~ ^[0-9]+$ && "${SMOKE_FEED_PORT}" =~ ^[0-9]+$ ]]
 compose up --detach worker
@@ -73,8 +76,12 @@ done
 
 # The auxiliary Node image is only a read-only inspector of the persistent
 # SQLite file; the running Rust worker owns all spool writes.
+spool_query() {
+  compose run --rm --no-deps --user 1000:1000 --entrypoint node spool-init --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('/spool/realtime.sqlite', { readOnly: true }); try { console.log(Object.values(db.prepare(process.argv[1]).get())[0]); } finally { db.close(); }" "$1"
+}
+
 spool_pending_count() {
-  compose run --rm --no-deps --user 1000:1000 --entrypoint node spool-init --input-type=module -e "import { DatabaseSync } from 'node:sqlite'; const db = new DatabaseSync('/spool/realtime.sqlite', { readOnly: true }); try { console.log(db.prepare('SELECT count(*) AS n FROM pending_operation').get().n); } finally { db.close(); }"
+  spool_query 'SELECT count(*) FROM pending_operation'
 }
 
 poll_count='0'
@@ -102,8 +109,16 @@ if [[ "${spool_pending}" -le 0 ]]; then
   exit 1
 fi
 
+# Capture an actual outstanding operation, independently of the worker report.
+pending_key="$(spool_query 'SELECT idempotency_key FROM pending_operation ORDER BY sequence LIMIT 1')"
+[[ "${pending_key}" =~ ^[0-9a-f]{64}$ ]]
 compose start postgres >/dev/null
-compose up --detach --wait postgres >/dev/null
+compose up --detach --wait --no-recreate postgres >/dev/null
+actual_db_port="$(compose port postgres 5432)"
+if [[ "${actual_db_port}" != "127.0.0.1:${SMOKE_DB_PORT}" ]]; then
+  echo "PostgreSQL published endpoint changed during recovery: ${actual_db_port}" >&2
+  exit 1
+fi
 for _attempt in {1..30}; do
   spool_pending="$(spool_pending_count)"
   if [[ "${spool_pending}" == '0' ]]; then break; fi
@@ -112,6 +127,13 @@ done
 if [[ "${spool_pending}" != '0' ]]; then
   compose logs worker >&2
   echo "SQLite spool did not replay after PostgreSQL recovery: ${spool_pending} pending" >&2
+  exit 1
+fi
+
+# Draining must mean a committed replay, not expiration or capacity shedding.
+replayed_poll="$(compose exec --no-TTY postgres psql --username postgres --dbname atodotren_audit --tuples-only --no-align --command "SELECT count(*) FROM ingest.poll_run WHERE idempotency_key = '${pending_key}'")"
+if [[ "${replayed_poll}" != '1' ]]; then
+  echo "Queued poll was not durably replayed: ${replayed_poll}" >&2
   exit 1
 fi
 
