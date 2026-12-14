@@ -177,7 +177,7 @@ services:
     restart: unless-stopped
 
   telegram-ops:
-    image: ${ATODOTREN_NATIVE_IMAGE:?Set the verified native candidate image}
+    image: ${ATODOTREN_NATIVE_IMAGE:-atodotren-native:unconfigured}
     entrypoint: ["/usr/local/bin/atodotren-native"]
     command: ["telegram-ops"]
     environment:
