@@ -8,7 +8,7 @@ import { resolve,join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
-import { snapshot } from './canonical-parity.mjs';
+import { snapshot } from './canonical-snapshot.mjs';
 const output=resolve('rust-core-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 // The payload checksum hashes the JSON representation of the serialized text.
 const digest=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');

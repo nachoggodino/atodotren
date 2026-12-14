@@ -1,5 +1,3 @@
-const fields=['journeysCreated','journeysUpdated','journeysClosed','journeyStopsMaterialized','statuses','discrepancyCount','ignoredStaleEvidence','ignoredDuplicateEvidence','unresolvedInput','ambiguousInput','errors'];
-export const project=r=>Object.fromEntries(fields.map(k=>[k,r[k]]));
 export async function snapshot(db){
  const out={};
  for(const [k,sql] of [

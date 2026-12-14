@@ -9,7 +9,7 @@ import { performance } from 'node:perf_hooks';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
 import { audit,envelopes,pb,evidenceRow,rowsAsJson } from './fixture-envelopes.mjs';
 const output=resolve('rust-canonical-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
-import { snapshot } from './canonical-parity.mjs';
+import { snapshot } from './canonical-snapshot.mjs';
 // Canonicalization consumes raw evidence and a timetable, not the old
 // writer. Seed the known protobuf fixture through verified normalization and
 // insert the resulting observations directly into the disposable database.

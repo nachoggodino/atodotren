@@ -10,7 +10,7 @@ on:
       - 'tests/native-runtime/worker-core.mjs'
       - 'tests/native-runtime/with-postgres.sh'
       - 'tests/native-runtime/capture-public-feeds.mjs'
-      - 'tests/native-runtime/canonical-parity.mjs'
+      - 'tests/native-runtime/canonical-snapshot.mjs'
       - 'crates/worker-native/**'
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
         run: |
           node --check tests/native-runtime/worker-core.mjs
           node --check tests/native-runtime/capture-public-feeds.mjs
-          node --check tests/native-runtime/canonical-parity.mjs
+          node --check tests/native-runtime/canonical-snapshot.mjs
           bash -n tests/native-runtime/with-postgres.sh
       - run: npm ci
       - run: npm run build --silent

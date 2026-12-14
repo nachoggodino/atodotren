@@ -1,4 +1,4 @@
-mod reduce_typed;
+mod evidence_reducer;
 mod spool;
 mod evidence_writer;
 mod replay;

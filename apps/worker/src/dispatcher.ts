@@ -29,7 +29,7 @@ type Output = Pick<NodeJS.WritableStream, 'write'>;
 const packageVersion = (JSON.parse(
   readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
 ) as { version: string }).version;
-const plannedCommands = [
+const adminCommands = [
   'import-static',
   'canonicalize',
   'close-journeys',
@@ -40,7 +40,7 @@ const plannedCommands = [
   'test-notifications',
   'report',
 ] as const;
-type PlannedCommand = (typeof plannedCommands)[number];
+type AdminCommand = (typeof adminCommands)[number];
 
 export const rootUsage = `Atodotren worker ${packageVersion}
 
@@ -52,11 +52,11 @@ Commands:
   canonicalize   Build or refresh bounded canonical journeys from retained evidence
   close-journeys Close journeys past scheduled end plus the configured grace
   repair-journeys  Explicitly rebuild closed journeys with a new version
-  aggregate       Recompute dirty aggregate buckets (planned for a later milestone)
-  finalize        Finalize eligible service days (planned for a later milestone)
+  aggregate       Recompute dirty aggregate buckets
+  finalize        Finalize eligible service days
   doctor          Validate database contracts and the active Madrid static feed
   test-notifications  Explicitly test configured operational delivery channels
-  report          Emit operational reports (planned for a later milestone)
+  report          Emit operational reports
 
 Global options:
   --help           Show this help
@@ -317,8 +317,8 @@ export async function runImportStaticCommand(
   }
 }
 
-function isPlannedCommand(value: string): value is PlannedCommand {
-  return (plannedCommands as readonly string[]).includes(value);
+function isAdminCommand(value: string): value is AdminCommand {
+  return (adminCommands as readonly string[]).includes(value);
 }
 
 export async function runNotificationTestCommand(
@@ -423,7 +423,7 @@ export async function dispatchCli(
   if (first.startsWith('-')) {
     throw new UsageError(`Unknown worker option: ${first}`);
   }
-  if (!isPlannedCommand(first)) {
+  if (!isAdminCommand(first)) {
     throw new UsageError(`Unknown worker command: ${first}`);
   }
   const commandArguments = arguments_.slice(1);

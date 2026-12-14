@@ -1,5 +1,5 @@
 //! Keyset-paged native replay of actual evidence, retaining only stop states and metadata.
-use crate::{evidence_writer,reduce_typed::{State,Counts,Evidence,Classification}};
+use crate::{evidence_writer,evidence_reducer::{State,Counts,Evidence,Classification}};
 use serde_json::{Value,json};
 use std::collections::{BTreeMap,VecDeque};
 use postgres::{IsolationLevel,GenericClient,Statement};

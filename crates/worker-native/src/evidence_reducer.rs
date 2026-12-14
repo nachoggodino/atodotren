@@ -1,10 +1,4 @@
 use serde::{Deserialize,Serialize};
-use std::collections::BTreeMap;
-
-#[derive(Deserialize)]
-pub struct Fixture { journeys:Vec<Journey> }
-#[derive(Deserialize)]
-struct Journey { stops:Vec<(i64,i64)>, evidence:Vec<Evidence> }
 #[derive(Deserialize)]
 #[serde(rename_all="snake_case")]
 pub(crate) enum Classification { ReportedPrediction, TripCancellation, StopSkipped, ObservedPresence }
@@ -66,27 +60,4 @@ impl State{
             }
         }
     }
-}
-#[derive(Serialize)]
-pub struct JourneyResult{states:Vec<State>,counts:Counts,unresolved:u64,lifecycle:Option<&'static str>}
-pub fn run(f:&Fixture)->Vec<JourneyResult>{
-    f.journeys.iter().map(|j|{
-        let mut states:BTreeMap<i64,State>=j.stops.iter().map(|&(seq,at)|(seq,State::empty(seq,at))).collect();
-        let mut counts=Counts::default();let mut unresolved=0;let mut canceled=false;
-        for e in &j.evidence{
-            if matches!(e.classification,Classification::TripCancellation){canceled=true;continue;}
-            let Some(seq)=e.stop_sequence else{continue};
-            if let Some(s)=states.get_mut(&seq){s.apply(e,&mut counts);}else{unresolved+=1;}
-        }
-        let lifecycle=if canceled{
-            let cutoff=states.values().filter(|s|s.first_presence_at.is_some()).map(|s|s.stop_sequence).max();
-            for s in states.values_mut(){
-                if cutoff.map_or(true,|c|s.stop_sequence>c){s.status="canceled";s.selected_delay=None;s.selected_delay_source=None;}
-                else if s.status=="pending"{s.status="missing_evidence";}
-            }
-            Some(if cutoff.is_none(){"canceled"}else{"partially_canceled"})
-        }else{None};
-        let states=states.into_values().map(|mut s|{s.materialize_signature();s}).collect();
-        JourneyResult{states,counts,unresolved,lifecycle}
-    }).collect()
 }
