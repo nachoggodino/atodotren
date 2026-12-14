@@ -176,7 +176,7 @@ impl Store {
 pub(super) fn connect_local()->Result<Store>{
     let url=std::env::var("TEST_TELEGRAM_DATABASE_URL").map_err(|_|"missing disposable Telegram database")?;
     let mut cfg:Config=url.parse().map_err(|_|"invalid disposable Telegram database")?;
-    if cfg.get_dbname()!=Some("atodotren_audit")||cfg.get_user()!=Some("atodotren_telegram")||
+    if !matches!(cfg.get_dbname(),Some("atodotren_audit"|"atodotren_transfer"))||cfg.get_user()!=Some("atodotren_telegram")||
         !matches!(cfg.get_hosts(),[Host::Tcp(h)] if h=="127.0.0.1")||
         cfg.get_hostaddrs().iter().any(|a|!a.is_loopback()) {
         return Err("refusing non-disposable Telegram database".into());

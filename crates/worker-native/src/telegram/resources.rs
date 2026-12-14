@@ -47,10 +47,12 @@ pub struct Collector{
     spool:PathBuf,host:Option<(PathBuf,PathBuf)>,
     previous_cpu:Option<(Instant,f64)>,previous_host_cpu:Option<(f64,f64)>,
     trend:VecDeque<Value>,
+    #[cfg(not(feature="production-candidate"))]
+    pub(super) fixture_healthy:bool,
 }
 impl Collector{
     pub fn new(spool:PathBuf,host:Option<(PathBuf,PathBuf)>)->Self{
-        Self{spool,host,previous_cpu:None,previous_host_cpu:None,trend:VecDeque::with_capacity(12)}
+        Self{spool,host,previous_cpu:None,previous_host_cpu:None,trend:VecDeque::with_capacity(12),#[cfg(not(feature="production-candidate"))] fixture_healthy:false}
     }
     pub fn trend(&self)->Value{json!(self.trend)}
     pub fn collect(&mut self,store:&mut Store,now:DateTime<Utc>)->Value{
@@ -103,6 +105,16 @@ impl Collector{
             "workerContainerMemoryRatio":worker,"spoolBytes":spool_bytes,"spoolFreeRatio":spool_free,
             "databaseBytes":database,"databaseBreakdown":breakdown,
             "hostCpuRatio":host_cpu,"hostMemoryRatio":host_memory,"hostDiskFreeRatio":host_disk});
+        #[cfg(not(feature="production-candidate"))]
+        let sample=if self.fixture_healthy{
+            let mut sample=sample;
+            assert!(value(&sample["databaseBytes"]).is_some(),"transfer audit must read actual DB size");
+            sample["hostCpuRatio"]=available(0.1);
+            sample["hostMemoryRatio"]=available(0.1);
+            sample["hostDiskFreeRatio"]=available(0.5);
+            sample["spoolBytes"]=available(2048.0);
+            sample
+        }else{sample};
         if self.trend.len()==12{self.trend.pop_front();}
         self.trend.push_back(sample.clone());
         sample

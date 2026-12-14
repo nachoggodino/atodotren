@@ -1,21 +1,18 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, execFile } from 'node:child_process';
 import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import { createConnection, createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Pool } from 'pg';
-import { nativeAudit, seedNativeHistory } from './native-history-fixture.mjs';
-import { ReportingService } from '@atodotren/worker/reporting-service';
-import { pilotReport, statusReport } from '@atodotren/worker/reporting-operations';
-import { ResourceCollector } from '@atodotren/worker/resources';
-import { deliverIngestionIncidents } from '@atodotren/worker/telegram-alerts';
-import { loadTelegramOperationsConfig } from '@atodotren/worker/telegram-config';
-import { TelegramOperationalMonitor } from '@atodotren/worker/telegram-monitor';
-import { runDigestCheck } from '@atodotren/worker/telegram-scheduler';
-import { TelegramStateStore } from '@atodotren/worker/telegram-state';
-import { TelegramBotApi } from '@atodotren/worker/telegram-transport';
+import { Buffer } from 'node:buffer';
+import { URL } from 'node:url';
+import { nativeAuditBinary, nativeAudit, seedNativeHistory } from './native-history-fixture.mjs';
+import { createServer as createHttpServer } from 'node:http';
+import { promisify } from 'node:util';
+import { createInterface } from 'node:readline';
+import { writeFile } from 'node:fs/promises';
 import { endpoints, feedFor, runningTrains } from './database-transfer-workload.mjs';
 
 export const serviceScenarios = ['finalization', 'telegram-idle', 'telegram-reports', 'web'];
@@ -31,40 +28,49 @@ async function seedRunningDay(databaseUrl, directory, serviceDate, now, label) {
   assert.deepEqual(canonical.reports[0].errors, {});
 }
 
-function telegramDependencies(pool, url, directory, getNow) {
-  const config = loadTelegramOperationsConfig({
-    NODE_ENV: 'test', DATABASE_URL: url, DATABASE_SSL_MODE: 'disable',
-    TELEGRAM_OPERATIONS_ENABLED: 'true', TELEGRAM_BOT_TOKEN: 'fixture-token',
-    TELEGRAM_ALLOWED_USER_ID: '101', TELEGRAM_PRIVATE_CHAT_ID: '202',
-    TELEGRAM_API_BASE_URL: 'http://127.0.0.1:4020',
+async function nativeTelegramTransfer({admin,scenario,meteredUrl,directory,now,date,sample}) {
+  const url=new URL(meteredUrl);
+  assert.equal(url.hostname,'127.0.0.1');assert.equal(url.username,'atodotren_telegram');assert.equal(url.pathname,'/atodotren_transfer');
+  let messages=0;
+  const server=createHttpServer(async(req,res)=>{
+    assert.equal(req.method,'POST');assert.equal(req.url,'/botfake-token/sendMessage');
+    const chunks=[];for await(const chunk of req)chunks.push(chunk);
+    const body=JSON.parse(Buffer.concat(chunks).toString());
+    assert.equal(body.chat_id,'202');assert.equal(body.parse_mode,'HTML');
+    assert.match(body.text,/Daily operations digest/u);
+    res.writeHead(200,{'content-type':'application/json'}).end(JSON.stringify({ok:true,result:{message_id:++messages}}));
   });
-  const reporting = new ReportingService(pool, getNow);
-  const state = new TelegramStateStore({ pool, reportVersion: config.reportVersion,
-    retentionDays: config.deliveryRetentionDays, callbackTtlMs: config.callbackTtlMs });
-  const collector = new ResourceCollector({ reporting, spoolPath: join(directory, 'running.sqlite') });
-  const resources = {
-    async collect() {
-      const actual = await collector.collect();
-      assert.equal(actual.databaseBytes.available, true, 'Resource collector must read the real database size');
-      // Keep DB reads real, but do not let CI host CPU/disk/memory variability
-      // generate unrelated incidents or change SQL branches.
-      const healthy = { available: true, value: 0.1 };
-      return { ...actual, generatedAt: getNow().toISOString(),
-        hostCpuRatio: healthy, hostMemoryRatio: healthy,
-        hostDiskFreeRatio: { available: true, value: 0.5 },
-        spoolBytes: { available: true, value: 2048 },
-      };
-    },
-    trend: () => [],
-  };
-  let messages = 0;
-  const telegram = new TelegramBotApi({ token: 'fixture-token', baseUrl: config.apiBaseUrl,
-    fetchImplementation: async () => new globalThis.Response(JSON.stringify({
-      ok: true, result: { message_id: ++messages },
-    }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
-  });
-  const monitor = new TelegramOperationalMonitor({ reporting, resources, state, telegram, config });
-  return { reporting, resources, state, telegram, config, monitor, messageCount: () => messages };
+  server.listen(0,'127.0.0.1');await once(server,'listening');
+  try{
+    const fixture=join(directory,scenario+'.json');
+    await writeFile(fixture,JSON.stringify({scenario,base:'http://127.0.0.1:'+server.address().port,now:now.toISOString(),date}));
+    const health=async at=>admin.query('UPDATE operations.ingest_health SET last_durable_cycle_at=$1,last_postgres_cycle_at=$1,consecutive_failures=0',[at]);
+    if(scenario==='telegram-idle')await health(now);
+    const pending=promisify(execFile)(nativeAuditBinary,['telegram-transfer',fixture,'1'],{
+      env:{PATH:process.env.PATH,TZ:'UTC',TEST_TELEGRAM_DATABASE_URL:meteredUrl},
+      timeout:120000,maxBuffer:16*1024*1024
+    });
+    let eventCount=0,eventError;
+    const child=pending.child;
+    child.stdin.on('error',error=>{eventError??=error;});
+    const lines=createInterface({input:child.stderr});
+    lines.on('line',async line=>{
+      if(eventError)return;
+      try{
+        const event=JSON.parse(line);
+        assert.equal(event.event,'telegram.transfer');
+        sample(event.label);eventCount++;
+        if(scenario==='telegram-idle'&&eventCount<6)await health(new Date(now.getTime()+eventCount*60000));
+        child.stdin.write('sampled\n');
+      }catch(error){eventError=error;child.kill('SIGTERM');child.stdin.end();}
+    });
+    const {stdout}=await pending;
+    if(eventError)throw eventError;
+    const result=JSON.parse(stdout).result;
+    assert.equal(eventCount,scenario==='telegram-idle'?6:7);
+    assert.equal(messages,scenario==='telegram-idle'?0:1);
+    return {...result,fakeMessages:messages};
+  }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
 
 async function freePort() {
@@ -189,54 +195,12 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
     return { serviceDate: previousDate, serviceDays: result.serviceDays, months: result.months };
   });
 
-  await measure('telegram-idle', async (pool, sample, meteredUrl) => {
-    let clock = Date.parse(date + 'T00:00:00Z');
-    const deps = telegramDependencies(pool, meteredUrl, directory, () => new Date(clock));
-    // The production maintenance loop runs these four operations each minute.
-    for (let cycle = 0; cycle < 6; cycle += 1) {
-      const now = new Date(clock);
-      // A healthy concurrently running ingestion worker is represented by its
-      // latest successful cycle; admin setup traffic is outside the meter.
-      await admin.query('UPDATE operations.ingest_health SET last_durable_cycle_at = $1, last_postgres_cycle_at = $1, consecutive_failures = 0', [now]);
-      await Promise.all([
-        deliverIngestionIncidents({ ...deps, now }),
-        deps.monitor.evaluate(now),
-        runDigestCheck({ ...deps, now }),
-        deps.state.prune(),
-      ]);
-      sample('minute-' + (cycle + 1));
-      clock += 60_000;
-    }
-    assert.equal(deps.messageCount(), 0, 'Healthy idle monitoring must not emit incidents');
-    return { minutes: 6, fakeMessages: deps.messageCount() };
-  }, telegramUrl);
-
-  await measure('telegram-reports', async (pool, sample, meteredUrl) => {
-    const now = new Date(date + 'T05:30:00Z');
-    const deps = telegramDependencies(pool, meteredUrl, directory, () => now);
-    const daily = await deps.reporting.daily(previousDate);
-    assert.equal(daily.finalization.status, 'verified');
-    sample('daily-report');
-    const lines = await deps.reporting.lineCandidates('C1');
-    assert.ok(lines.length > 0);
-    await deps.reporting.line(lines[0].id, previousDate);
-    sample('line-report-and-lookup');
-    const stations = await deps.reporting.stationCandidates('Atocha');
-    assert.ok(stations.length > 0);
-    await deps.reporting.station(stations[0].id, previousDate);
-    sample('station-report-and-lookup');
-    await statusReport(deps.reporting);
-    sample('status-report');
-    await pilotReport(deps.reporting);
-    sample('pilot-report');
-    const decision = await runDigestCheck({ ...deps, now });
-    assert.equal(decision, 'normal');
-    sample('daily-digest');
-    await runDigestCheck({ ...deps, now });
-    sample('already-delivered-digest-check');
-    assert.equal(deps.messageCount(), 1);
-    return { fakeMessages: deps.messageCount(), decision };
-  }, telegramUrl);
+  await measure('telegram-idle', (_pool, sample, meteredUrl) => nativeTelegramTransfer({
+    admin,scenario:'telegram-idle',meteredUrl,directory,now:new Date(date+'T00:00:00Z'),date:previousDate,sample
+  }), telegramUrl);
+  await measure('telegram-reports', (_pool, sample, meteredUrl) => nativeTelegramTransfer({
+    admin,scenario:'telegram-reports',meteredUrl,directory,now:new Date(date+'T05:30:00Z'),date:previousDate,sample
+  }), telegramUrl);
 
   // The actual web repository filters vehicle freshness using real time. Seed
   // a fresh snapshot after the historical workloads (never alter product SQL).

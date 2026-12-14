@@ -37,6 +37,7 @@ pub fn run(a:&[String]) -> Result<(),Box<dyn std::error::Error>> {
         "telegram-notifications"=>{assert_eq!(repeat,1);result=crate::telegram::notifications::run(&fixture)?;},
         "telegram-monitor"=>{assert_eq!(repeat,1);result=crate::telegram::monitor::run(&fixture)?;},
         "telegram-service"=>{assert_eq!(repeat,1);result=crate::telegram::service::run(&fixture)?;},
+        "telegram-transfer"=>{assert_eq!(repeat,1);result=crate::telegram::transfer::run(&fixture)?;},
         "telegram-report"=>{assert_eq!(repeat,1);result=crate::telegram::report::run(&fixture)?;},
         "telegram-state"=>{assert_eq!(repeat,1);result=crate::telegram::state::run(&fixture)?;},
         "telegram-policy"=>{assert_eq!(repeat,1);result=crate::telegram::run_policy(&fixture)?;},
