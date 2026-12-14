@@ -1,13 +1,15 @@
-name: Experimental dependency security audit
+name: Native and auxiliary dependency security audit
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'package-lock.json'
       - 'package.json'
       - 'crates/worker-native/Cargo.lock'
       - 'crates/worker-native/Cargo.toml'
       - '.github/workflows/rust-worker-dependency-audit.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read

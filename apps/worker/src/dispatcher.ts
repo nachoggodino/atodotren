@@ -14,13 +14,8 @@ import {
   runDatabaseDoctor,
   type DatabaseConnection,
 } from '@atodotren/db';
-import {
-  createSmtpTransport,
-  OutageSpool,
-  runIngest,
-  runReplay,
-  testNotificationChannels,
-} from '@atodotren/gtfs-realtime';
+import { createSmtpTransport, testNotificationChannels } from './notification-test.js';
+import { inspectSpool } from './spool-inspection.js';
 import {
   formatHumanReport,
   importStaticFeed,
@@ -34,20 +29,18 @@ type Output = Pick<NodeJS.WritableStream, 'write'>;
 const packageVersion = (JSON.parse(
   readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'),
 ) as { version: string }).version;
-const plannedCommands = [
-  'ingest',
+const adminCommands = [
   'import-static',
   'canonicalize',
   'close-journeys',
   'repair-journeys',
   'aggregate',
   'finalize',
-  'replay',
   'doctor',
   'test-notifications',
   'report',
 ] as const;
-type PlannedCommand = (typeof plannedCommands)[number];
+type AdminCommand = (typeof adminCommands)[number];
 
 export const rootUsage = `Atodotren worker ${packageVersion}
 
@@ -55,17 +48,15 @@ Usage:
   worker <command> [options]
 
 Commands:
-  ingest          Poll and persist Madrid GTFS-Realtime evidence
   import-static   Import and transactionally activate Madrid static GTFS
   canonicalize   Build or refresh bounded canonical journeys from retained evidence
   close-journeys Close journeys past scheduled end plus the configured grace
   repair-journeys  Explicitly rebuild closed journeys with a new version
-  aggregate       Recompute dirty aggregate buckets (planned for a later milestone)
-  finalize        Finalize eligible service days (planned for a later milestone)
-  replay          Replay the local outage spool and exit
+  aggregate       Recompute bounded dirty daily aggregate scopes
+  finalize        Verify service days, seal months, and gate retention
   doctor          Validate database contracts and the active Madrid static feed
   test-notifications  Explicitly test configured operational delivery channels
-  report          Emit operational reports (planned for a later milestone)
+  report          Emit bounded provider-neutral operational reports
 
 Global options:
   --help           Show this help
@@ -76,20 +67,6 @@ export const doctorUsage = `Usage:
   worker doctor
 
 Validates configuration, database, exact role and migration state, permissions, and clock.
-`;
-
-export const ingestUsage = `Usage:
-  worker ingest [--once | --cycles <positive-integer>]
-
-Polls enabled GTFS-Realtime feeds without overlapping cycles. Continuous polling
-is the default; --once is equivalent to --cycles 1. Maintenance runs in the
-separate worker maintain process and can never delay realtime polling.
-`;
-
-export const replayUsage = `Usage:
-  worker replay
-
-Replays normalized SQLite spool entries to PostgreSQL in source order and exits.
 `;
 
 export const testNotificationsUsage = `Usage:
@@ -136,8 +113,6 @@ export interface DispatcherDependencies {
   readonly connect?: typeof createDatabaseConnection;
   readonly doctor?: typeof runDatabaseDoctor;
   readonly importStatic?: typeof importStaticFeed;
-  readonly ingest?: typeof runIngest;
-  readonly replay?: typeof runReplay;
   readonly notificationTest?: typeof testNotificationChannels;
   readonly canonicalize?: typeof canonicalizeJourneys;
   readonly closeJourneys?: typeof closeJourneys;
@@ -342,100 +317,8 @@ export async function runImportStaticCommand(
   }
 }
 
-function isPlannedCommand(value: string): value is PlannedCommand {
-  return (plannedCommands as readonly string[]).includes(value);
-}
-
-function parseIngestOptions(arguments_: readonly string[]): {
-  readonly cycles?: number; readonly help: boolean;
-} {
-  let parsed;
-  try {
-    parsed = parseArgs({
-      args: [...arguments_],
-      allowPositionals: false,
-      strict: true,
-      options: {
-        once: { type: 'boolean' },
-        cycles: { type: 'string' },
-        help: { type: 'boolean', short: 'h' },
-      },
-    });
-  } catch (error) {
-    throw new UsageError(error instanceof Error ? error.message : 'Invalid ingest options', ingestUsage);
-  }
-  if (parsed.values.help === true) {
-    if (arguments_.length !== 1) throw new UsageError('ingest help does not accept other options', ingestUsage);
-    return { help: true };
-  }
-  if (parsed.values.once === true && parsed.values.cycles !== undefined) {
-    throw new UsageError('--once and --cycles are mutually exclusive', ingestUsage);
-  }
-  if (parsed.values.once === true) return { cycles: 1, help: false };
-  if (parsed.values.cycles === undefined) return { help: false };
-  const cycles = Number(parsed.values.cycles);
-  if (!Number.isSafeInteger(cycles) || cycles <= 0) {
-    throw new UsageError('--cycles must be a positive integer', ingestUsage);
-  }
-  return { cycles, help: false };
-}
-
-export async function runIngestCommand(
-  cliOptions: { readonly cycles?: number },
-  dependencies: DispatcherDependencies = {},
-): Promise<0 | 1> {
-  const environment = dependencies.environment ?? process.env;
-  const config = loadConfig(environment);
-  const stdout = dependencies.stdout ?? process.stdout;
-  const stderr = dependencies.stderr ?? process.stderr;
-  const logger = createLogger({ service: 'atodotren-worker', level: config.logLevel, output: stderr });
-  const shutdown = createShutdownManager({ logger, timeoutMs: config.shutdownTimeoutMs });
-  let connection: DatabaseConnection | undefined;
-  let spool: OutageSpool | undefined;
-  try {
-    connection = await (dependencies.connect ?? createDatabaseConnection)(config.database, logger);
-    await shutdown.register('database-pool', async () => connection?.close());
-    spool = new OutageSpool(config.spool.path, config.spool.maxBytes, config.spool.maxBacklogMs);
-    await shutdown.register('sqlite-spool', () => spool?.close());
-    const transports = [
-      ...(config.operations.smtp === undefined ? [] : [createSmtpTransport(config.operations.smtp)]),
-    ];
-    const report = await (dependencies.ingest ?? runIngest)({
-      pool: connection.pool,
-      spool,
-      config: {
-        endpoints: [
-          { kind: 'trip_updates', ...config.realtime.tripUpdates },
-          { kind: 'vehicle_positions', ...config.realtime.vehiclePositions },
-          { kind: 'service_alerts', ...config.realtime.serviceAlerts },
-        ],
-        requestTimeoutMs: config.realtime.requestTimeoutMs,
-        maxResponseBytes: config.realtime.maxResponseBytes,
-        cycleIntervalMs: config.realtime.cycleIntervalMs,
-        alertIntervalMs: config.realtime.alertIntervalMs,
-        ...(config.operations.heartbeatUrl === undefined ? {} : { heartbeatUrl: config.operations.heartbeatUrl }),
-        failureThreshold: config.operations.failureThreshold,
-        matchingRateMinimum: config.operations.matchingRateMinimum,
-        matchingRateRecoveryMinimum: config.operations.matchingRateRecoveryMinimum,
-        matchingRecoveryThreshold: config.operations.matchingRecoveryThreshold,
-        malformedRateMaximum: config.operations.malformedRateMaximum,
-        spoolWarningRatio: config.operations.spoolWarningRatio,
-        staleAfterMs: config.operations.staleAfterMs,
-      },
-      ...(cliOptions.cycles === undefined ? {} : { cycles: cliOptions.cycles }),
-      signal: shutdown.signal,
-      transports,
-      onEvent: (event, fields) => {
-        if (event.startsWith('notification.')) logger.warn(event, 'Notification operation failed', fields);
-        else logger.info(event, 'Realtime feed poll completed', fields);
-      },
-    });
-    stdout.write(`${JSON.stringify({ command: 'ingest', ...report, spool: spool.stats() })}\n`);
-    return report.cyclesAttempted > 0 && report.successfulCycles === report.cyclesAttempted ? 0 : 1;
-  } finally {
-    await shutdown.shutdown('command-complete');
-    shutdown.dispose();
-  }
+function isAdminCommand(value: string): value is AdminCommand {
+  return (adminCommands as readonly string[]).includes(value);
 }
 
 export async function runNotificationTestCommand(
@@ -463,28 +346,6 @@ export async function runNotificationTestCommand(
   return report.failed === 0 ? 0 : 1;
 }
 
-export async function runReplayCommand(dependencies: DispatcherDependencies = {}): Promise<0 | 1> {
-  const environment = dependencies.environment ?? process.env;
-  const config = loadConfig(environment);
-  const stdout = dependencies.stdout ?? process.stdout;
-  const logger = createLogger({ service: 'atodotren-worker', level: config.logLevel, output: dependencies.stderr ?? process.stderr });
-  const shutdown = createShutdownManager({ logger, timeoutMs: config.shutdownTimeoutMs });
-  let connection: DatabaseConnection | undefined;
-  let spool: OutageSpool | undefined;
-  try {
-    connection = await (dependencies.connect ?? createDatabaseConnection)(config.database, logger);
-    await shutdown.register('database-pool', async () => connection?.close());
-    spool = new OutageSpool(config.spool.path, config.spool.maxBytes, config.spool.maxBacklogMs);
-    await shutdown.register('sqlite-spool', () => spool?.close());
-    const result = await (dependencies.replay ?? runReplay)(connection.pool, spool);
-    stdout.write(`${JSON.stringify({ command: 'replay', ...result, spool: spool.stats() })}\n`);
-    return result.pending === 0 ? 0 : 1;
-  } finally {
-    await shutdown.shutdown('command-complete');
-    shutdown.dispose();
-  }
-}
-
 export async function runDoctorCommand(
   dependencies: DispatcherDependencies = {},
 ): Promise<0> {
@@ -497,12 +358,9 @@ export async function runDoctorCommand(
   });
   const shutdown = createShutdownManager({ logger, timeoutMs: config.shutdownTimeoutMs });
   let connection: DatabaseConnection | undefined;
-  let spool: OutageSpool | undefined;
   try {
     connection = await (dependencies.connect ?? createDatabaseConnection)(config.database, logger);
     await shutdown.register('database-pool', async () => connection?.close());
-    spool = new OutageSpool(config.spool.path, config.spool.maxBytes, config.spool.maxBacklogMs);
-    await shutdown.register('sqlite-spool', () => spool?.close());
     if (shutdown.signal.aborted) {
       return 0;
     }
@@ -518,14 +376,7 @@ export async function runDoctorCommand(
           { kind: 'service_alerts', ...config.realtime.serviceAlerts },
         ],
         pollFreshnessMs: config.operations.staleAfterMs,
-        spool: {
-          path: config.spool.path,
-          writable: true,
-          sizeBytes: spool.sizeBytes(),
-          maxBytes: config.spool.maxBytes,
-          pendingCount: spool.stats().pendingCount,
-          droppedCount: spool.stats().droppedCount,
-        },
+        spool: inspectSpool(config.spool.path, config.spool.maxBytes),
         heartbeatConfigured: config.operations.heartbeatUrl !== undefined,
       },
     });
@@ -572,7 +423,7 @@ export async function dispatchCli(
   if (first.startsWith('-')) {
     throw new UsageError(`Unknown worker option: ${first}`);
   }
-  if (!isPlannedCommand(first)) {
+  if (!isAdminCommand(first)) {
     throw new UsageError(`Unknown worker command: ${first}`);
   }
   const commandArguments = arguments_.slice(1);
@@ -592,22 +443,6 @@ export async function dispatchCli(
       return 0;
     }
     return runImportStaticCommand(parseImportStaticOptions(commandArguments), dependencies);
-  }
-  if (first === 'ingest') {
-    const options = parseIngestOptions(commandArguments);
-    if (options.help) {
-      stdout.write(ingestUsage);
-      return 0;
-    }
-    return runIngestCommand(options, dependencies);
-  }
-  if (first === 'replay') {
-    if (commandArguments.length === 1 && ['--help', '-h'].includes(commandArguments[0] ?? '')) {
-      stdout.write(replayUsage);
-      return 0;
-    }
-    if (commandArguments.length > 0) throw new UsageError('Command replay does not accept options', replayUsage);
-    return runReplayCommand(dependencies);
   }
   if (first === 'canonicalize' || first === 'close-journeys' || first === 'repair-journeys') {
     const options = parseCanonicalOptions(commandArguments, first);

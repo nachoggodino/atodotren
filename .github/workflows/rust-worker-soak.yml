@@ -1,11 +1,19 @@
-name: Experimental concurrent native resource soak
+name: Native runtime resource and database audit
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/**'
-      - 'experiments/rust-worker/soak*'
+      - 'tests/native-runtime/soak*'
+      - 'tests/helpers/**'
+      - 'tests/fixtures/native-soak-baseline.json'
+      - 'migrations/**'
+      - 'packages/**'
+      - 'apps/worker/**'
+      - 'package-lock.json'
       - '.github/workflows/rust-worker-soak.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -13,7 +21,7 @@ concurrency:
   group: native-soak-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  compare:
+  audit:
     strategy:
       fail-fast: false
       matrix:
@@ -39,6 +47,8 @@ jobs:
     env:
       SOAK_CYCLES: ${{ matrix.cycles }}
       SOAK_TRAINS: ${{ matrix.trains }}
+      SOAK_METER: 'true'
+      SOAK_REQUIRE_BASELINE: 'true'
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -47,16 +57,15 @@ jobs:
           cache: npm
       - run: npm ci
       - run: cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
-      - name: Run both runtimes against isolated databases
+      - name: Run native runtime against the frozen parity reference
         run: |
-          bash experiments/rust-worker/soak.sh ts
-          bash experiments/rust-worker/soak.sh rust
-          node experiments/rust-worker/soak.mjs report
+          bash tests/native-runtime/soak.sh rust
+          node tests/native-runtime/soak.mjs report
       - name: Measure native archive overhead and validate all original payloads
         if: matrix.runner == 'ubuntu-24.04-arm' && matrix.scenario == 'baseline'
         run: |
-          bash experiments/rust-worker/soak.sh rust-archive
-          SOAK_COMPARE_ARCHIVE=true node experiments/rust-worker/soak.mjs report
+          bash tests/native-runtime/soak.sh rust-archive
+          SOAK_COMPARE_ARCHIVE=true node tests/native-runtime/soak.mjs report
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

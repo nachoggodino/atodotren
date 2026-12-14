@@ -4,6 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./analytics": {
+      "types": "./dist/analytics.d.ts",
+      "default": "./dist/analytics.js"
+    },
     "./dispatcher": {
       "types": "./dist/dispatcher.d.ts",
       "default": "./dist/dispatcher.js"
@@ -12,17 +16,9 @@
       "types": "./dist/m4-cli.d.ts",
       "default": "./dist/m4-cli.js"
     },
-    "./analytics": {
-      "types": "./dist/analytics.d.ts",
-      "default": "./dist/analytics.js"
-    },
     "./m5-cli": {
       "types": "./dist/m5-cli.d.ts",
       "default": "./dist/m5-cli.js"
-    },
-    "./maintenance": {
-      "types": "./dist/maintenance.d.ts",
-      "default": "./dist/maintenance.js"
     },
     "./reporting-core": {
       "types": "./dist/reporting-core.d.ts",
@@ -39,6 +35,10 @@
     "./resources": {
       "types": "./dist/resources.d.ts",
       "default": "./dist/resources.js"
+    },
+    "./spool-inspection": {
+      "types": "./dist/spool-inspection.d.ts",
+      "default": "./dist/spool-inspection.js"
     },
     "./telegram-alerts": {
       "types": "./dist/telegram-alerts.d.ts",
@@ -91,8 +91,12 @@
     "@atodotren/canonical-journeys": "0.0.0",
     "@atodotren/config": "0.0.0",
     "@atodotren/db": "0.0.0",
-    "@atodotren/gtfs-realtime": "0.0.0",
     "@atodotren/gtfs-static": "0.0.0",
-    "@atodotren/observability": "0.0.0"
+    "@atodotren/observability": "0.0.0",
+    "gtfs-realtime-bindings": "3.0.0",
+    "nodemailer": "10.6.6"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "8.0.2"
   }
 }

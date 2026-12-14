@@ -20,8 +20,7 @@ machine contract; --text emits concise human-readable text. Daily dates use
 Europe/Madrid service-day semantics and always include coverage/sample size.
 `;
 
-export const milestone5RootUsage = milestone4RootUsage
-  .replace('Emit operational reports (planned for a later milestone)', 'Emit bounded provider-neutral operational reports');
+export const milestone5RootUsage = milestone4RootUsage;
 
 export interface Milestone5Dependencies extends Milestone4Dependencies {
   readonly reportNow?: () => Date;

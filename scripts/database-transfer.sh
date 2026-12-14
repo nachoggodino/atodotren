@@ -42,5 +42,6 @@ export TEST_WEB_DATABASE_URL="postgresql://atodotren_web:$password@127.0.0.1:$po
 export TZ=UTC
 npm run build --silent
 npm run test:compile --silent
+cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
 NEXT_TELEMETRY_DISABLED=1 WEB_DATA_MODE=fixture WEB_ALLOW_FIXTURE_PRODUCTION=true npm run web:build
 node scripts/database-transfer.mjs

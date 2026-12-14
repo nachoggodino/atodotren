@@ -1,3 +1,4 @@
+import { seedLegacyHistory } from './legacy-history-fixture.mjs';
 import assert from 'node:assert/strict';
 import { copyFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -5,7 +6,7 @@ import { Pool } from 'pg';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
 import { DEFAULT_AGGREGATE_ALGORITHM_VERSION as algorithm } from '@atodotren/worker/analytics';
 import { auditDatabaseUrl, prepareDatabase, migrateAuditDatabase, buildTransferFixture, importFixture,
-  installFixtureClock, prepareFeeds, runAuditIngest, shiftDate } from './resource-audit-workload.mjs';
+  installFixtureClock, prepareFeeds, shiftDate } from './resource-audit-workload.mjs';
 
 export async function auditStorageUpgrade(admin, directory) {
   const database = 'atodotren_audit_upgrade';
@@ -30,7 +31,7 @@ export async function auditStorageUpgrade(admin, directory) {
       const pool=new Pool({connectionString:auditDatabaseUrl('TEST_WORKER_DATABASE_URL',database),ssl:false,max:2,
         statement_timeout:120000,options:'-c atodotren.audit_today='+date});
       try {
-        await runAuditIngest({pool,directory,label:'upgrade-'+date,workload:prepareFeeds({date,scenario:'running',trains:12,count:1})});
+        await seedLegacyHistory({pool,directory,label:'upgrade-'+date,workload:prepareFeeds({date,scenario:'running',trains:12,count:1})});
         const canonical=await canonicalizeJourneys({pool,serviceDate:date,limit:100});
         assert.deepEqual(canonical.errors,{});
         const nextMorning=new Date(shiftDate(date,1)+'T04:00:00Z');

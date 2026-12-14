@@ -1,13 +1,16 @@
-name: Experimental production configuration contract
+name: Native production configuration contract
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/**'
       - 'scripts/build-native-candidate.sh'
       - 'docker/worker-native/Dockerfile'
       - 'compose.native-candidate.yaml'
+      - 'compose.yaml'
       - '.github/workflows/rust-worker-production-profile.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -55,12 +58,12 @@ jobs:
           if ARCHIVE_SPOOL_PATH=/archive ARCHIVE_SPOOL_MAX_BYTES=1 bin config-check ingest; then exit 1; fi
           if ARCHIVE_SPOOL_PATH=/archive ARCHIVE_SPOOL_MIN_FREE_BYTES=-1 bin config-check ingest; then exit 1; fi
           if bin archive-producer; then exit 1; fi
-          if bin worker-core /unused-fixture 1 /unused-spool > /tmp/native-lab-rejected.txt 2>&1; then exit 1; fi
-          grep -F 'production candidate accepts only' /tmp/native-lab-rejected.txt
-          rm /tmp/native-lab-rejected.txt
+          if bin worker-core /unused-fixture 1 /unused-spool > /tmp/native-audit-rejected.txt 2>&1; then exit 1; fi
+          grep -F 'production runtime accepts only' /tmp/native-audit-rejected.txt
+          rm /tmp/native-audit-rejected.txt
           echo 'OFFLINE PRODUCTION PROFILE CONTRACT OK'
 
-      - name: Verify that Compose overlay changes only the two runtime services
+      - name: Verify native defaults and exact image pin
         env:
           POSTGRES_DB: atodotren_audit
           POSTGRES_USER: postgres
@@ -76,25 +79,14 @@ jobs:
           import json, os
           a=json.load(open('/tmp/atodotren-base.json'))
           b=json.load(open('/tmp/atodotren-native.json'))
-          assert a.keys()==b.keys()
-          assert a['services'].keys()==b['services'].keys()
-          for k in a:
-              if k!='services': assert a[k]==b[k], k
-          for name, old in a['services'].items():
-              new=b['services'][name]
-              if name not in ('worker','maintenance'):
-                  assert new==old, name
-                  continue
-              assert new['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
-              assert new['entrypoint']==['/usr/local/bin/atodotren-native']
-              assert new['command']==old['command']
-              for k in old:
-                  if k not in ('image','entrypoint','command','healthcheck','environment','stop_grace_period'):
-                      assert new[k]==old[k], (name,k)
-              for k,v in old['environment'].items():
-                  if k!='NODE_ENV': assert new['environment'][k]==v, (name,k)
-              assert new['environment']['ATODOTREN_NATIVE_PRODUCTION']=='true'
-              assert new['environment']['ATODOTREN_NATIVE_EXPERIMENT']=='false'
-          print('COMPOSE OVERLAY ISOLATION CONTRACT OK')
+          assert a==b, 'explicit image pin must preserve native defaults'
+          for name, command in [('worker','ingest'),('maintenance','maintain')]:
+              service=a['services'][name]
+              assert service['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
+              assert service['entrypoint']==['/usr/local/bin/atodotren-native']
+              assert service['command']==[command]
+              assert service['environment']['ATODOTREN_NATIVE_PRODUCTION']=='true'
+              assert service['environment']['ATODOTREN_NATIVE_EXPERIMENT']=='false'
+          print('NATIVE COMPOSE IMAGE CONTRACT OK')
           PY
           rm /tmp/atodotren-base.json /tmp/atodotren-native.json

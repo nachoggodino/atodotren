@@ -1,5 +1,4 @@
-//! Experimental finite HTTP polling loop. The entrypoint intentionally
-//! restricts both PostgreSQL and HTTP to local test fixtures.
+//! Production HTTP polling loop and isolated finite audit entry point.
 use crate::{acquire,decoder,evidence_writer,normalizer::{normalize_one,checksum},persist::persist_batch,spool::Spool,static_index::StaticCache,worker_core::identities,committed_replay,shutdown,incidents::Tracker};
 use chrono::{DateTime,Utc,SecondsFormat};
 use crate::runtime_profile::Profile;
@@ -48,6 +47,14 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  let alert_interval=bound(f,"alertIntervalMs",3_600_000)?;
  let timeout=bound(f,"requestTimeoutMs",60_000)?;
  let maximum=bound(f,"maxResponseBytes",256*1024*1024)? as usize;
+ // Only the isolated finite audit command may use deterministic capture
+ // instants. Production service configuration cannot enable this path.
+ let fixture_start=match f["fixtureClockStart"].as_str(){
+  Some(s) if !service&&!profile.production()&&!cfg!(feature="production-candidate")=>Some(DateTime::parse_from_rfc3339(s)?.with_timezone(&Utc)),
+  Some(_)=>return Err("fixture clock is restricted to local audit".into()),
+  None if f["fixtureClockStart"].is_null()=>None,
+  None=>return Err("invalid fixture clock".into()),
+ };
  let endpoints=f["endpoints"].as_array().ok_or("endpoints")?;
  for e in endpoints{
   let u=reqwest::Url::parse(e["url"].as_str().ok_or("url")?)?;
@@ -73,6 +80,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  let mut archive=archive_options.map(|o|crate::archive_producer::Producer::start(o,Value::Object(intervals))).transpose()?;
  let mut report=json!({"cyclesAttempted":0,"successfulCycles":0,"postgresPersistedFeeds":0,"spooledFeeds":0,"replayedFeeds":0,"evidenceInserted":0,"evidenceRepeated":0,"matchedMadrid":0,"nonMadrid":0,"unmatched":0,"invalid":0,"responseBytes":0,"stoppedBySignal":false});
  let mut last_alert:Option<Instant>=None;
+ let mut last_fixture_alert:Option<u64>=None;
  let mut failures=0u64;
  let mut incidents=Tracker::default();
  let mut last_success=Instant::now();let mut last_heartbeat=last_success;
@@ -89,6 +97,8 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
   if cycles.is_some_and(|n|cycle>=n){break}
   if shutdown::requested(&stop){break}
   let cycle_start=Instant::now();let mut successful=true;let mut polls=0;
+  let capture_clock=||fixture_start.as_ref().map_or_else(now,|t|
+   (*t+chrono::Duration::milliseconds((cycle*interval) as i64)).to_rfc3339_opts(SecondsFormat::Millis,true));
   let(mut matched,mut matchable,mut invalid,mut entities)=(0u64,0u64,0u64,0u64);let mut static_mismatch=false;
   inc(&mut report,"cyclesAttempted",1);
   ensure(&mut pg,&connect);
@@ -99,11 +109,16 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
    if e["enabled"]==false{continue}
    let kind=e["kind"].as_str().unwrap();
    if kind=="service_alerts"{
-    if last_alert.is_some_and(|t|cycle_start.saturating_duration_since(t)<Duration::from_millis(alert_interval)){continue}
-    last_alert=Some(cycle_start);
+    if fixture_start.is_some(){
+     if last_fixture_alert.is_some_and(|c|cycle.saturating_sub(c).saturating_mul(interval)<alert_interval){continue}
+     last_fixture_alert=Some(cycle);
+    }else{
+     if last_alert.is_some_and(|t|cycle_start.saturating_duration_since(t)<Duration::from_millis(alert_interval)){continue}
+     last_alert=Some(cycle_start);
+    }
    }
    polls+=1;
-   let started=now();
+   let started=capture_clock();
    let mut poll=json!({"feedKind":kind,"startedAt":started,"resultClass":"success","responseBytes":0,"entityTotal":0,"matchedMadridCount":0,"nonMadridCount":0,"unmatchedCount":0,"invalidCount":0,"responseDurationMs":0,"persistenceDurationMs":0});
    let mut batch=None;
    // Fixed short delay is deliberately fixture-only. Production jitter and
@@ -119,7 +134,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
     Ok(acquired)=>{
      poll["httpStatus"]=json!(acquired.status);poll["responseBytes"]=json!(acquired.body.len());poll["responseDurationMs"]=json!(acquired.duration_ms);
      inc(&mut report,"responseBytes",acquired.body.len() as u64);
-     let captured=now();
+     let captured=capture_clock();
      poll["capturedAt"]=json!(captured);
      match decoder::decode(&acquired.body,kind){
       Err(code)=>fail(&mut poll,code,code),
@@ -146,7 +161,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
      }
     }
    }
-   let completed=now();poll["completedAt"]=json!(completed);
+   let completed=capture_clock();poll["completedAt"]=json!(completed);
    if poll["resultClass"]!="success"{successful=false;poll["capturedAt"]=json!(completed);}
    poll["idempotencyKey"]=json!(checksum(&poll));
    let(durable,postgres,inserted,repeated)=persist(&mut pg,&mut spool,&poll,batch.as_ref(),&connect)?;
@@ -157,7 +172,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
   if successful&&polls>0{inc(&mut report,"successfulCycles",1);failures=0;last_success=Instant::now();}else{failures+=1;}
   let heartbeat_at=if successful&&polls>0&&!shutdown::requested(&stop){
    if let (Some(url),Some(client))=(heartbeat,heartbeat_client.as_ref()){
-    match client.get(url).send(){Ok(response) if response.status().is_success()=>{heartbeat_delivered+=1;last_heartbeat=Instant::now();Some(now())},_=>{heartbeat_failed+=1;None}}
+    match client.get(url).send(){Ok(response) if response.status().is_success()=>{heartbeat_delivered+=1;last_heartbeat=Instant::now();Some(capture_clock())},_=>{heartbeat_failed+=1;None}}
    }else{None}
   }else{None};
   let stats=spool.stats()?;
@@ -184,14 +199,19 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
    observation("heartbeat.stale",heartbeat.is_some()&&last_heartbeat.elapsed()>stale,threshold,"External heartbeat is stale",format!("No successful heartbeat within {}ms.",stale.as_millis())),
   ]{incidents.observe_runtime(pg.as_mut(),&o,smtp)?;}
   if let Some(db)=pg.as_mut(){
-   let durable=successful.then(now);let postgres=if stats.pending_count==0{durable.clone()}else{None};
+   let durable=successful.then(capture_clock);let postgres=if stats.pending_count==0{durable.clone()}else{None};
    let code=(!successful).then_some("cycle.failed");
    let args=[failures.to_string(),stats.pending_count.to_string(),stats.size_bytes.to_string(),stats.dropped_count.to_string()];
    if db.execute(HEALTH,&[&durable,&postgres,&args[0],&code,&args[1],&args[2],&args[3],&heartbeat_at]).is_err(){pg=None;}
   }
   if successful&&polls>0{if let Some(progress)=&progress{progress.mark();}}
-  if service{eprintln!("{}",json!({"event":"ingest.cycle","report":report,"spoolPending":stats.pending_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}));}
-  if cycles.is_none_or(|n|cycle+1<n){shutdown::wait(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()),&stop);}
+  if service||fixture_start.is_some(){eprintln!("{}",json!({"event":"ingest.cycle","report":report,"spoolPending":stats.pending_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}));}
+  if fixture_start.is_some(){
+   // Handshake isolates the protocol sample for this cycle before any
+   // following cycle can send PostgreSQL traffic.
+   let mut ack=String::new();
+   if std::io::stdin().read_line(&mut ack)?==0||ack.trim()!="sampled"{return Err("fixture sample acknowledgement missing".into())}
+  }else if cycles.is_none_or(|n|cycle+1<n){shutdown::wait(Duration::from_millis(interval).saturating_sub(cycle_start.elapsed()),&stop);}
  }
  if let Some(writer)=archive.take(){report["archive"]=writer.finish();}
  report["stoppedBySignal"]=json!(shutdown::requested(&stop));

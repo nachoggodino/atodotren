@@ -1,4 +1,4 @@
-//! Native port of evidence-writer.ts; preserves dedup order, raw batching and binary key functions.
+//! Evidence persistence: dedup order, raw batching and binary key functions.
 use postgres::{Client,GenericClient,NoTls,config::Host,types::ToSql};
 use serde_json::{Value,json};
 type Result<T>=std::result::Result<T,Box<dyn std::error::Error>>;
@@ -56,7 +56,7 @@ pub fn persist_evidence(tx:&mut impl GenericClient,ops:&[Value])->Result<(u64,u6
 }
 pub fn connect_local()->Result<Client>{
     let mut config:postgres::Config=std::env::var("TEST_WORKER_DATABASE_URL")?.parse()?;
-    if config.get_dbname()!=Some("atodotren_audit") || config.get_user()!=Some("atodotren_worker") ||
+    if !matches!(config.get_dbname(),Some("atodotren_audit"|"atodotren_audit_retention"|"atodotren_audit_upgrade"|"atodotren_transfer")) || config.get_user()!=Some("atodotren_worker") ||
        config.get_hosts().len()!=1 || config.get_hostaddrs().iter().any(|a|!a.is_loopback()) || !matches!(&config.get_hosts()[0],Host::Tcp(h) if h=="127.0.0.1"){
         return Err("refusing non-disposable database".into())
     }

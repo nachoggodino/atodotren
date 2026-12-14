@@ -1,14 +1,15 @@
-import { performance } from 'node:perf_hooks';
-import { URL } from 'node:url';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
+import { performance } from 'node:perf_hooks';
 import { arch, cpus } from 'node:os';
-import { prepareDatabase, workerPool, importFixture, buildTransferFixture, prepareFeeds, runAuditIngest, shiftDate, writeAuditReport,
-  workloadVersion, cycles, tripCount, stopsPerTrip } from '../tests/helpers/resource-audit-workload.mjs';
+import { prepareDatabase, workerPool, importFixture, buildTransferFixture, prepareFeeds,
+  localAuditUrl, shiftDate, writeAuditReport, cycles, tripCount, stopsPerTrip } from '../tests/helpers/resource-audit-workload.mjs';
 
 const run = promisify(execFile);
 const specs = [
@@ -19,115 +20,111 @@ const specs = [
   { name: 'running-60-rotating', scenario: 'running', trains: 60, rotate: true, offset: 0 },
   { name: 'running-120-rotating', scenario: 'running', trains: 120, rotate: true, offset: 1 },
 ];
+const binary = resolve('crates/worker-native/target/release/atodotren-native');
+const cadenceMs = 1000;
 
-function memory() {
-  const m = process.memoryUsage();
-  return { rss: m.rss, heapUsed: m.heapUsed, heapTotal: m.heapTotal, external: m.external, arrayBuffers: m.arrayBuffers };
-}
-function cpuMs(usage) { return (usage.user + usage.system) / 1000; }
-
-async function child(name, date) {
-  const directory = await mkdtemp(join(tmpdir(), 'atodotren-worker-resource-'));
-  const pool = workerPool();
+async function nativeScenario(spec, date, directory, pool) {
+  const workload = prepareFeeds({ ...spec, date });
+  const counts = { trip_updates: 0, vehicle_positions: 0, service_alerts: 0 };
+  const server = createServer((req, res) => {
+    const kind = req.url.slice(1);
+    if (!Object.hasOwn(counts, kind)) { res.writeHead(404).end(); return; }
+    const feed = workload.feeds[counts[kind]++]?.[kind];
+    if (!feed) { res.writeHead(409).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'application/x-protobuf' }).end(feed);
+  });
+  const timeFile = join(directory, spec.name + '.time');
+  const before = Number((await pool.query('SELECT count(*) FROM ingest.poll_run')).rows[0].count);
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
   try {
-    const spec = specs.find(s => s.name === name);
-    assert.ok(name === 'static-import' || spec);
-    // Pre-encode protobufs outside the measured CPU interval. The real worker
-    // still acquires, decodes, matches, normalizes, compresses and persists them.
-    const workload = spec && prepareFeeds({ ...spec, date });
-    const fixturePath = name === 'static-import' ? await buildTransferFixture(directory) : undefined;
-    globalThis.gc();
-    const before = memory();
-    const startCpu = process.cpuUsage();
-    const startTime = performance.now();
-    const samples = [];
-    let lastCpu = startCpu;
-    let lastTime = startTime;
-    let peak = before;
-    let peakCandidates = 0;
-    let polls = 0;
-    const timings = { acquisitionDurationMs: 0, staticIndexDurationMs: 0, matchingNormalizationDurationMs: 0, persistenceDurationMs: 0 };
-    function observeMemory() {
-      const m = memory();
-      peak = Object.fromEntries(Object.keys(m).map(k => [k,Math.max(peak[k],m[k])]));
-      return m;
-    }
-    const result = name === 'static-import' ? await importFixture(pool, directory, '', fixturePath) :
-      await runAuditIngest({ pool, directory, label: name, workload,
-        onPoll: fields => {
-          polls += 1;
-          peakCandidates = Math.max(peakCandidates, fields.candidateCacheSize ?? 0);
-          for (const key of Object.keys(timings)) timings[key] += fields[key] ?? 0;
-          observeMemory();
-        },
-        onCycle: cycle => {
-          const now = performance.now();
-          const usage = process.cpuUsage();
-          samples.push({ cycle, cpuMs: cpuMs({user:usage.user-lastCpu.user,system:usage.system-lastCpu.system}),
-            wallMs: now-lastTime, ...observeMemory() });
-          lastCpu = usage; lastTime = now;
-        },
-      });
-    const usage = process.cpuUsage(startCpu);
-    const wallMs = performance.now() - startTime;
-    observeMemory();
-    const beforeGc = memory();
-    globalThis.gc();
-    const afterGc = memory();
-    const metrics = { name, date, trains: spec?.trains ?? null, rotate: spec?.rotate ?? false,
-      cpuMs: cpuMs(usage), userCpuMs: usage.user/1000, systemCpuMs: usage.system/1000, wallMs,
-      polls, cpuMsPerCycle: spec ? cpuMs(usage)/cycles : null, peakCandidates, before, peak, beforeGc, afterGc,
-      // Node reports process lifetime high-water RSS in KiB, including setup.
-      processMaxRssBytes: process.resourceUsage().maxRSS*1024,
-      phaseWallMs: timings, samples, result: name === 'static-import' ? { trips: result.trips, stopTimes: result.stopTimes } : result };
-    assert.ok(metrics.cpuMs > 0 && metrics.processMaxRssBytes > 0);
-    if (spec) assert.equal(samples.length, cycles);
-    console.log('RESOURCE_RESULT ' + JSON.stringify(metrics));
-  } finally { await pool.end(); await rm(directory,{recursive:true,force:true}); }
-}
-
-if (process.argv[2] === '--scenario') {
-  await child(process.argv[3], process.argv[4]);
-} else {
-  const baseline = JSON.parse(await readFile(new URL('../tests/fixtures/worker-resource-baseline.json', import.meta.url), 'utf8'));
-  assert.equal(baseline.workloadVersion, workloadVersion);
-  const admin = await prepareDatabase();
-  const scenarios = [];
-  let complete = false;
-  try {
-    const date = (await admin.query('SELECT current_date::text AS date')).rows[0].date;
-    for (const spec of [{name:'static-import',offset:0},...specs]) {
-      console.log('Measuring isolated worker process: ' + spec.name);
-      const { stdout } = await run(process.execPath, ['--expose-gc',resolve('scripts/worker-resource.mjs'),'--scenario',spec.name,shiftDate(date,spec.offset)], {maxBuffer: 8*1024*1024});
-      const line = stdout.split('\n').find(l => l.startsWith('RESOURCE_RESULT '));
-      assert.ok(line, 'Missing resource result for ' + spec.name);
-      const metrics = JSON.parse(line.slice('RESOURCE_RESULT '.length));
-      const references = baseline.runs.map(run => run.scenarios.find(s => s.name === spec.name));
-      assert.ok(references.every(Boolean), 'Missing reference for ' + spec.name);
-      const referenceCpuMs = references.reduce((sum,r) => sum+r.cpuMs,0)/references.length;
-      const referenceRssBytes = Math.max(...references.map(r => r.processMaxRssBytes));
-      metrics.comparison = { referenceCpuMs, referenceRssBytes,
-        cpuDeltaPercent: (metrics.cpuMs/referenceCpuMs-1)*100,
-        rssDeltaPercent: (metrics.processMaxRssBytes/referenceRssBytes-1)*100 };
-      scenarios.push(metrics);
-      const {name,cpuMs,wallMs,cpuMsPerCycle,processMaxRssBytes,peakCandidates,before,peak,afterGc,phaseWallMs,polls} = metrics;
-      console.log('RESOURCE_SCENARIO ' + JSON.stringify({name,cpuMs,wallMs,cpuMsPerCycle,processMaxRssBytes,peakCandidates,before,peak,afterGc,phaseWallMs,polls}));
-    }
-    complete = true;
+    const url = 'http://127.0.0.1:' + server.address().port;
+    // Explicit local-only environment: never forward production secrets.
+    const env = {
+      PATH: process.env.PATH, TZ: 'UTC',
+      ATODOTREN_NATIVE_EXPERIMENT: 'true', ATODOTREN_AUDIT_CYCLES: String(cycles),
+      DATABASE_URL: localAuditUrl('TEST_WORKER_DATABASE_URL'), DATABASE_SSL_MODE: 'disable',
+      GTFS_RT_TRIP_UPDATES_URL: url + '/trip_updates',
+      GTFS_RT_VEHICLE_POSITIONS_URL: url + '/vehicle_positions',
+      GTFS_RT_SERVICE_ALERTS_URL: url + '/service_alerts',
+      GTFS_RT_CYCLE_INTERVAL_MS: String(cadenceMs), GTFS_RT_ALERT_INTERVAL_MS: '1',
+      SQLITE_SPOOL_PATH: join(directory, spec.name + '.sqlite'),
+      SQLITE_SPOOL_MAX_BYTES: '67108864',
+    };
+    const { stdout, stderr } = await run('/usr/bin/time',
+      ['-f', '%U %S %M %e', '-o', timeFile, binary, 'ingest'],
+      { env, timeout: 180000, maxBuffer: 16 * 1024 * 1024 });
+    const output = JSON.parse(stdout);
+    const report = output.report;
+    assert.equal(report.cyclesAttempted, cycles);
+    assert.equal(report.successfulCycles, cycles);
+    assert.equal(report.postgresPersistedFeeds, cycles * 3);
+    assert.equal(report.spooledFeeds, 0);
+    assert.equal(output.spoolPending, 0);
+    assert.equal(output.spoolDropped, 0);
+    assert.equal(report.unmatched, 0);
+    assert.equal(report.invalid, 0);
+    assert.equal(report.matchedMadrid, spec.scenario === 'running' ? cycles * 2 * spec.trains : spec.scenario === 'night-alerts' ? cycles : 0);
+    assert.equal(report.responseBytes, workload.feeds.reduce((sum, feed) => sum + Object.values(feed).reduce((n, body) => n + body.length, 0), 0));
+    if (spec.scenario === 'running') assert.ok(report.evidenceInserted > 0);
+    assert.deepEqual(counts, { trip_updates: cycles, vehicle_positions: cycles, service_alerts: cycles });
+    const after = Number((await pool.query('SELECT count(*) FROM ingest.poll_run')).rows[0].count);
+    assert.equal(after - before, cycles * 3, 'durable polls');
+    const events = stderr.split('\n').flatMap(line => {
+      try { const event = JSON.parse(line); return event.event === 'ingest.cycle' ? [event] : []; }
+      catch { return []; }
+    });
+    assert.equal(events.length, cycles);
+    const [user, system, rssKiB, wallSeconds] = (await readFile(timeFile, 'utf8')).trim().split(/\s+/).map(Number);
+    assert.ok([user, system, rssKiB, wallSeconds].every(Number.isFinite) && rssKiB > 0);
+    return { name: spec.name, runtime: 'rust', date, trains: spec.trains, rotate: spec.rotate ?? false,
+      cpuMs: (user + system) * 1000, wallMs: wallSeconds * 1000, processMaxRssBytes: rssKiB * 1024,
+      report, samples: events };
   } finally {
-    try {
-      const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete, referenceCommit: baseline.sourceCommit,
-        environment: { node: process.version, arch: arch(), cpu: cpus()[0]?.model, logicalCpus: cpus().length },
-        fixture: { cycles, trips: tripCount, stopsPerTrip },
-        caveats: ['fresh Node process per scenario; local PostgreSQL CPU excluded','sampled memory and process lifetime high-water RSS', 'phase durations are wall time, not CPU attribution', 'fixture encoding outside CPU interval; fixture buffers in baseline memory', 'no absolute CPU or RSS regression gates on hosted runners'],
-        scenarios };
-      await writeAuditReport('worker-resource',report,[
-        '## Worker resource reference', '', 'Separate Node processes on a hosted runner, excluding PostgreSQL CPU. No absolute timing/RSS gates.',
-        '', '| Scenario | CPU ms | Wall ms | CPU ms/cycle | Peak RSS MiB (lifetime) | Heap after GC MiB | Cache candidates | CPU vs ref | RSS vs ref |',
-        '|---|---:|---:|---:|---:|---:|---:|---:|---:|',
-        ...scenarios.map(s => '| ' + [s.name,s.cpuMs.toFixed(1),s.wallMs.toFixed(1),s.cpuMsPerCycle?.toFixed(2)??'—',(s.processMaxRssBytes/1048576).toFixed(1),(s.afterGc.heapUsed/1048576).toFixed(1),s.peakCandidates,s.comparison.cpuDeltaPercent.toFixed(2)+'%',s.comparison.rssDeltaPercent.toFixed(2)+'%'].join(' | ') + ' |'),
-        '', 'Per-cycle CPU and sampled memory, cold/warm phases and wall-clock stage totals are available in JSON. Complete: ' + complete,
-      ].join('\n'));
-    } finally { await admin.end(); }
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
+async function measureStaticImport(directory, pool) {
+  const path = await buildTransferFixture(directory);
+  const started = performance.now(), cpu = process.cpuUsage();
+  const result = await importFixture(pool, directory, '', path);
+  const usage = process.cpuUsage(cpu);
+  return { name: 'static-import', runtime: 'typescript', cpuMs: (usage.user + usage.system) / 1000,
+    wallMs: performance.now() - started, result: { trips: result.trips, stopTimes: result.stopTimes } };
+}
+
+const admin = await prepareDatabase();
+const pool = workerPool();
+const directory = await mkdtemp(join(tmpdir(), 'atodotren-native-resource-'));
+const scenarios = [];
+let complete = false;
+try {
+  const date = (await admin.query('SELECT current_date::text AS date')).rows[0].date;
+  scenarios.push(await measureStaticImport(directory, pool));
+  for (const spec of specs) {
+    const result = await nativeScenario(spec, shiftDate(date, spec.offset), directory, pool);
+    scenarios.push(result);
+    console.log('NATIVE_RESOURCE_SCENARIO ' + JSON.stringify({ ...result, samples: undefined }));
+  }
+  complete = true;
+} finally {
+  try {
+    const report = { workloadVersion: 2, commit: process.env.GITHUB_SHA ?? null, complete,
+      historicalReference: 'tests/fixtures/worker-resource-baseline.json',
+      environment: { arch: arch(), cpu: cpus()[0]?.model, logicalCpus: cpus().length },
+      fixture: { cycles, trips: tripCount, stopsPerTrip, cadenceMs, alertsEveryCycle: true },
+      scenarios };
+    await writeAuditReport('worker-resource', report, [
+      '# Native isolated worker resource audit', '',
+      'The Rust child process is measured with GNU time, excluding the Node fixture server and PostgreSQL. Static import remains TypeScript. Version 2 uses real loopback HTTP and all three feeds every cycle; do not compare raw resource values to the historical TS workload as an equivalent benchmark.', '',
+      '| Scenario | Runtime | CPU ms | Wall ms | Peak RSS MiB |',
+      '|---|---|---:|---:|---:|',
+      ...scenarios.map(s => '| ' + [s.name, s.runtime, s.cpuMs.toFixed(1), s.wallMs.toFixed(1), s.processMaxRssBytes ? (s.processMaxRssBytes / 1048576).toFixed(1) : 'n/a'].join(' | ') + ' |'),
+      '', 'Complete: ' + complete, 'Functional gates are mandatory; numeric resources are diagnostic.'
+    ].join('\n'));
+  } finally {
+    await pool.end(); await admin.end(); await rm(directory, { recursive: true, force: true });
   }
 }

@@ -1,15 +1,17 @@
 name: Native archive compatibility (PR 40)
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/src/archive_spool.rs'
       - 'crates/worker-native/src/archive_producer.rs'
       - 'crates/worker-native/src/audit/archive.rs'
       - 'crates/worker-native/src/acquire.rs'
       - 'crates/worker-native/Cargo.lock'
-      - 'experiments/rust-worker/archive-interop.mjs'
+      - 'tests/native-runtime/archive-interop.mjs'
       - '.github/workflows/rust-worker-archive.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -45,4 +47,4 @@ jobs:
         run: |
           npm ci
           npm run build
-      - run: node experiments/rust-worker/archive-interop.mjs archive-reference
+      - run: node tests/native-runtime/archive-interop.mjs archive-reference

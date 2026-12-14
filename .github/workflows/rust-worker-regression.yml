@@ -1,12 +1,11 @@
 name: Native runtime regression
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/**'
-      - 'experiments/rust-worker/*.mjs'
-      - 'experiments/rust-worker/*.sh'
-      - 'packages/gtfs-realtime/**'
+      - 'tests/native-runtime/*.mjs'
+      - 'tests/native-runtime/*.sh'
       - 'packages/gtfs-static/**'
       - 'packages/canonical-journeys/**'
       - 'packages/db/**'
@@ -26,9 +25,8 @@ on:
     branches: [main]
     paths:
       - 'crates/worker-native/**'
-      - 'experiments/rust-worker/*.mjs'
-      - 'experiments/rust-worker/*.sh'
-      - 'packages/gtfs-realtime/**'
+      - 'tests/native-runtime/*.mjs'
+      - 'tests/native-runtime/*.sh'
       - 'packages/gtfs-static/**'
       - 'packages/canonical-journeys/**'
       - 'packages/db/**'
@@ -51,13 +49,15 @@ concurrency:
   group: native-regression-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  compare:
+  regression:
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    env:
+      NATIVE_REGRESSION_PREBUILT: 'true'
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0
@@ -67,65 +67,64 @@ jobs:
       - name: Check audit harness syntax and native source layout
         run: |
           test -f crates/worker-native/Cargo.toml
-          test ! -e experiments/rust-worker/lab
-          for file in experiments/rust-worker/*.mjs; do node --check "$file"; done
-          for file in experiments/rust-worker/*.sh; do bash -n "$file"; done
+          for file in tests/native-runtime/*.mjs; do node --check "$file"; done
+          for file in tests/native-runtime/*.sh; do bash -n "$file"; done
           bash -n scripts/build-native-candidate.sh
-      - name: Build both implementations once
+      - name: Build native runtime and auxiliary fixture tools
         id: build
         run: |
           npm ci
           npm run build
-          npm run lint
+          npm run test:compile
           cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
       - name: Rust unit tests
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: cargo test --locked --manifest-path crates/worker-native/Cargo.toml
       - name: Decoder
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node experiments/rust-worker/decoder.mjs
+        run: node tests/native-runtime/decoder.mjs
       - name: Temporal matching
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node experiments/rust-worker/temporal.mjs
+        run: node tests/native-runtime/temporal.mjs
       - name: Normalization
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node experiments/rust-worker/normalize.mjs
+        run: node tests/native-runtime/normalize.mjs
       - name: HTTP acquisition
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node experiments/rust-worker/acquisition.mjs
+        run: node tests/native-runtime/acquisition.mjs
       - name: SQLite spool
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node experiments/rust-worker/spool.mjs
+        run: node tests/native-runtime/spool.mjs
       - name: SMTP
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node experiments/rust-worker/smtp.mjs
+        run: node tests/native-runtime/smtp.mjs
       - name: SMTP TLS
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node experiments/rust-worker/smtp-tls.mjs
+        run: node tests/native-runtime/smtp-tls.mjs
       - name: PostgreSQL TLS
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/db-tls.sh
+        run: bash tests/native-runtime/db-tls.sh
       - name: Static cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/static-index.sh
+        run: bash tests/native-runtime/with-postgres.sh static-index
       - name: Evidence and closure
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/evidence.sh
+        run: bash tests/native-runtime/with-postgres.sh evidence
       - name: Persisted polls
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/persist.sh
+        run: bash tests/native-runtime/with-postgres.sh persist
       - name: Integrated worker
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/worker-core.sh
+        run: bash tests/native-runtime/with-postgres.sh worker-core
       - name: HTTP polling loop
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/poll-loop.sh
+        run: bash tests/native-runtime/with-postgres.sh poll-loop
       - name: Canonicalization
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/canonicalize.sh
+        run: bash tests/native-runtime/with-postgres.sh canonicalize
       - name: Analytics and retention
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: bash experiments/rust-worker/analytics.sh
+        run: bash tests/native-runtime/with-postgres.sh analytics
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

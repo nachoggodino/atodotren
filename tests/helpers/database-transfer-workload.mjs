@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { protobufTypes } from '@atodotren/gtfs-realtime';
+import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import { createStoredZip } from '../dist/helpers/zip.js';
 
 export const workloadVersion = 1;
@@ -84,7 +84,7 @@ export function feedFor(scenario, kind, clock, serviceDate) {
       }
     }
   }
-  return protobufTypes.FeedMessage.encode({
+  return GtfsRealtimeBindings.transit_realtime.FeedMessage.encode({
     header: { gtfsRealtimeVersion: '2.0', timestamp }, entity,
   }).finish();
 }

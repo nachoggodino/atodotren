@@ -44,4 +44,5 @@ export TEST_WEB_DATABASE_URL="postgresql://atodotren_web:$password@127.0.0.1:$po
 export TZ=UTC
 npm run build --silent
 npm run test:compile --silent
+cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
 node --expose-gc "scripts/$mode.mjs"

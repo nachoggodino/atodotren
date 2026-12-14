@@ -1,4 +1,4 @@
-name: Database storage audit
+name: Native database storage audit
 
 on:
   push:
@@ -17,7 +17,7 @@ jobs:
   audit:
     name: Database storage audit
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: actions/setup-node@v7.2.0

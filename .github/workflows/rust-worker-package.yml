@@ -1,14 +1,15 @@
-name: Experimental native runtime packaging
+name: Native runtime packaging
 on:
   push:
-    branches: [experiment/rust-worker, main]
+    branches: [main]
     paths:
       - 'crates/worker-native/**'
       - 'docker/worker-native/Dockerfile'
-      - 'experiments/rust-worker/runtime-package.mjs'
-      - 'experiments/rust-worker/poll-loop.sh'
-      - 'docker/worker/Dockerfile'
+      - 'tests/native-runtime/runtime-package.mjs'
+      - 'tests/native-runtime/with-postgres.sh'
       - '.github/workflows/rust-worker-package.yml'
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,10 +52,8 @@ jobs:
           node-version: 24.24.0
           cache: npm
       - run: npm ci
-      - name: Build the unchanged TypeScript rollback image
-        run: docker build --target runtime -f docker/worker/Dockerfile -t atodotren-worker:rollback-audit .
-      - name: Verify packaged TS to Rust to TS handoff with disposable DB, persistent volume and local feeds
-        run: bash experiments/rust-worker/poll-loop.sh --package
+      - name: Verify packaged native restart with disposable DB, persistent volume and local feeds
+        run: bash tests/native-runtime/with-postgres.sh runtime-package
       - name: Export verified runtime for isolated hardware audit
         run: |
           docker save atodotren-native:audit | gzip -1 > rust-package-report/native-runtime.tar.gz

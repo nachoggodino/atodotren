@@ -106,6 +106,10 @@ impl Data{
 #[derive(Default)]
 pub struct StaticCache{version:Option<Version>,checked:Option<i64>,covered:BTreeSet<Lookup>,data:Data,usable:bool}
 impl StaticCache{
+ fn observe_version(&mut self,v:Version,now:i64){
+  if self.version.as_ref()!=Some(&v){self.version=Some(v);self.data=Data::default();self.covered.clear();self.usable=false;}
+  self.checked=Some(now);
+ }
  pub fn offline(&self,req:&Value)->Result<(Value,bool)>{self.fallback(req,&requested(req))}
  fn fallback(&self,req:&Value,wanted:&BTreeSet<Lookup>)->Result<(Value,bool)>{
   if !self.usable{return Err("no usable static index".into())}
@@ -116,7 +120,7 @@ impl StaticCache{
   let wanted=requested(req);
   if self.checked.map_or(true,|t|now<t||now-t>=CHECK_MS){
    let read=if fail_version{Err("injected version failure".into())}else{version(pg)};
-   match read{Ok(v)=>{if self.version.as_ref()!=Some(&v){self.version=Some(v);self.data=Data::default();self.covered.clear();self.usable=false;}self.checked=Some(now);},Err(_)=>return self.fallback(req,&wanted)}
+   match read{Ok(v)=>self.observe_version(v,now),Err(_)=>return self.fallback(req,&wanted)}
   }
   let v=self.version.as_ref().ok_or("version")?;
   let mut missing:BTreeSet<_>=wanted.difference(&self.covered).cloned().collect();
@@ -141,4 +145,40 @@ pub fn run(f:&Value)->Result<Value>{
   match r{Ok((index,fallback))=>out.push(json!({"index":index,"fallback":fallback})),Err(_) if req["expectError"]==true=>out.push(json!({"error":true})),Err(e)=>return Err(e)}
  }
  Ok(json!(out))
+}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test]
+ fn version_transition_invalidates_positive_and_negative_cache(){
+  let mut cache=StaticCache::default();
+  cache.observe_version(Version(10,Some(9)),0);
+  let req=json!({"routes":["10R1"],"descriptors":[{"tripId":"missing"}]});
+  cache.covered=requested(&req);
+  cache.data.routes.insert("10R1".into(),json!({"feedVersionId":"10","lineId":"1"}));
+  cache.usable=true;
+  cache.observe_version(Version(10,Some(9)),CHECK_MS);
+  let(index,fallback)=cache.offline(&req).unwrap();
+  assert!(fallback);
+  assert_eq!(index["alertRoutes"]["10R1"]["feedVersionId"],"10");
+  assert_eq!(index["incompleteLookupKeys"],json!([]));
+  cache.observe_version(Version(11,Some(10)),2*CHECK_MS);
+  assert!(cache.offline(&req).is_err());
+  assert!(cache.covered.is_empty());
+  assert!(cache.data.routes.is_empty());
+  assert!(cache.data.candidates.is_empty());
+  assert!(cache.data.calendars.is_empty());
+  assert!(cache.data.stops.is_empty());
+ }
+ #[test]
+ fn calendar_exceptions_override_weekdays_and_date_range(){
+  let calendar=json!({"startDate":"2026-08-01","endDate":"2026-08-31","weekdays":[false,true,true,true,true,true,false],"exceptions":{"2026-08-18":2,"2026-08-22":1,"2026-09-01":1}});
+  assert!(service_runs(&calendar,"2026-08-17"));
+  assert!(!service_runs(&calendar,"2026-08-18"));
+  assert!(service_runs(&calendar,"2026-08-22"));
+  assert!(!service_runs(&calendar,"2026-08-23"));
+  assert!(service_runs(&calendar,"2026-09-01"));
+  assert!(!service_runs(&calendar,"2026-09-02"));
+ }
 }

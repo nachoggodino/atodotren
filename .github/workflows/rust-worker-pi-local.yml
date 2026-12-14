@@ -1,4 +1,4 @@
-name: Experimental local Pi build and resource audit
+name: Native local Pi build and resource audit
 on:
   workflow_dispatch:
 permissions:
@@ -10,9 +10,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Validate shell syntax
-        run: bash -n experiments/rust-worker/pi-audit-local.sh && bash -n experiments/rust-worker/pi-audit.sh
+        run: bash -n tests/native-runtime/pi-audit-local.sh && bash -n tests/native-runtime/pi-audit.sh
       - name: Build from Git and run isolated resource audit
-        run: PI_AUDIT_CYCLES=20 bash experiments/rust-worker/pi-audit-local.sh "$GITHUB_SHA"
+        run: PI_AUDIT_CYCLES=20 bash tests/native-runtime/pi-audit-local.sh "$GITHUB_SHA"
       - name: Show build diagnostics without exporting environment
         if: always()
         run: |

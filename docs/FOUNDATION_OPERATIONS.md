@@ -1,5 +1,7 @@
 # Atodotren
 
+**Historical document:** The foundation runbook below records pre-Rust implementation decisions and acceptance evidence. The retired daemon commands, manual replay and TS-only acceptance scripts are no longer available. For current deployment and recovery use [the native production runbook](NATIVE_WORKER.md) and [TESTING.md](../TESTING.md). Static imports, migrations and manual administrative operations still use TypeScript.
+
 Milestone 5 CI readiness adds a provider-neutral reporting layer and a private,
 read-only Telegram operations service to the accepted Milestone 4 evidence foundation.
 The service is a separate portable container, uses least-privilege PostgreSQL reporting
@@ -118,12 +120,7 @@ spool writability/size/pending/dropped counts, and heartbeat configuration.
 
 ## Commands
 
-The CLI contract is visible with `npm run worker -- --help`. Milestone 5 implements
-`worker report` in addition to the accepted ingestion, canonicalization, aggregation,
-finalization, replay and doctor commands. `worker report` emits stable bounded JSON by
-default or concise text with `--text`. Legacy worker Telegram delivery is disabled at
-the Milestone 5 CLI boundary; SMTP compatibility remains, while `telegram-ops` is the
-sole Telegram Bot API sender. Usage errors exit `2`; runtime failures exit `1`.
+The administrative CLI contract is visible with `npm run worker -- --help`. It provides static import, manual canonicalization, closure, repair, aggregation, finalization, reporting, doctor and explicit notification testing. Continuous ingestion and automatic maintenance belong exclusively to the native runtime. `worker report` emits bounded JSON or concise text with `--text`. Telegram delivery belongs exclusively to `telegram-ops`. Usage errors exit `2`; runtime failures exit `1`.
 
 ## Realtime ingestion
 
@@ -132,14 +129,7 @@ Production defaults to RENFE's protobuf feeds at `trip_updates.pb`,
 in the same non-overlapping 30-second cycle; alerts run every 60 seconds. Each
 endpoint has a validated URL and independent enable flag in `example.env`.
 
-Run continuously, once, or for a bounded number of cycles:
-
-```sh
-npm run worker -- ingest
-npm run worker -- maintain --once
-npm run worker -- ingest --once
-npm run worker -- ingest --cycles 2
-```
+For continuous ingestion, native one-shot operation and production deployment, follow [the native runbook](NATIVE_WORKER.md).
 
 Requests time out after 10 seconds, responses are capped at 32 MiB, and one
 transient network/timeout/5xx failure is retried after 3–5 seconds of jitter.
@@ -375,19 +365,13 @@ partitions are not reconstructed from monthly aggregates.
 
 ## SQLite spool, heartbeat, and alerts
 
-The Node 24 built-in SQLite queue stores normalized pending writes, never national
+The native SQLite queue stores normalized pending writes, never national
 protobuf bodies. It is FIFO and replay-safe, defaults to a 1 GiB hard limit, is
 capped at 10 GiB, and rejects logical backlog older than 48 hours. Under pressure
 it drops replaceable vehicle positions first and records exact reasons/counts.
 Compose mounts it at `/spool/realtime.sqlite` on the `realtime-spool` volume.
 
-Inspect and explicitly replay it:
-
-```sh
-npm run worker -- doctor
-npm run worker -- replay
-docker compose --env-file .env run --rm --no-deps worker replay
-```
+Inspect it with `npm run worker -- doctor` (read-only spool inspection). Rust automatically drains pending entries after PostgreSQL recovers; there is no separate replay command.
 
 `HEARTBEAT_URL` is optional and is called only after a successful fetch plus
 durable PostgreSQL or spool persistence. SMTP (`SMTP_HOST`, `SMTP_FROM`, `SMTP_TO`,
@@ -413,12 +397,10 @@ Telegram delivery failures belong to `telegram-ops`; its bounded PostgreSQL stat
 tracks attempts and successful message IDs without retaining message bodies, rendered
 reports, chart bytes, Bot API responses, or credentials.
 
-Explicitly test the worker-owned real SMTP/heartbeat channels from the built
-Compose worker only when a labelled test and heartbeat call are intended:
+Explicitly test configured SMTP/heartbeat channels from the administrative CLI only when a labelled test and heartbeat call are intended:
 
 ```sh
-docker compose --env-file .env run --rm --no-deps worker \
-  test-notifications --confirm-send
+npm run worker -- test-notifications --confirm-send
 ```
 
 The worker command never sends Telegram in Milestone 5. It exits nonzero if a
@@ -593,19 +575,9 @@ npm run docker:build:multiarch
 The archive is written to the ignored file `atodotren-worker-multiarch.tar`. If the local default Buildx driver cannot export multiple platforms, create a container-backed builder first with `docker buildx create --driver docker-container --use`.
 
 TypeScript compilation runs on the build platform, while `npm ci --omit=dev` runs
-separately on each target platform. The spool uses Node 24's built-in SQLite, so
-Milestone 4 introduces no third-party native addon; both architectures still run
-their own production dependency installation.
+separately on each target platform for the auxiliary TypeScript image. The Rust production image is built and pinned separately as described in [the native runbook](NATIVE_WORKER.md).
 
-Start the ordinary Compose sequence after building the shared
-`atodotren-worker:milestone-5` image. PostgreSQL becomes healthy,
-migrations complete, `static-import` uses its configured URL (or the default
-official RENFE source), the bounded spool volume is initialized, and continuous
-ingestion starts only after a real active version exists:
-
-```sh
-docker compose --env-file .env up
-```
+The local database, static import and auxiliary images are separate from the verified native production image. Use the isolated Compose smoke described below for a complete local runtime check. The production profile deliberately rejects local PostgreSQL.
 
 Inspect state and logs, then stop safely:
 
@@ -633,73 +605,7 @@ never claims the primary stack's configured host port. Its project name, contain
 network, and volume are isolated and removed on success, failure, `SIGINT`, or
 `SIGTERM`; the primary stack is neither stopped nor mutated.
 
-Run the opt-in bounded real RENFE smoke (one static download and two realtime
-cycles by default) only when external access is intended:
-
-```sh
-ATODOTREN_REAL_REALTIME_SMOKE=1 npm run test:real-realtime
-```
-
-It uses disposable local PostgreSQL and a temporary spool, prints per-feed bytes,
-timings, match classifications, evidence/live/alert counts, verifies empty replay
-and Madrid-only filtered payloads, and cleans all transient data. Ordinary CI does
-not contact RENFE.
-
-The bounded run on 2026-08-17 verified that all three official defaults were live
-GTFS-Realtime 2.0 `FULL_DATASET` protobuf feeds. Two cycles made six successful
-requests totaling 168,792 bytes: 48 Madrid matches, 136 clear non-Madrid entities,
-682 unmatched entities, and zero malformed entities. They produced 12 changed
-evidence rows, suppressed 12 identical repeats, and left six current vehicles and
-12 current alerts. The compressed retained Madrid subset was 4,724 bytes; no
-national protobuf or clear national entity was stored. The SQLite spool remained
-empty and an explicit replay inserted nothing. This short observation does not
-establish feed completeness or satisfy the unattended gate.
-
-Many national trip and vehicle descriptors in the observed feed omitted
-`route_id`. They are therefore counted as unmatched and discarded, not guessed as
-non-Madrid. The default matching-collapse floor is conservatively 2% for this
-national-feed denominator and remains configurable with
-`INGEST_MATCHING_RATE_MINIMUM`. The completed 48-hour run measured 31.30%
-aggregate matching, so the alert correction does not alter matching logic or
-this gate.
-
-The unattended acceptance gate is intentionally separate from implementation
-verification. A future evidence run can use:
-
-```sh
-ATODOTREN_ACCEPTANCE_HOURS=48 npm run accept:realtime -- .env
-```
-
-The script samples container CPU/memory and spool peak, then reports poll coverage,
-matching/fallback/ambiguous/malformed rates, changed versus repeated evidence,
-relation/index sizes, endpoint failures, incident/recovery state, and heartbeat
-state. It leaves the stack running for inspection and exits nonzero if the worker
-is no longer running, the derived minimum poll count is missed, successful poll
-coverage is below 90%, matching/malformed thresholds fail, the spool is nonempty
-or has dropped operations, or a notified incident remains unresolved. Pending,
-below-threshold episodes remain in the report for diagnosis but do not fail the
-gate. Resource samples are JSON records; invalid Docker zero-memory readings fall
-back to the container cgroup, or are explicitly marked unavailable. The default
-minimum poll count is 90% of the polls implied by enabled feeds, configured
-intervals, and run duration. Useful overrides are `ATODOTREN_ACCEPTANCE_MIN_POLLS`,
-`ATODOTREN_ACCEPTANCE_MIN_POLL_RATIO`,
-`ATODOTREN_ACCEPTANCE_MIN_SUCCESS_COVERAGE`,
-`ATODOTREN_ACCEPTANCE_MIN_MATCHING_RATE`, and
-`ATODOTREN_ACCEPTANCE_MAX_MALFORMED_RATE`. Matching and malformed defaults come
-from `INGEST_MATCHING_RATE_MINIMUM` and `INGEST_MALFORMED_RATE_MAXIMUM`.
-
-The command uses the Compose `postgres-data` and `realtime-spool` named volumes
-and deliberately leaves both, plus the running stack, available for inspection.
-The accepted run produced 14,384 polls with 99.74% successful coverage, 31.30%
-aggregate Madrid matching, 0.01% malformed entities, zero ambiguous matches,
-161,793 changed evidence rows, and 435,726 identical repeats suppressed. It ended
-with no spool backlog or dropped operations and used approximately 185 MB across
-realtime ingest/operations relations. No second 48-hour run is required for the
-notification correction.
-
-The temporary Pi acceptance monitor has been removed. Its replacement is the
-portable `telegram-ops` service described below; host metrics are optional read-only
-inputs rather than a separate acceptance script.
+The current public-feed replay and isolated resource audits are documented in [TESTING.md](../TESTING.md) and [the native test harness](../tests/native-runtime/README.md). Historical acceptance measurements remain available in Git.
 
 ## Diagnosing failures
 
@@ -710,7 +616,7 @@ inputs rather than a separate acceptance script.
 - `doctor` reports permissions: confirm `DATABASE_URL` uses `atodotren_worker`, not the migration/admin credential, and rerun migrations with `MIGRATION_DATABASE_URL` using `atodotren_migrator`.
 - `doctor` reports no active static version: inspect recent rejected metadata, correct the mapping/source problem, then run `worker import-static` with a changed/fixed ZIP. A rejected checksum is not silently retried as a new version.
 - `feeds.realtime` is stale: inspect `ingest.poll_run`, endpoint enable/URL values, and worker logs. A configured endpoint can be disabled independently if RENFE withdraws it.
-- Spool growth or replay failure: run `worker doctor`, preserve the spool volume, restore PostgreSQL, then run `worker replay`; do not delete the SQLite file while entries remain.
+- Spool growth or replay failure: run `worker doctor`, preserve the spool volume, restore PostgreSQL and verify automatic native replay; do not delete the SQLite file while entries remain.
 - `archive.*`, `csv.*`, `mapping.*`, or `canary.*`: use the bounded error code and counts in the import report; raw national records are intentionally unavailable.
 - A migration reports missing membership: the login must be granted `atodotren_migration_admin` with `ADMIN FALSE, INHERIT FALSE, SET TRUE`. Never grant that role to the runtime login.
 - Docker is unavailable in WSL: enable the distribution under Docker Desktop's WSL integration settings. Container tests fail rather than report a skip.

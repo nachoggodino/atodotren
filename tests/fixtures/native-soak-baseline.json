@@ -1,0 +1,724 @@
+{
+  "workloadVersion": 1,
+  "sourceCommit": "aa61df0a5454d8fca011442b488ad8eb93146224",
+  "sourceRun": 49252881269,
+  "serviceDate": "2026-12-15",
+  "scenarios": {
+    "arm64-60-480": {
+      "sourceJob": 151527122150,
+      "cycles": 60,
+      "trains": 480,
+      "interval": 1000,
+      "maintenanceInterval": 2000,
+      "typescript": {
+        "rows": {
+          "polls": 180,
+          "evidence": 86880,
+          "journeys": 480,
+          "stops": 6240
+        },
+        "semanticDigest": "0d03e886780980468e18e0e9f442ee6ec7fb177ae13f58c99838d2f68ea5999d",
+        "workerReport": {
+          "evidenceInserted": 86880,
+          "evidenceRepeated": 28320,
+          "matchedMadrid": 57600,
+          "responseBytes": 5474340
+        },
+        "maintenanceCycles": 49,
+        "resources": {
+          "worker": {
+            "sampleCount": 857,
+            "warmFirstMedianRssMiB": 241.640625,
+            "warmLastMedianRssMiB": 243.84375,
+            "peakRssMiB": 244.52734375,
+            "warmMedianRssMiB": 243.39453125,
+            "warmMedianPssMiB": 207.8623046875,
+            "cpuMs": 23140
+          },
+          "maintenance": {
+            "sampleCount": 964,
+            "warmFirstMedianRssMiB": 155.76953125,
+            "warmLastMedianRssMiB": 202.15625,
+            "peakRssMiB": 204.8359375,
+            "warmMedianRssMiB": 202.08203125,
+            "warmMedianPssMiB": 164.0869140625,
+            "cpuMs": 11350
+          },
+          "combined": {
+            "sampleCount": 857,
+            "warmFirstMedianRssMiB": 397.390625,
+            "warmLastMedianRssMiB": 446.05859375,
+            "peakRssMiB": 449.359375,
+            "warmMedianRssMiB": 444.84765625,
+            "warmMedianPssMiB": 371.33203125,
+            "cpuMs": 33170
+          }
+        },
+        "database": {
+          "wire": {
+            "worker": {
+              "sentBytes": 232666123,
+              "receivedBytes": 8529046,
+              "dataRows": 29462,
+              "dataRowBytes": 1991684,
+              "serverMessages": 757385,
+              "connections": 5
+            },
+            "maintenance": {
+              "sentBytes": 84817938,
+              "receivedBytes": 54207246,
+              "dataRows": 226569,
+              "dataRowBytes": 42763466,
+              "serverMessages": 502418,
+              "connections": 1
+            }
+          },
+          "storageBefore": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 868352,
+            "operations": 401408
+          },
+          "storageAfter": {
+            "analytics": 1482752,
+            "core": 9117696,
+            "gtfs_static": 3383296,
+            "ingest": 57065472,
+            "operations": 401408
+          },
+          "storageGrowth": {
+            "analytics": 1179648,
+            "core": 3284992,
+            "gtfs_static": 8192,
+            "ingest": 56197120,
+            "operations": 0
+          }
+        }
+      },
+      "rust": {
+        "rows": {
+          "polls": 180,
+          "evidence": 86880,
+          "journeys": 480,
+          "stops": 6240
+        },
+        "semanticDigest": "0d03e886780980468e18e0e9f442ee6ec7fb177ae13f58c99838d2f68ea5999d",
+        "workerReport": {
+          "evidenceInserted": 86880,
+          "evidenceRepeated": 28320,
+          "matchedMadrid": 57600,
+          "responseBytes": 5474340
+        },
+        "maintenanceCycles": 44,
+        "resources": {
+          "worker": {
+            "sampleCount": 754,
+            "warmFirstMedianRssMiB": 36.37890625,
+            "warmLastMedianRssMiB": 36.37890625,
+            "peakRssMiB": 41.3359375,
+            "warmMedianRssMiB": 36.37890625,
+            "warmMedianPssMiB": 32.7626953125,
+            "cpuMs": 14580
+          },
+          "maintenance": {
+            "sampleCount": 861,
+            "warmFirstMedianRssMiB": 9.03515625,
+            "warmLastMedianRssMiB": 9.25,
+            "peakRssMiB": 9.546875,
+            "warmMedianRssMiB": 9.19140625,
+            "warmMedianPssMiB": 5.7001953125,
+            "cpuMs": 4840
+          },
+          "combined": {
+            "sampleCount": 754,
+            "warmFirstMedianRssMiB": 45.421875,
+            "warmLastMedianRssMiB": 45.62890625,
+            "peakRssMiB": 50.5859375,
+            "warmMedianRssMiB": 45.62890625,
+            "warmMedianPssMiB": 38.521484375,
+            "cpuMs": 18640
+          }
+        },
+        "database": {
+          "wire": {
+            "worker": {
+              "sentBytes": 194629873,
+              "receivedBytes": 18489730,
+              "dataRows": 29463,
+              "dataRowBytes": 2061012,
+              "serverMessages": 648297,
+              "connections": 1
+            },
+            "maintenance": {
+              "sentBytes": 39012872,
+              "receivedBytes": 50488699,
+              "dataRows": 116193,
+              "dataRowBytes": 46188139,
+              "serverMessages": 282873,
+              "connections": 1
+            }
+          },
+          "storageBefore": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 868352,
+            "operations": 401408
+          },
+          "storageAfter": {
+            "analytics": 1482752,
+            "core": 9076736,
+            "gtfs_static": 3383296,
+            "ingest": 58114048,
+            "operations": 434176
+          },
+          "storageGrowth": {
+            "analytics": 1179648,
+            "core": 3244032,
+            "gtfs_static": 8192,
+            "ingest": 57245696,
+            "operations": 32768
+          }
+        }
+      }
+    },
+    "arm64-300-120": {
+      "sourceJob": 151527122514,
+      "cycles": 300,
+      "trains": 120,
+      "interval": 1000,
+      "maintenanceInterval": 2000,
+      "typescript": {
+        "rows": {
+          "polls": 900,
+          "evidence": 108120,
+          "journeys": 120,
+          "stops": 1560
+        },
+        "semanticDigest": "b4b0154d86a34a7c69424747f9073fdda123674f5a135125b9fc9d75ff008af0",
+        "workerReport": {
+          "evidenceInserted": 108120,
+          "evidenceRepeated": 35880,
+          "matchedMadrid": 72000,
+          "responseBytes": 6851700
+        },
+        "maintenanceCycles": 152,
+        "resources": {
+          "worker": {
+            "sampleCount": 2990,
+            "warmFirstMedianRssMiB": 226.7734375,
+            "warmLastMedianRssMiB": 232.0859375,
+            "peakRssMiB": 232.44921875,
+            "warmMedianRssMiB": 231.671875,
+            "warmMedianPssMiB": 196.1513671875,
+            "cpuMs": 26710
+          },
+          "maintenance": {
+            "sampleCount": 3035,
+            "warmFirstMedianRssMiB": 204.13671875,
+            "warmLastMedianRssMiB": 212.9921875,
+            "peakRssMiB": 217.59375,
+            "warmMedianRssMiB": 212.6328125,
+            "warmMedianPssMiB": 174.65234375,
+            "cpuMs": 28090
+          },
+          "combined": {
+            "sampleCount": 2990,
+            "warmFirstMedianRssMiB": 430.0390625,
+            "warmLastMedianRssMiB": 445.078125,
+            "peakRssMiB": 449.2734375,
+            "warmMedianRssMiB": 444.30859375,
+            "warmMedianPssMiB": 370.8037109375,
+            "cpuMs": 54490
+          }
+        },
+        "database": {
+          "wire": {
+            "worker": {
+              "sentBytes": 291762983,
+              "receivedBytes": 11603090,
+              "dataRows": 37022,
+              "dataRowBytes": 2264204,
+              "serverMessages": 962390,
+              "connections": 5
+            },
+            "maintenance": {
+              "sentBytes": 271526993,
+              "receivedBytes": 83509655,
+              "dataRows": 393936,
+              "dataRowBytes": 47693249,
+              "serverMessages": 1270361,
+              "connections": 1
+            }
+          },
+          "storageBefore": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 868352,
+            "operations": 401408
+          },
+          "storageAfter": {
+            "analytics": 860160,
+            "core": 6889472,
+            "gtfs_static": 3383296,
+            "ingest": 60104704,
+            "operations": 434176
+          },
+          "storageGrowth": {
+            "analytics": 557056,
+            "core": 1056768,
+            "gtfs_static": 8192,
+            "ingest": 59236352,
+            "operations": 32768
+          }
+        }
+      },
+      "rust": {
+        "rows": {
+          "polls": 900,
+          "evidence": 108120,
+          "journeys": 120,
+          "stops": 1560
+        },
+        "semanticDigest": "b4b0154d86a34a7c69424747f9073fdda123674f5a135125b9fc9d75ff008af0",
+        "workerReport": {
+          "evidenceInserted": 108120,
+          "evidenceRepeated": 35880,
+          "matchedMadrid": 72000,
+          "responseBytes": 6851700
+        },
+        "maintenanceCycles": 152,
+        "resources": {
+          "worker": {
+            "sampleCount": 2985,
+            "warmFirstMedianRssMiB": 16.71484375,
+            "warmLastMedianRssMiB": 16.51953125,
+            "peakRssMiB": 18.2890625,
+            "warmMedianRssMiB": 16.51953125,
+            "warmMedianPssMiB": 12.9072265625,
+            "cpuMs": 18080
+          },
+          "maintenance": {
+            "sampleCount": 3031,
+            "warmFirstMedianRssMiB": 9.04296875,
+            "warmLastMedianRssMiB": 9.05859375,
+            "peakRssMiB": 9.31640625,
+            "warmMedianRssMiB": 9.05859375,
+            "warmMedianPssMiB": 5.5673828125,
+            "cpuMs": 14830
+          },
+          "combined": {
+            "sampleCount": 2985,
+            "warmFirstMedianRssMiB": 25.74609375,
+            "warmLastMedianRssMiB": 25.578125,
+            "peakRssMiB": 27.34765625,
+            "warmMedianRssMiB": 25.578125,
+            "warmMedianPssMiB": 18.474609375,
+            "cpuMs": 32710
+          }
+        },
+        "database": {
+          "wire": {
+            "worker": {
+              "sentBytes": 245019266,
+              "receivedBytes": 24112982,
+              "dataRows": 37023,
+              "dataRowBytes": 2281692,
+              "serverMessages": 838170,
+              "connections": 1
+            },
+            "maintenance": {
+              "sentBytes": 140026429,
+              "receivedBytes": 84165059,
+              "dataRows": 213716,
+              "dataRowBytes": 68752188,
+              "serverMessages": 805418,
+              "connections": 1
+            }
+          },
+          "storageBefore": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 868352,
+            "operations": 401408
+          },
+          "storageAfter": {
+            "analytics": 868352,
+            "core": 6832128,
+            "gtfs_static": 3383296,
+            "ingest": 59899904,
+            "operations": 434176
+          },
+          "storageGrowth": {
+            "analytics": 565248,
+            "core": 999424,
+            "gtfs_static": 8192,
+            "ingest": 59031552,
+            "operations": 32768
+          }
+        }
+      }
+    },
+    "arm64-60-120": {
+      "sourceJob": 151527122570,
+      "cycles": 60,
+      "trains": 120,
+      "interval": 1000,
+      "maintenanceInterval": 2000,
+      "typescript": {
+        "rows": {
+          "polls": 180,
+          "evidence": 21720,
+          "journeys": 120,
+          "stops": 1560
+        },
+        "semanticDigest": "b4b0154d86a34a7c69424747f9073fdda123674f5a135125b9fc9d75ff008af0",
+        "workerReport": {
+          "evidenceInserted": 21720,
+          "evidenceRepeated": 7080,
+          "matchedMadrid": 14400,
+          "responseBytes": 1370340
+        },
+        "maintenanceCycles": 32,
+        "resources": {
+          "worker": {
+            "sampleCount": 594,
+            "warmFirstMedianRssMiB": 174.01953125,
+            "warmLastMedianRssMiB": 217.66015625,
+            "peakRssMiB": 217.9453125,
+            "warmMedianRssMiB": 214.19921875,
+            "warmMedianPssMiB": 178.689453125,
+            "cpuMs": 6610
+          },
+          "maintenance": {
+            "sampleCount": 640,
+            "warmFirstMedianRssMiB": 155.4609375,
+            "warmLastMedianRssMiB": 214.03125,
+            "peakRssMiB": 214.05078125,
+            "warmMedianRssMiB": 194.56640625,
+            "warmMedianPssMiB": 157.83203125,
+            "cpuMs": 7050
+          },
+          "combined": {
+            "sampleCount": 594,
+            "warmFirstMedianRssMiB": 329.34375,
+            "warmLastMedianRssMiB": 431.69140625,
+            "peakRssMiB": 431.85546875,
+            "warmMedianRssMiB": 403.1484375,
+            "warmMedianPssMiB": 329.654296875,
+            "cpuMs": 13400
+          }
+        },
+        "database": {
+          "wire": {
+            "worker": {
+              "sentBytes": 58427934,
+              "receivedBytes": 2371730,
+              "dataRows": 7502,
+              "dataRowBytes": 499484,
+              "serverMessages": 192710,
+              "connections": 5
+            },
+            "maintenance": {
+              "sentBytes": 54629340,
+              "receivedBytes": 16775306,
+              "dataRows": 79119,
+              "dataRowBytes": 9563862,
+              "serverMessages": 255630,
+              "connections": 1
+            }
+          },
+          "storageBefore": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 868352,
+            "operations": 401408
+          },
+          "storageAfter": {
+            "analytics": 671744,
+            "core": 6897664,
+            "gtfs_static": 3383296,
+            "ingest": 13320192,
+            "operations": 401408
+          },
+          "storageGrowth": {
+            "analytics": 368640,
+            "core": 1064960,
+            "gtfs_static": 8192,
+            "ingest": 12451840,
+            "operations": 0
+          }
+        }
+      },
+      "rust": {
+        "rows": {
+          "polls": 180,
+          "evidence": 21720,
+          "journeys": 120,
+          "stops": 1560
+        },
+        "semanticDigest": "b4b0154d86a34a7c69424747f9073fdda123674f5a135125b9fc9d75ff008af0",
+        "workerReport": {
+          "evidenceInserted": 21720,
+          "evidenceRepeated": 7080,
+          "matchedMadrid": 14400,
+          "responseBytes": 1370340
+        },
+        "maintenanceCycles": 32,
+        "resources": {
+          "worker": {
+            "sampleCount": 591,
+            "warmFirstMedianRssMiB": 16.9140625,
+            "warmLastMedianRssMiB": 16.54296875,
+            "peakRssMiB": 18.26171875,
+            "warmMedianRssMiB": 16.76171875,
+            "warmMedianPssMiB": 14.6357421875,
+            "cpuMs": 3790
+          },
+          "maintenance": {
+            "sampleCount": 637,
+            "warmFirstMedianRssMiB": 9.0078125,
+            "warmLastMedianRssMiB": 9.0546875,
+            "peakRssMiB": 9.3125,
+            "warmMedianRssMiB": 9.0390625,
+            "warmMedianPssMiB": 5.5478515625,
+            "cpuMs": 3160
+          },
+          "combined": {
+            "sampleCount": 591,
+            "warmFirstMedianRssMiB": 25.9375,
+            "warmLastMedianRssMiB": 25.59765625,
+            "peakRssMiB": 27.31640625,
+            "warmMedianRssMiB": 25.7734375,
+            "warmMedianPssMiB": 20.134765625,
+            "cpuMs": 6830
+          }
+        },
+        "database": {
+          "wire": {
+            "worker": {
+              "sentBytes": 49047661,
+              "receivedBytes": 4893302,
+              "dataRows": 7503,
+              "dataRowBytes": 516972,
+              "serverMessages": 167850,
+              "connections": 1
+            },
+            "maintenance": {
+              "sentBytes": 28167466,
+              "receivedBytes": 16908346,
+              "dataRows": 42956,
+              "dataRowBytes": 13804815,
+              "serverMessages": 162338,
+              "connections": 1
+            }
+          },
+          "storageBefore": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 868352,
+            "operations": 401408
+          },
+          "storageAfter": {
+            "analytics": 655360,
+            "core": 6815744,
+            "gtfs_static": 3383296,
+            "ingest": 13213696,
+            "operations": 401408
+          },
+          "storageGrowth": {
+            "analytics": 352256,
+            "core": 983040,
+            "gtfs_static": 8192,
+            "ingest": 12345344,
+            "operations": 0
+          }
+        }
+      }
+    },
+    "x64-60-120": {
+      "sourceJob": 151527122637,
+      "cycles": 60,
+      "trains": 120,
+      "interval": 1000,
+      "maintenanceInterval": 2000,
+      "typescript": {
+        "rows": {
+          "polls": 180,
+          "evidence": 21720,
+          "journeys": 120,
+          "stops": 1560
+        },
+        "semanticDigest": "b4b0154d86a34a7c69424747f9073fdda123674f5a135125b9fc9d75ff008af0",
+        "workerReport": {
+          "evidenceInserted": 21720,
+          "evidenceRepeated": 7080,
+          "matchedMadrid": 14400,
+          "responseBytes": 1370340
+        },
+        "maintenanceCycles": 32,
+        "resources": {
+          "worker": {
+            "sampleCount": 592,
+            "warmFirstMedianRssMiB": 177.58984375,
+            "warmLastMedianRssMiB": 203.609375,
+            "peakRssMiB": 205.69140625,
+            "warmMedianRssMiB": 195.30078125,
+            "warmMedianPssMiB": 157.0615234375,
+            "cpuMs": 3220
+          },
+          "maintenance": {
+            "sampleCount": 637,
+            "warmFirstMedianRssMiB": 160.984375,
+            "warmLastMedianRssMiB": 204.3515625,
+            "peakRssMiB": 204.94140625,
+            "warmMedianRssMiB": 204.0390625,
+            "warmMedianPssMiB": 163.3662109375,
+            "cpuMs": 3100
+          },
+          "combined": {
+            "sampleCount": 592,
+            "warmFirstMedianRssMiB": 338.3984375,
+            "warmLastMedianRssMiB": 407.9609375,
+            "peakRssMiB": 410.6328125,
+            "warmMedianRssMiB": 392.40234375,
+            "warmMedianPssMiB": 318.103515625,
+            "cpuMs": 6200
+          }
+        },
+        "database": {
+          "wire": {
+            "worker": {
+              "sentBytes": 58427843,
+              "receivedBytes": 2371730,
+              "dataRows": 7502,
+              "dataRowBytes": 499484,
+              "serverMessages": 192710,
+              "connections": 5
+            },
+            "maintenance": {
+              "sentBytes": 54701507,
+              "receivedBytes": 16791907,
+              "dataRows": 79195,
+              "dataRowBytes": 9570983,
+              "serverMessages": 255938,
+              "connections": 1
+            }
+          },
+          "storageBefore": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 868352,
+            "operations": 401408
+          },
+          "storageAfter": {
+            "analytics": 614400,
+            "core": 6774784,
+            "gtfs_static": 3383296,
+            "ingest": 13426688,
+            "operations": 401408
+          },
+          "storageGrowth": {
+            "analytics": 311296,
+            "core": 942080,
+            "gtfs_static": 8192,
+            "ingest": 12558336,
+            "operations": 0
+          }
+        }
+      },
+      "rust": {
+        "rows": {
+          "polls": 180,
+          "evidence": 21720,
+          "journeys": 120,
+          "stops": 1560
+        },
+        "semanticDigest": "b4b0154d86a34a7c69424747f9073fdda123674f5a135125b9fc9d75ff008af0",
+        "workerReport": {
+          "evidenceInserted": 21720,
+          "evidenceRepeated": 7080,
+          "matchedMadrid": 14400,
+          "responseBytes": 1370340
+        },
+        "maintenanceCycles": 32,
+        "resources": {
+          "worker": {
+            "sampleCount": 590,
+            "warmFirstMedianRssMiB": 18.62890625,
+            "warmLastMedianRssMiB": 18.625,
+            "peakRssMiB": 19.96875,
+            "warmMedianRssMiB": 18.62109375,
+            "warmMedianPssMiB": 14.19921875,
+            "cpuMs": 2310
+          },
+          "maintenance": {
+            "sampleCount": 635,
+            "warmFirstMedianRssMiB": 10.4921875,
+            "warmLastMedianRssMiB": 10.5390625,
+            "peakRssMiB": 10.7890625,
+            "warmMedianRssMiB": 10.5234375,
+            "warmMedianPssMiB": 6.083984375,
+            "cpuMs": 1560
+          },
+          "combined": {
+            "sampleCount": 590,
+            "warmFirstMedianRssMiB": 29.140625,
+            "warmLastMedianRssMiB": 29.1640625,
+            "peakRssMiB": 30.51171875,
+            "warmMedianRssMiB": 29.1484375,
+            "warmMedianPssMiB": 20.232421875,
+            "cpuMs": 3800
+          }
+        },
+        "database": {
+          "wire": {
+            "worker": {
+              "sentBytes": 49047542,
+              "receivedBytes": 4893302,
+              "dataRows": 7503,
+              "dataRowBytes": 516972,
+              "serverMessages": 167850,
+              "connections": 1
+            },
+            "maintenance": {
+              "sentBytes": 28166270,
+              "receivedBytes": 16904149,
+              "dataRows": 42956,
+              "dataRowBytes": 13800615,
+              "serverMessages": 162338,
+              "connections": 1
+            }
+          },
+          "storageBefore": {
+            "analytics": 303104,
+            "core": 5832704,
+            "gtfs_static": 3375104,
+            "ingest": 868352,
+            "operations": 401408
+          },
+          "storageAfter": {
+            "analytics": 614400,
+            "core": 6758400,
+            "gtfs_static": 3383296,
+            "ingest": 13295616,
+            "operations": 401408
+          },
+          "storageGrowth": {
+            "analytics": 311296,
+            "core": 925696,
+            "gtfs_static": 8192,
+            "ingest": 12427264,
+            "operations": 0
+          }
+        }
+      }
+    }
+  }
+}

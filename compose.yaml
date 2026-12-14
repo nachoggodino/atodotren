@@ -88,10 +88,21 @@ services:
     restart: "no"
 
   worker:
-    image: atodotren-worker:milestone-5
+    # The verified native image is required for live operation.
+    image: ${ATODOTREN_NATIVE_IMAGE:-atodotren-native:unconfigured}
+    entrypoint: ["/usr/local/bin/atodotren-native"]
     command: ["ingest"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/atodotren-native", "healthcheck", "ingest"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 2m
+    stop_grace_period: 3m
     environment:
       NODE_ENV: production
+      ATODOTREN_NATIVE_EXPERIMENT: "false"
+      ATODOTREN_NATIVE_PRODUCTION: "true"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgresql://atodotren_worker:${ATODOTREN_WORKER_PASSWORD}@postgres:5432/${POSTGRES_DB}
       DATABASE_SSL_MODE: disable
@@ -136,10 +147,21 @@ services:
     restart: unless-stopped
 
   maintenance:
-    image: atodotren-worker:milestone-5
+    # The verified native image is required for live operation.
+    image: ${ATODOTREN_NATIVE_IMAGE:-atodotren-native:unconfigured}
+    entrypoint: ["/usr/local/bin/atodotren-native"]
     command: ["maintain"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/atodotren-native", "healthcheck", "maintain"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5m
+    stop_grace_period: 3m
     environment:
       NODE_ENV: production
+      ATODOTREN_NATIVE_EXPERIMENT: "false"
+      ATODOTREN_NATIVE_PRODUCTION: "true"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgresql://atodotren_worker:${ATODOTREN_WORKER_PASSWORD}@postgres:5432/${POSTGRES_DB}
       DATABASE_SSL_MODE: disable
