@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 
-import { inspectSpool } from '@atodotren/gtfs-realtime';
+import { inspectSpool } from '@atodotren/worker/spool-inspection';
 
 void test('administrative spool inspection does not create, expire or rewrite native queue rows', () => {
   const directory = mkdtempSync(join(tmpdir(), 'atodotren-spool-inspection-'));

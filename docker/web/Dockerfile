@@ -7,7 +7,6 @@ COPY apps/worker/package.json apps/worker/package.json
 COPY packages/canonical-journeys/package.json packages/canonical-journeys/package.json
 COPY packages/config/package.json packages/config/package.json
 COPY packages/db/package.json packages/db/package.json
-COPY packages/gtfs-realtime/package.json packages/gtfs-realtime/package.json
 COPY packages/gtfs-static/package.json packages/gtfs-static/package.json
 COPY packages/observability/package.json packages/observability/package.json
 RUN --mount=type=cache,target=/root/.npm npm ci

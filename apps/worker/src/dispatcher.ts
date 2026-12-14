@@ -14,11 +14,8 @@ import {
   runDatabaseDoctor,
   type DatabaseConnection,
 } from '@atodotren/db';
-import {
-  createSmtpTransport,
-  inspectSpool,
-  testNotificationChannels,
-} from '@atodotren/gtfs-realtime';
+import { createSmtpTransport, testNotificationChannels } from './notification-test.js';
+import { inspectSpool } from './spool-inspection.js';
 import {
   formatHumanReport,
   importStaticFeed,

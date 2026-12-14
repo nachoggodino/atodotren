@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 
-import { protobufTypes } from '@atodotren/gtfs-realtime';
+import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 
 const port = Number(process.env.FAKE_FEED_PORT ?? '4010');
 const serviceDate = process.env.FAKE_FEED_SERVICE_DATE;
@@ -10,7 +10,7 @@ if (serviceDate === undefined || !/^\d{8}$/u.test(serviceDate)) {
 let tripRequests = 0;
 
 function message(entity: readonly object[]): Uint8Array {
-  return protobufTypes.FeedMessage.encode({
+  return GtfsRealtimeBindings.transit_realtime.FeedMessage.encode({
     header: { gtfsRealtimeVersion: '2.0', timestamp: Math.floor(Date.now() / 1_000) },
     entity: [...entity] as never,
   }).finish();

@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { Client, Pool } from 'pg';
 import { migrateToLatest } from '@atodotren/db';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
-import { protobufTypes } from '@atodotren/gtfs-realtime';
+import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
 import { buildTransferFixture, cycles, cycleMs, endpoints, feedFor, tripCount, stopsPerTrip } from './database-transfer-workload.mjs';
 
 export const workloadVersion = 1;
@@ -100,7 +100,7 @@ function runningFeed(kind, clock, date, trains, cycle, rotate) {
       }
     }
   }
-  return protobufTypes.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0', timestamp }, entity }).finish();
+  return GtfsRealtimeBindings.transit_realtime.FeedMessage.encode({ header: { gtfsRealtimeVersion: '2.0', timestamp }, entity }).finish();
 }
 
 export function prepareFeeds({ date, scenario, trains = 12, rotate = false, count = cycles, startHourUtc = 10 }) {
