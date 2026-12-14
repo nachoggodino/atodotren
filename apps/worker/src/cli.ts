@@ -1,6 +1,27 @@
 #!/usr/bin/env node
 import { executeMilestone5Cli } from './m5-cli.js';
 
-void executeMilestone5Cli(process.argv.slice(2)).then((code) => {
-  process.exitCode ??= code;
-});
+const args = process.argv.slice(2);
+const referenceDaemon = args[0] === 'ingest' || args[0] === 'maintain';
+
+function isLocalReference(): boolean {
+  if (process.env.ATODOTREN_TS_REFERENCE !== 'true') return false;
+  try {
+    const url = new URL(process.env.DATABASE_URL ?? '');
+    return ['postgres:', 'postgresql:'].includes(url.protocol)
+      && ['localhost', '127.0.0.1', '[::1]', 'postgres'].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+// The TypeScript CLI retains administrative operations and local reference
+// fixtures. Never start the retired production daemons against Neon.
+if (referenceDaemon && !isLocalReference()) {
+  process.stderr.write('Ingestion and automatic maintenance run in Rust. TypeScript daemon commands require an explicitly enabled local reference fixture.\n');
+  process.exitCode = 2;
+} else {
+  void executeMilestone5Cli(args).then((code) => {
+    process.exitCode ??= code;
+  });
+}

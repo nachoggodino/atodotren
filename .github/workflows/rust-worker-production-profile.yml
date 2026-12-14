@@ -99,6 +99,8 @@ jobs:
               assert new['image']=='atodotren-worker:milestone-5'
               assert new['entrypoint']==['node','apps/worker/dist/cli.js']
               assert new['environment']['ATODOTREN_NATIVE_PRODUCTION']=='false'
+              assert new['environment']['ATODOTREN_TS_REFERENCE']=='true'
+              assert 'ATODOTREN_TS_REFERENCE' not in old['environment']
               assert new['command']==old['command']
               assert new.get('volumes')==old.get('volumes')
           print('NATIVE DEFAULT / REFERENCE OVERLAY ISOLATION CONTRACT OK')

@@ -1,5 +1,7 @@
 # Atodotren
 
+**Runtime update (2026-12-14):** Rust owns production ingestion and automatic maintenance. The TypeScript daemon commands and local Compose procedures below document the historical foundation/reference fixture, not current production instructions. Use [the native production runbook](NATIVE_WORKER.md) for live operation. Local reference daemons require `ATODOTREN_TS_REFERENCE=true` and a local PostgreSQL URL; select `compose.reference.yaml` explicitly for the isolated historical Compose fixture. Static imports, migrations and manual administrative operations still use TypeScript.
+
 Milestone 5 CI readiness adds a provider-neutral reporting layer and a private,
 read-only Telegram operations service to the accepted Milestone 4 evidence foundation.
 The service is a separate portable container, uses least-privilege PostgreSQL reporting

@@ -7,6 +7,7 @@ services:
     environment:
       ATODOTREN_NATIVE_EXPERIMENT: "false"
       ATODOTREN_NATIVE_PRODUCTION: "false"
+      ATODOTREN_TS_REFERENCE: "true"
     healthcheck:
       test: ["CMD", "node", "apps/worker/dist/cli.js", "doctor"]
       interval: 30s
@@ -19,6 +20,7 @@ services:
     environment:
       ATODOTREN_NATIVE_EXPERIMENT: "false"
       ATODOTREN_NATIVE_PRODUCTION: "false"
+      ATODOTREN_TS_REFERENCE: "true"
     healthcheck:
       test: ["CMD", "node", "apps/worker/dist/cli.js", "doctor"]
       interval: 30s

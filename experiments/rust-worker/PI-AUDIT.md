@@ -1,6 +1,6 @@
 # Raspberry Pi: isolated audit and migration decision
 
-This procedure does not deploy Rust. Do not edit the live checkout, production Compose, existing containers, volumes, environment, database, or spool. Default native builds still reject non-audit targets. The separate explicit production-candidate profile is described in RELEASE.md; it is not approved for deployment.
+This procedure does not deploy Rust. Do not edit the live checkout, production Compose, existing containers, volumes, environment, database, or spool. Default native builds still reject non-audit targets. The production profile and actual deployment procedure are separate: see [the production runbook](../../docs/NATIVE_WORKER.md).
 
 ## Gate 1: read-only host inventory
 
@@ -10,7 +10,7 @@ A concurrent comparison would start a temporary PostgreSQL instance and TS/Rust 
 
 ## Gate 2: optional prebuilt audit image
 
-The optional experimental native packaging CI exports the architecture-specific runtime image as `native-runtime.tar.gz` and `native-runtime.sha256`. Select the successful ARM64 artifact from the exact candidate commit. Verify `sha256sum -c native-runtime.sha256`. The image is for audit only; do not use the production image tag or Compose project. Loading the image is optional and requires enough disk; no need to build Rust on the Pi.
+The native packaging CI exports the architecture-specific runtime image as `native-runtime.tar.gz` and `native-runtime.sha256`. Select the successful ARM64 artifact from the exact candidate commit. Verify `sha256sum -c native-runtime.sha256`. The image is for audit only; do not use the production image tag or Compose project. Loading the image is optional and requires enough disk; no need to build Rust on the Pi.
 
 The default audit binary and image do not support production targets. The current soak harness additionally needs Node 24, built TS packages, Docker and a fresh disposable PostgreSQL on loopback. Run this on a separate host or approved hardware audit window, using a distinct checkout. Never source the live .env. The shell harness generates local test URLs and removes only its own temporary database container. Do not run it if doing so could cause OOM or degraded production ingesta.
 
@@ -24,10 +24,8 @@ The existing isolated comparison starts only after the local image smoke check. 
 
 ## Physical audit result
 
-The operator completed the 60-cycle synthetic comparison on slender-pi using locally adapted launchers (explicitly authorized without cgroup caps). See [MIGRATION.md](MIGRATION.md) for the supplied numbers and provenance. The source benchmark launcher retains its historical cgroup-dependent defaults and is not suitable for this Pi without the previously authorized local adaptation. A repeat is not required merely to confirm the RAM benefit. For the actual release candidate, use the separate build-native-candidate.sh procedure in RELEASE.md: it builds from pinned Git locally without cgroup caps, watchdogs, GitHub CLI or artifacts. Do not change host settings to satisfy the old benchmark harness.
+The operator completed the 60-cycle synthetic comparison on slender-pi using locally adapted launchers (explicitly authorized without cgroup caps). The supplied numbers and provenance are available in [the historical migration record](https://github.com/nachoggodino/atodotren/blob/6987a292322d547ebc64d37d65d126297d8214da/experiments/rust-worker/MIGRATION.md). The source benchmark launcher retains its historical cgroup-dependent defaults and is not suitable for this Pi without the previously authorized local adaptation. A repeat is not required merely to confirm the RAM benefit. For the actual release candidate, use the separate build-native-candidate.sh procedure in the [production runbook](../../docs/NATIVE_WORKER.md): it builds from pinned Git locally without cgroup caps, watchdogs, GitHub CLI or artifacts. Do not change host settings to satisfy the old benchmark harness.
 
-## Gate 3: release and rollback (not approved yet)
+## Production deployment is separate
 
-Before switching any live service: compare representative production feed replay (sanitized, immutable captured fixtures); verify Neon TLS/roles and SMTP TLS/authentication without exposing secrets; prove shutdown during active SQL and HTTP, and validate both services with the production healthcheck contract. Verify exact SQL output and resource budgets, not only row counts.
-
-Deploy only after explicit approval and a pinned tested image. Keep the existing Node image and Compose definitions available. Never run two worker processes against the same SQLite spool, or two ingesters against the same production database. Stop the old worker gracefully, record pending count, then start the new worker with the same volume and permissions only when cross-runtime replay has been validated. Maintenance must remain single-owner. Monitor poll freshness, matching, spool, version/checksum parity, memory/CPU, restart count and health. On any failure, stop native processes gracefully before restoring the pinned TS image; preserve spool and DB; no database reset, migrations, deletes or volume recreation. Telegram, static import and administration remain TS. See [RELEASE.md](RELEASE.md) for the separate production-candidate build. No live switch has been performed.
+This audit is disposable and does not authorize changes to the running services. Follow [the production runbook](../../docs/NATIVE_WORKER.md) for native image deployment and service-specific recovery. Never run two writers against the same production database or SQLite spool.

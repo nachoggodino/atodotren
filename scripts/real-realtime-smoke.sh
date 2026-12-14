@@ -60,6 +60,7 @@ export DATABASE_URL="postgresql://atodotren_worker:${worker_password}@localhost:
 export MIGRATION_DATABASE_URL="postgresql://atodotren_migrator:${admin_password}@localhost:${host_port}/atodotren"
 export DATABASE_SSL_MODE=disable
 export NODE_ENV=test
+export ATODOTREN_TS_REFERENCE=true
 export LOG_LEVEL=error
 export SQLITE_SPOOL_PATH="${spool_directory}/realtime.sqlite"
 export GTFS_RT_CYCLE_INTERVAL_MS=1000
