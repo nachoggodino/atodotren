@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "sourceCommit": "3d839df9600fd689573fbd796a5fd0aed586e9e8",
+  "sourceRun": 49258198065,
+  "sourceJobs": [
+    151545249499,
+    151545249034
+  ],
+  "contracts": {
+    "decoder": {
+      "12": {
+        "sha256": "8c0721b5cd6e7d07a0276f00530e86cc40d2167fb2cc665827a4fff4d8ec196b"
+      },
+      "120": {
+        "sha256": "bd59f55be3f561ea9654e78f0843d543ea256168a3af0f3805a954139efca834"
+      },
+      "1200": {
+        "sha256": "67a116d2b4e6ed845da4a4b472691405f4fa95c2d69850a644e85eb43c81e20f"
+      }
+    },
+    "temporal": {
+      "120": {
+        "sha256": "17a50edcaab21cc291dd95951922c3fb0ba1dc840c2ccd9104d8078446f4c3a0"
+      },
+      "1200": {
+        "sha256": "e4648bbcde836bc5b70c75923ed89aa53fdbb9e1e48b3638e16c11fecd828e0a"
+      }
+    },
+    "normalize": {
+      "12": {
+        "sha256": "6ff1fdb9c93f211e602bb59077f92eb19170f6b67a9a0b0654fb30804c94df75",
+        "streamSha256": "dfe96a164924936c1716d3b26d1abcab149800c227134435c33621afd69bb991"
+      },
+      "120": {
+        "sha256": "671fd8a8194e7746603f611589283a8c92de42e35c0fcf390c2333a916cfa250",
+        "streamSha256": "9205bcebdf3c5c86d9d0e3578f639d8e30c47811cd82248f3f2fe6a5c0f97e75"
+      },
+      "1200": {
+        "sha256": "9db5a2f17f610b53292a9eeaa6c1106341f4ccfd48844937a6d40a313816896e",
+        "streamSha256": "073b6af98a16e7a01de2a4e81144e8897d2195ccefa4509f6d92f993304fa668"
+      }
+    }
+  }
+}

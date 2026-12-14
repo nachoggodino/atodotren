@@ -1,11 +1,10 @@
-import { contractDigest } from '../../tests/helpers/native-contract-digest.mjs';
-import { createHash } from 'node:crypto';
+import { assertNativeContract, contractDigest } from '../../tests/helpers/native-contract-digest.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
-import { resolve,dirname,join } from 'node:path';
-import { performance } from 'node:perf_hooks';
-import { decodeFeed,normalizeFeed,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
+import { resolve,join } from 'node:path';
+import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
+const {transit_realtime:pb}=GtfsRealtimeBindings;
 const output=resolve('rust-normalize-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const date='2026-12-10',timestamp=Date.parse(date+'T09:00:00Z')/1000;
 function fixture(dir,n,edge){
@@ -32,14 +31,8 @@ function fixture(dir,n,edge){
   }
   const path=join(dir,'fixture.json');writeFileSync(path,JSON.stringify({candidates,feeds,alertRoutes,alertStops}));return path;
 }
-function stable(v){if(v===null||typeof v!=='object')return JSON.stringify(v);if(Array.isArray(v))return '['+v.map(stable).join(',')+']';return '{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+stable(v[k])).join(',')+'}';}
-const digest=v=>createHash('sha256').update(stable(v)).digest('hex');
-function ts(f,path,stream=false){
-  const idx={candidates:f.candidates.map(c=>({...c,serviceDates:new Set(c.serviceDates)})),alertRoutes:new Map(Object.entries(f.alertRoutes)),alertStops:new Map(Object.entries(f.alertStops))};
-  return f.feeds.map(x=>{const batch={ok:normalizeFeed(decodeFeed(readFileSync(join(dirname(path),x.file)),x.kind),new Date(x.capturedAt),idx)};return stream?digest(batch):batch;});
-}
 function execute(v,path,repeats,tag){
-  const time=join(output,tag+'.time'),args=v.startsWith('rust')?[binary,v==='rust-stream'?'normalize-stream':'normalize',path,String(repeats)]:[process.execPath,process.argv[1],'child',path,String(repeats),v];
+  const time=join(output,tag+'.time'),args=[binary,v==='rust-stream'?'normalize-stream':'normalize',path,String(repeats)];
   const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
   assert.equal(r.status,0,r.error?.message??r.stderr);
   const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
@@ -48,22 +41,21 @@ function execute(v,path,repeats,tag){
 function report(){
   mkdirSync(output,{recursive:true});const data=[];
   for(const [n,repeats,edge] of [[12,1,true],[120,6,false],[1200,2,false]]){
-    const path=fixture(join(output,'fixture-'+n),n,edge);let expected;
-    for(let i=0;i<3;i++)for(const v of (i%2===0?['ts','rust','ts-stream','rust-stream']:['rust','ts','rust-stream','ts-stream'])){
-      const {result,...m}=execute(v,path,repeats,n+'-'+i+'-'+v);
-      // JSON serialization discards undefined properties exactly as spool payloads.
-      if(expected===undefined)expected=result;
-      assert.deepEqual(result,v.endsWith('-stream')?expected.map(digest):expected,'normalized operations and checksums '+n+' '+v);data.push({n,repeats,v,...m});
+    const path=fixture(join(output,'fixture-'+n),n,edge);
+    for(let i=0;i<3;i++){
+      const full=execute('rust',path,repeats,n+'-'+i+'-rust');
+      const stream=execute('rust-stream',path,repeats,n+'-'+i+'-rust-stream');
+      assertNativeContract('normalize',n,full.result);
+      assertNativeContract('normalize',n,stream.result,true);
+      assert.deepEqual(stream.result,full.result.map(contractDigest),'streamed and full normalization must agree');
+      const {result:fullResult,...fullMetrics}=full;
+      const {result:streamResult,...streamMetrics}=stream;
+      data.push({n,repeats,v:'rust',...fullMetrics,sha256:contractDigest(fullResult)},{n,repeats,v:'rust-stream',...streamMetrics,sha256:contractDigest(streamResult)});
     }
-    console.log('NATIVE_CONTRACT_REFERENCE '+JSON.stringify({contract:'normalize',size:n,sha256:contractDigest(expected),streamSha256:contractDigest(expected.map(digest))}));
-    console.log('NORMALIZATION PARITY OK '+n);
+    console.log('NORMALIZATION CONTRACT OK '+n);
   }
-  const lines=['# Native decode + match + normalize','','Stream variants digest each completed feed and release it; all digests must match the full TS output. Both runtimes include digest cost.','','| Trains | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---:|---|---:|---:|---:|'];
-  for(const n of [120,1200])for(const v of ['ts','rust','ts-stream','rust-stream']){const xs=data.filter(x=>x.n===n&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];lines.push('| '+[n,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');}
+  const lines=['# Native decode + match + normalize','','The streamed variant releases each completed feed; frozen full and stream contracts and their exact agreement are mandatory.','','| Trains | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---:|---|---:|---:|---:|'];
+  for(const n of [120,1200])for(const v of ['rust','rust-stream']){const xs=data.filter(x=>x.n===n&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];lines.push('| '+[n,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');}
   const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
 }
-if(process.argv[2]==='child'){
-  const path=process.argv[3],f=JSON.parse(readFileSync(path,'utf8')),start=performance.now();let result;
-  for(let i=0;i<Number(process.argv[4]);i++)result=ts(f,path,process.argv[5]==='ts-stream');
-  console.log(JSON.stringify({workMs:performance.now()-start,result}));
-}else report();
+report();

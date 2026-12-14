@@ -1,10 +1,10 @@
-import { contractDigest } from '../../tests/helpers/native-contract-digest.mjs';
+import { assertNativeContract } from '../../tests/helpers/native-contract-digest.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
-import { resolve,dirname,join } from 'node:path';
-import { performance } from 'node:perf_hooks';
-import { decodeFeed,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
+import { resolve,join } from 'node:path';
+import GtfsRealtimeBindings from 'gtfs-realtime-bindings';
+const {transit_realtime:pb}=GtfsRealtimeBindings;
 const output=resolve('rust-decoder-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
 const timestamp=1800000000;
 function fixture(dir,n,edge=false){
@@ -31,12 +31,9 @@ function fixture(dir,n,edge=false){
   }
   const path=join(dir,'fixture.json');writeFileSync(path,JSON.stringify({feeds}));return path;
 }
-function ts(f,path){
-  return f.feeds.map(spec=>{try{return {ok:decodeFeed(readFileSync(join(dirname(path),spec.file)),spec.kind)}}catch(e){return {error:e.code}}});
-}
-function execute(v,path,repeats,tag){
+function execute(path,repeats,tag){
   const time=join(output,tag+'.time');
-  const args=v==='rust'?[binary,'decode',path,String(repeats)]:[process.execPath,process.argv[1],'child',path,String(repeats)];
+  const args=[binary,'decode',path,String(repeats)];
   const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:120000,maxBuffer:64*1024*1024});
   assert.equal(r.status,0,r.error?.message??r.stderr);
   const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
@@ -46,18 +43,15 @@ function report(){
   mkdirSync(output,{recursive:true});const data=[];
   for(const [n,repeats,edge] of [[12,1,true],[120,60,false],[1200,12,false]]){
     const path=fixture(join(output,'fixture-'+n),n,edge);
-    let expected;
-    for(let i=0;i<3;i++)for(const v of (i%2===0?['ts','rust']:['rust','ts'])){
-      const {result,...m}=execute(v,path,repeats,n+'-'+i+'-'+v);
-      if(expected===undefined)expected=result;
-      assert.deepEqual(result,expected,'decoder '+n+' '+v);
-      data.push({n,repeats,v,...m});
+    for(let i=0;i<3;i++){
+      const {result,...m}=execute(path,repeats,n+'-'+i+'-rust');
+      assertNativeContract('decoder',n,result);
+      data.push({n,repeats,v:'rust',...m});
     }
-    console.log('NATIVE_CONTRACT_REFERENCE '+JSON.stringify({contract:'decoder',size:n,sha256:contractDigest(expected)}));
-    console.log('DECODER PARITY OK '+n);
+    console.log('DECODER CONTRACT OK '+n);
   }
   const lines=['# Native GTFS decoder (three feed types)','','| Entities per running feed | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---:|---|---:|---:|---:|'];
-  for(const n of [120,1200])for(const v of ['ts','rust']){
+  for(const n of [120,1200])for(const v of ['rust']){
     const xs=data.filter(x=>x.n===n&&x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];
     lines.push('| '+[n,v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');
   }
@@ -65,8 +59,4 @@ function report(){
   writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
 }
-if(process.argv[2]==='child'){
-  const path=process.argv[3],f=JSON.parse(readFileSync(path,'utf8')),start=performance.now();let result;
-  for(let i=0;i<Number(process.argv[4]);i++)result=ts(f,path);
-  console.log(JSON.stringify({workMs:performance.now()-start,result}));
-}else report();
+report();
