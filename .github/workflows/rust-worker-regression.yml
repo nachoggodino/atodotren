@@ -107,6 +107,9 @@ jobs:
       - name: PostgreSQL TLS
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/db-tls.sh
+      - name: Telegram durable state
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tests/native-runtime/with-postgres.sh telegram-state
       - name: Static cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh static-index
