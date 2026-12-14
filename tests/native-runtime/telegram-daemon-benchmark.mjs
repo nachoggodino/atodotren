@@ -5,50 +5,20 @@ import { mkdirSync,readFileSync,writeFileSync,appendFileSync } from 'node:fs';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join,resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { Buffer } from 'node:buffer';
-import { URL } from 'node:url';
 import { setInterval,clearInterval,setTimeout,clearTimeout } from 'node:timers';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runTelegramOperations } from '@atodotren/worker/telegram-operations';
-import { loadTelegramOperationsConfig } from '@atodotren/worker/telegram-config';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds,shiftDate,localAuditUrl } from '../helpers/resource-audit-workload.mjs';
 import { seedNativeHistory,finalizeNativeHistory } from '../helpers/native-history-fixture.mjs';
 import { createPostgresMeter } from '../helpers/postgres-meter.mjs';
 
 const output=resolve('rust-telegram-daemon-report');
 const binary=resolve('crates/worker-native/target/release/atodotren-native');
-const self=fileURLToPath(import.meta.url);
-const POLLS=24;
-async function typescriptChild(file){
-  const f=JSON.parse(readFileSync(file,'utf8'));
-  const api=new URL(f.base),db=new URL(f.database);
-  assert.equal(api.protocol,'http:');assert.equal(api.hostname,'127.0.0.1');
-  assert.equal(db.hostname,'127.0.0.1');assert.equal(db.username,'atodotren_telegram');assert.equal(db.pathname,'/atodotren_audit');
-  const config=loadTelegramOperationsConfig({
-    NODE_ENV:'test',LOG_LEVEL:'error',DATABASE_URL:f.database,DATABASE_SSL_MODE:'disable',
-    DATABASE_POOL_MAX:'3',DATABASE_STATEMENT_TIMEOUT_MS:'5000',
-    TELEGRAM_OPERATIONS_ENABLED:'true',TELEGRAM_BOT_TOKEN:'fake-token',
-    TELEGRAM_ALLOWED_USER_ID:'101',TELEGRAM_PRIVATE_CHAT_ID:'202',TELEGRAM_API_BASE_URL:f.base,
-    TELEGRAM_POLL_TIMEOUT_SECONDS:'1',TELEGRAM_CALLBACK_TTL_MS:'60000'
-  });
-  const stop=new globalThis.AbortController();let polls=0;
-  await runTelegramOperations(config,{signal:stop.signal,dependencies:{
-    now:()=>new Date(f.fixedNow),
-    healthWriter:async at=>{writeFileSync(f.health,JSON.stringify({lastProgressAtMs:at}));},
-    sleep:async ms=>{try{await delay(ms,undefined,{signal:stop.signal});}catch(error){if(!stop.signal.aborted)throw error;}},
-    fetchImplementation:async(input,init)=>{
-      const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
-      assert.equal(url.origin,api.origin);
-      if(url.pathname.endsWith('/getUpdates')){
-        if(polls===f.maxPolls){stop.abort();throw new Error('fixture complete');}
-        polls++;
-      }
-      return globalThis.fetch(input,init);
-    }
-  }});
-  assert.equal(polls,f.maxPolls);
-}
+const baseline=JSON.parse(readFileSync(resolve('tests/fixtures/native-telegram-baseline.json'),'utf8'));
+const POLLS=baseline.workload.polls;
+const architecture=process.arch;
+assert.ok(baseline.architectures[architecture], 'Unsupported Telegram benchmark architecture');
+const historical=baseline.architectures[architecture].typescript;
 const median=values=>{const a=[...values].sort((a,b)=>a-b);return a[Math.floor(a.length/2)];};
 function memory(pid){
   try{
@@ -63,9 +33,9 @@ function memory(pid){
     return Number.isFinite(rss)&&Number.isFinite(pss)?{rss:rss/1024,pss:pss/1024}:null;
   }catch{return null;}
 }
-async function measure(runtime,file,tag,db){
+async function measure(file,tag,db){
   const time=join(output,tag+'.time');
-  const command=runtime==='rust'?[binary,'telegram-service',file,'1']:[process.execPath,self,'--child',file];
+  const command=[binary,'telegram-service',file,'1'];
   const samples=[];
   const result=await new Promise((resolve,reject)=>{
     const child=spawn('/usr/bin/time',['-f','%U %S %M %e','-o',time,...command],{
@@ -123,7 +93,8 @@ async function benchmark(){
     updates=commands.map((text,i)=>({update_id:100+i,message:{message_id:100+i,from:{id:i===commands.length-1?999:101},chat:{id:202,type:'private'},text}}));
     const base='http://127.0.0.1:'+server.address().port;
     const results=[];let reference=null;
-    for(let i=0;i<3;i++)for(const runtime of (i%2===0?['typescript','rust']:['rust','typescript'])){
+    for(let i=0;i<3;i++){
+      const runtime='rust';
       await admin.query("TRUNCATE operations.telegram_delivery,operations.telegram_callback,operations.telegram_monitor_episode,operations.telegram_resource_sample; UPDATE operations.telegram_checkpoint SET next_update_id=0; DELETE FROM operations.notification_incident; UPDATE operations.ingest_health SET last_durable_cycle_at=clock_timestamp(),last_postgres_cycle_at=clock_timestamp(),consecutive_failures=0");
       // Freeze reporting near the actual wall clock: the existing /resources
       // command timestamps its sample with the collector's real clock, while
@@ -140,14 +111,14 @@ async function benchmark(){
       try{
         const tag=runtime+'-'+i,file=join(output,tag+'.json'),health=join(output,tag+'-health.json');
         writeFileSync(file,JSON.stringify({base,database:meter.url,maxPolls:POLLS,maintenanceMs:60000,health,fixedNow}));
-        const metrics=await measure(runtime,file,tag,meter.url);
+        const metrics=await measure(file,tag,meter.url);
         const wire=meter.snapshot();
         assert.equal(polls,POLLS);
         assert.equal(requests.filter(x=>x==='getWebhookInfo').length,1);
         assert.equal(messages.length,commands.length-1);
         assert.match(messages[1],/System status/);assert.match(messages[5],/Pilot progress/);assert.match(messages[7],/System resources/);
         const comparable=messages.map((text,index)=>[5,7].includes(index)?text.split('\n')[0]:text);
-        if(reference===null)reference=comparable;else assert.deepEqual(comparable,reference,'equivalent bot responses');
+        if(reference===null)reference=comparable;else assert.deepEqual(comparable,reference,'repeatable native bot responses');
         const {rows}=await admin.query("SELECT source_update_id::int AS id,attempt_count,delivered_at IS NOT NULL AS delivered FROM operations.telegram_delivery WHERE delivery_type='command' ORDER BY source_update_id");
         assert.deepEqual(rows,commands.slice(0,-1).map((_,j)=>({id:100+j,attempt_count:1,delivered:true})));
         const checkpoint=Number((await admin.query("SELECT next_update_id FROM operations.telegram_checkpoint WHERE singleton")).rows[0].next_update_id);
@@ -162,15 +133,21 @@ async function benchmark(){
       }finally{await meter.close();}
     }
     const fields=['cpuMs','peakRssMiB','warmRssMiB','warmPssMiB','wallMs'];
+    const current=Object.fromEntries(fields.map(key=>[key,median(results.map(x=>x[key]))]));
+    current.wireBytes=median(results.map(x=>x.wire.sentBytes+x.wire.receivedBytes));
+    current.connections=median(results.map(x=>x.wire.connections));
+    for(const [key,limit] of Object.entries(baseline.ceilings)){
+      assert.ok(current[key]<=limit,`Telegram ${key}: ${current[key]} exceeds ${limit}`);
+    }
     const lines=['# Integrated Telegram daemon benchmark','',
-      '3 fresh processes per runtime; 24 identical long polls, 11 delivered commands, one maintenance cycle and real PostgreSQL reporting/state over a local wire meter.',
+      '3 fresh native processes; 24 identical long polls, 11 delivered commands, one maintenance cycle and real PostgreSQL reporting/state over a local wire meter.',
+      'TypeScript reference is frozen from the validated comparison at '+baseline.sourceCommit+' (run '+baseline.sourceRun+'); it is not executed in CI.',
       '12 finalized journeys seeded once. CPU/RSS/PSS exclude PostgreSQL and fixture server. Local audit runtime; not yet production packaging or a Pi measurement.','',
       '| Runtime | CPU ms | Peak RSS MiB | Warm RSS MiB | Warm PSS MiB | Wall ms | DB wire bytes | Connections |',
       '|---|---:|---:|---:|---:|---:|---:|---:|'];
-    for(const runtime of ['typescript','rust']){
-      const rows=results.filter(x=>x.runtime===runtime);
-      const values=fields.map(k=>median(rows.map(x=>x[k])).toFixed(k.endsWith('MiB')?2:0));
-      lines.push('| '+[runtime,...values,median(rows.map(x=>x.wire.sentBytes+x.wire.receivedBytes)),median(rows.map(x=>x.wire.connections))].join(' | ')+' |');
+    for(const [runtime,row] of [['typescript (historical)',historical],['rust',current]]){
+      const values=fields.map(k=>row[k].toFixed(k.endsWith('MiB')?2:0));
+      lines.push('| '+[runtime,...values,row.wireBytes,row.connections].join(' | ')+' |');
     }
     const md=lines.join('\n')+'\n';
     writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(results,null,2));
@@ -178,4 +155,4 @@ async function benchmark(){
     console.log(md);
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await worker.end();await admin.end();await rm(directory,{recursive:true,force:true});}
 }
-if(process.argv[2]==='--child')await typescriptChild(process.argv[3]);else await benchmark();
+await benchmark();

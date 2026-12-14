@@ -1,0 +1,62 @@
+{
+  "workloadVersion": 1,
+  "sourceCommit": "b8e293fef6d72af6396c1983136707b35e9a89d0",
+  "sourceRun": 49403619226,
+  "workload": {
+    "polls": 24,
+    "deliveredCommands": 11,
+    "maintenanceCycles": 1,
+    "finalizedJourneys": 12,
+    "repetitions": 3
+  },
+  "architectures": {
+    "arm64": {
+      "typescript": {
+        "cpuMs": 510,
+        "peakRssMiB": 121.43,
+        "warmRssMiB": 106.26,
+        "warmPssMiB": 77.33,
+        "wallMs": 3380,
+        "wireBytes": 62131,
+        "connections": 3
+      },
+      "rust": {
+        "cpuMs": 30,
+        "peakRssMiB": 8.6,
+        "warmRssMiB": 8.7,
+        "warmPssMiB": 7.33,
+        "wallMs": 3080,
+        "wireBytes": 43222,
+        "connections": 2
+      }
+    },
+    "x64": {
+      "typescript": {
+        "cpuMs": 420,
+        "peakRssMiB": 116.3,
+        "warmRssMiB": 107.57,
+        "warmPssMiB": 76.38,
+        "wallMs": 3300,
+        "wireBytes": 62122,
+        "connections": 3
+      },
+      "rust": {
+        "cpuMs": 10,
+        "peakRssMiB": 10.12,
+        "warmRssMiB": 10.13,
+        "warmPssMiB": 8.14,
+        "wallMs": 3060,
+        "wireBytes": 43211,
+        "connections": 2
+      }
+    }
+  },
+  "ceilings": {
+    "peakRssMiB": 32,
+    "warmRssMiB": 32,
+    "warmPssMiB": 32,
+    "wireBytes": 52000,
+    "connections": 2
+  },
+  "note": "Medians from actual comparison on ARM64 and AMD64. Preserve original workloads and command/checkpoint/sample assertions. Resource and wire ceilings allow CI variance; CPU and wall time remain diagnostic. The reference is not live Pi production data."
+}

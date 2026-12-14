@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { createServer } from 'node:http';
-import { mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { TelegramBotApi } from '../../apps/worker/dist/telegram-transport.js';
 
 const output=resolve('rust-telegram-report');
 const binary=resolve('crates/worker-native/target/release/atodotren-native');
-const self=fileURLToPath(import.meta.url);
 const fixtureToken='fake-token';
 const startup={op:'startup'};
 const poll=offset=>({op:'poll',offset,timeout:25});
@@ -23,43 +21,9 @@ const expectedDescriptions=['Current ingestion and incident status','Daily funct
   'One line summary','One station summary','Active trains on a line','Current or recent train status',
   'Open and recent incident episodes','Resource and storage status','Evidence pilot progress','Command syntax and examples'];
 
-async function nodeChild(file){
-  const fixture=JSON.parse(readFileSync(file,'utf8'));
-  const base=new URL(fixture.base);
-  assert.equal(base.protocol,'http:');assert.equal(base.hostname,'127.0.0.1');
-  const api=new TelegramBotApi({token:fixtureToken,baseUrl:fixture.base});
-  const result=[],started=performance.now();
-  for(const a of fixture.actions){
-    const chat=a.chatId??'202';
-    try{
-      let value=null;
-      switch(a.op){
-        case 'startup':await api.assertLongPollingAvailable();await api.registerCommands(chat);break;
-        case 'poll':value=await api.getUpdates(a.offset,a.timeout);break;
-        case 'send':value=await api.sendMessage(chat,a.text,a.options);break;
-        case 'callback':await api.answerCallbackQuery(a.id);break;
-        default:throw Error('unknown action');
-      }
-      result.push(ok(value));
-    }catch(error){result.push(err(error.name,error.status??null,error.errorCode??null,error.retryAfterSeconds??null));}
-  }
-  console.log(JSON.stringify({workMs:performance.now()-started,result}));
-}
-async function run(runtime,file,tag,command='telegram-transport'){
-  const time=join(output,tag+'.time');
-  const args=runtime==='rust'?[binary,command,file,'1']:[process.execPath,self,'--child',file];
-  const r=await new Promise((resolve,reject)=>{
-    const child=spawn('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args]);
-    const stdout=[],stderr=[];
-    const timer=setTimeout(()=>child.kill('SIGKILL'),90_000);
-    child.stdout.on('data',d=>stdout.push(d));child.stderr.on('data',d=>stderr.push(d));
-    child.on('error',reject);child.on('close',status=>{clearTimeout(timer);resolve({status,stdout:Buffer.concat(stdout).toString(),stderr:Buffer.concat(stderr).toString()});});
-  });
-  assert.equal(r.status,0,r.stderr);
-  const {result,workMs}=JSON.parse(r.stdout);
-  const [user,system,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
-  assert.ok([user,system,rss,wall,workMs].every(Number.isFinite));
-  return {result,workMs,cpuMs:(user+system)*1000,rssMiB:rss/1024,wallMs:wall*1000};
+async function run(file){
+  const {stdout}=await promisify(execFile)(binary,['telegram-transport',file,'1'],{timeout:90000,maxBuffer:4*1024*1024});
+  return JSON.parse(stdout).result;
 }
 function assertWire(calls,actions){
   const expected=[];
@@ -121,45 +85,16 @@ async function report(){
       err('TelegramApiError',429,429,9),err('TelegramApiError',403,403),err('TelegramApiError',429,429),
       err('TelegramApiError',502),err('TelegramApiError',200),err('RangeError'),ok({message_id:501})];
     const file=fixture('edge',edge);
-    for(const runtime of ['typescript','rust']){
-      reset();const result=await run(runtime,file,'edge-'+runtime);
-      assert.deepEqual(result.result,expected);assertWire(calls,edge);
-      reset();webhook='https://example.invalid/webhook';
-      const conflict=await run(runtime,fixture('webhook',[startup]),'webhook-'+runtime);
-      assert.deepEqual(conflict.result,[err('TelegramWebhookConflictError')]);
-      assert.deepEqual(calls,[['getWebhookInfo',{}]],'never remove an existing webhook automatically');
-    }
+    reset();assert.deepEqual(await run(file),expected);assertWire(calls,edge);
+    reset();webhook='https://example.invalid/webhook';
+    assert.deepEqual(await run(fixture('webhook',[startup])),[err('TelegramWebhookConflictError')]);
+    assert.deepEqual(calls,[['getWebhookInfo',{}]],'never remove an existing webhook automatically');
     reset();
-    const hardened=await run('rust',fixture('bounded',[send('redirect'),send('oversize')]),'native-bounded');
-    assert.deepEqual(hardened.result,[err('TelegramApiError',307),err('TelegramResponseLimitError')]);
+    const hardened=await run(fixture('bounded',[send('redirect'),send('oversize')]));
+    assert.deepEqual(hardened,[err('TelegramApiError',307),err('TelegramResponseLimitError')]);
     assert.equal(redirected,0,'token-bearing request must never follow redirects');
     assertWire(calls,[send('redirect'),send('oversize')]);
-    // Same real HTTP operations in each fresh process, with fixture CPU excluded.
-    const workload=[startup],expectedWork=[ok(null)];
-    let messages=500;
-    for(let i=0;i<120;i++){
-      workload.push(poll(i===0?42:101));expectedWork.push(ok(i===0?[update]:[]));
-      if(i%10===0){
-        workload.push(send('📊 <b>Report '+i+'</b>',{parseMode:'HTML',buttons}),callback('cb-'+i));
-        expectedWork.push(ok({message_id:messages++}),ok(null));
-      }
-    }
-    const benchmark=fixture('workload',workload),samples=[];
-    for(let i=0;i<3;i++)for(const runtime of (i%2===0?['typescript','rust']:['rust','typescript'])){
-      reset();
-      const {result,...metrics}=await run(runtime,benchmark,'workload-'+i+'-'+runtime);
-      assert.deepEqual(result,expectedWork);assertWire(calls,workload);
-      samples.push({runtime,requests:calls.length,...metrics});
-    }
-    const med=(runtime,key)=>samples.filter(s=>s.runtime===runtime).map(s=>s[key]).sort((a,b)=>a-b)[1];
-    const lines=['# Telegram Bot API component benchmark (loopback fixture)','',
-      'Three fresh processes per runtime; 147 identical HTTP requests each. Server CPU and RAM excluded. Peak RSS includes runtime startup.',
-      'This is NOT a complete telegram-ops daemon benchmark (no PostgreSQL, reporting or monitoring).','',
-      '| Runtime | CPU ms | Peak RSS MiB | Wall ms |','|---|---:|---:|---:|'];
-    for(const runtime of ['typescript','rust'])lines.push('| '+[runtime,med(runtime,'cpuMs').toFixed(0),med(runtime,'rssMiB').toFixed(2),med(runtime,'wallMs').toFixed(0)].join(' | ')+' |');
-    const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(samples,null,2));
-    if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
-    console.log(md);
+    console.log('NATIVE TELEGRAM BOT API CONTRACT OK: complete request bodies, response errors, webhook conflict, UTF-16 limits, response cap and redirect rejection');
   }finally{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
 }
-if(process.argv[2]==='--child')await nodeChild(process.argv[3]);else await report();
+await report();

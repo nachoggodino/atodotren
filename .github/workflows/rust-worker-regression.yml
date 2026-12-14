@@ -92,7 +92,7 @@ jobs:
       - name: HTTP acquisition
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node tests/native-runtime/acquisition.mjs
-      - name: Telegram transport contract and component resource comparison
+      - name: Telegram Bot API contract
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node tests/native-runtime/telegram-transport.mjs
       - name: SQLite spool
@@ -116,7 +116,7 @@ jobs:
       - name: Telegram daemon lifecycle
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh telegram-service
-      - name: Integrated Telegram daemon resource comparison
+      - name: Integrated Telegram daemon resource budget
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh telegram-daemon-benchmark
       - name: Static cache
