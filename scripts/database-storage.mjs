@@ -7,9 +7,8 @@ import { join } from 'node:path';
 import { auditHistoryStorage } from '../tests/helpers/history-storage.mjs';
 import { auditStorageUpgrade } from '../tests/helpers/storage-upgrade.mjs';
 import { measurePilotRetention, probePilotRetention } from '../tests/helpers/pilot-retention.mjs';
-import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
-import { finalizeAnalytics, DEFAULT_AGGREGATE_ALGORITHM_VERSION } from '@atodotren/worker/analytics';
-import { prepareDatabase, workerPool, importFixture, prepareFeeds, runAuditIngest, shiftDate, writeAuditReport,
+import { seedNativeHistory, finalizeNativeHistory } from '../tests/helpers/native-history-fixture.mjs';
+import { prepareDatabase, workerPool, importFixture, prepareFeeds, auditDatabaseUrl, shiftDate, writeAuditReport,
   workloadVersion, cycles, tripCount, stopsPerTrip } from '../tests/helpers/resource-audit-workload.mjs';
 
 const directory = await mkdtemp(join(tmpdir(), 'atodotren-storage-'));
@@ -74,19 +73,14 @@ try {
   await snapshot('migrated-empty');
   await importFixture(pool, directory);
   await snapshot('static-version-1');
+  const databaseUrl = auditDatabaseUrl('TEST_WORKER_DATABASE_URL', 'atodotren_audit');
   for (const offset of [-2, -1, 0]) {
     const serviceDate = shiftDate(date, offset);
-    const ingest = await runAuditIngest({ pool, directory, label: 'day-' + offset,
+    const ingest = await seedNativeHistory({ databaseUrl, directory, label: 'day-' + offset,
       workload: prepareFeeds({ date: serviceDate, scenario: 'running', trains: 12, rotate: false }) });
     await snapshot('day-' + offset + '-ingested');
-    const canonical = await canonicalizeJourneys({ pool, serviceDate, limit: 100 });
-    assert.deepEqual(canonical.errors, {});
     const nextMorning = new Date(shiftDate(serviceDate, 1) + 'T04:00:00Z');
-    const closed = await closeJourneys({ pool, serviceDate, now: nextMorning, limit: 100 });
-    assert.deepEqual(closed.errors, {});
-    const finalized = await finalizeAnalytics({ pool, serviceDate, now: nextMorning, limit: 7, retentionMode: 'none' });
-    assert.deepEqual(finalized.errors, []);
-    assert.equal(finalized.serviceDays[0].status, 'verified');
+    const finalized = await finalizeNativeHistory({ databaseUrl, directory, serviceDate, now: nextMorning, expectedJourneys: 12 });
     const stage = await snapshot('day-' + offset + '-finalized');
     days.push({ serviceDate, ingest, finalized: finalized.serviceDays[0], applicationBytes: stage.applicationBytes });
   }
@@ -96,7 +90,7 @@ try {
   // diagnostic, not as evidence of a successful drop or a new retention policy.
   historyStorage = await auditHistoryStorage(admin);
   const asOf = new Date(shiftDate(date, 8) + 'T12:00:00Z');
-  const algorithm = DEFAULT_AGGREGATE_ALGORITHM_VERSION;
+  const algorithm = 'aggregate-v1';
   const planner = await pool.connect();
   const planningStarted = performance.now();
   try {
@@ -151,16 +145,11 @@ try {
   try {
     await importFixture(probePool, directory);
     const serviceDate = shiftDate(date, -1);
-    const ingest = await runAuditIngest({ pool: probePool, directory, label: 'retention-probe',
+    const probeUrl = auditDatabaseUrl('TEST_WORKER_DATABASE_URL', 'atodotren_audit_retention');
+    const ingest = await seedNativeHistory({ databaseUrl: probeUrl, directory, label: 'retention-probe',
       workload: prepareFeeds({ date: serviceDate, scenario: 'running', trains: 1, count: 1 }) });
-    const canonical = await canonicalizeJourneys({ pool: probePool, serviceDate, limit: 100 });
-    assert.deepEqual(canonical.errors, {});
     const nextMorning = new Date(date + 'T04:00:00Z');
-    const closed = await closeJourneys({ pool: probePool, serviceDate, now: nextMorning, limit: 100 });
-    assert.deepEqual(closed.errors, {});
-    const finalized = await finalizeAnalytics({ pool: probePool, serviceDate, now: nextMorning, limit: 7, retentionMode: 'none' });
-    assert.deepEqual(finalized.errors, []);
-    assert.equal(finalized.serviceDays[0].status, 'verified');
+    await finalizeNativeHistory({ databaseUrl: probeUrl, directory, serviceDate, now: nextMorning, expectedJourneys: 1 });
     // Compare the optimized planner to its previous per-evidence contract.
     // Recompute the legacy watermark predicate rather than relying on stored
     // verification hashes. Exercise both intact and changed canonical data.
@@ -223,12 +212,12 @@ try {
   complete = true;
 } finally {
   try {
-    const report = { workloadVersion, commit: process.env.GITHUB_SHA ?? null, complete, referenceCommit: baseline.sourceCommit,
+    const report = { workloadVersion: 2, referenceWorkloadVersion: workloadVersion, runtime: 'rust', commit: process.env.GITHUB_SHA ?? null, complete, referenceCommit: baseline.sourceCommit,
       fixture: { days: 3, cyclesPerDay: cycles, trains: 12, trips: tripCount, stopsPerTrip },
       caveats: ['24 cycles per synthetic day, not full-day polling', 'physical allocated bytes include page overhead, no VACUUM FULL', 'no sealed-month canonical deletion', 'no production database used'],
       snapshots, days, retentionPlan, retentionProbe, retentionProbeSnapshots, retention, pilotRetention, upgrade, historyStorage };
     await writeAuditReport('database-storage', report, [
-      '## Database storage reference', '', 'Physical allocated bytes (heap, indexes, TOAST), exact row counts by table family in JSON.',
+      '## Native database storage audit', '', 'Physical allocated bytes (heap, indexes, TOAST), exact row counts by table family in JSON. Historical TypeScript reference is diagnostic; pre-versioning schema upgrade retains its compatibility fixture.',
       '', '| Stage | Database bytes | Application bytes | Change | Vs reference |', '|---|---:|---:|---:|---:|',
       ...[...snapshots,...retentionProbeSnapshots].map(s => '| ' + [s.label,s.databaseBytes,s.applicationBytes,s.deltaBytes ?? '—',s.referenceDeltaPercent.toFixed(2)+'%'].join(' | ') + ' |'),
       '', 'Full workload retention planner: ' + JSON.stringify(retentionPlan), '', 'Separate retention probe: ' + retention.map(r => r.family + '/' + r.date + ': ' + r.status).join(', '),

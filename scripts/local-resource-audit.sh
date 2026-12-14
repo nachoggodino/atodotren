@@ -44,7 +44,7 @@ export TEST_WEB_DATABASE_URL="postgresql://atodotren_web:$password@127.0.0.1:$po
 export TZ=UTC
 npm run build --silent
 npm run test:compile --silent
-if [[ "$mode" == worker-resource ]]; then
+if [[ "$mode" == worker-resource || "$mode" == database-storage ]]; then
   cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml
 fi
 node --expose-gc "scripts/$mode.mjs"
