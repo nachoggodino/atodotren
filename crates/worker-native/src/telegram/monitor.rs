@@ -25,15 +25,15 @@ impl Monitor {
         if !available {
             self.postgres_failures=self.postgres_failures.saturating_add(1);
             if self.postgres_failures>=config.postgres_consecutive&&!self.postgres_alert_sent {
-                let text=format::incident(&json!({"active":true,"key":"postgres.unavailable","openedAt":now,
+                let text=format::incident(&json!({"active":true,"key":"postgres.unavailable","openedAt":now.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
                     "observations":self.postgres_failures,"detail":"Reporting and durable bot state are unavailable until PostgreSQL recovers."}));
                 self.postgres_alert_sent=api.send_message(chat,&text,&json!({"disableNotification":false,"parseMode":"HTML"})).is_ok();
             }
             return false;
         }
         if self.postgres_alert_sent {
-            let text=format::incident(&json!({"active":false,"key":"postgres.unavailable","openedAt":now,
-                "recoveredAt":now,"detail":"PostgreSQL reporting access is available again."}));
+            let text=format::incident(&json!({"active":false,"key":"postgres.unavailable","openedAt":now.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),
+                "recoveredAt":now.to_rfc3339_opts(chrono::SecondsFormat::Millis,true),"detail":"PostgreSQL reporting access is available again."}));
             if api.send_message(chat,&text,&json!({"disableNotification":false,"parseMode":"HTML"})).is_err(){return false;}
         }
         self.postgres_failures=0;self.postgres_alert_sent=false;true
