@@ -147,7 +147,20 @@ export interface StaticImportReport {
   readonly error?: { readonly kind: ImportFailureKind; readonly code: string; readonly message: string };
 }
 
+export interface StaticArchiveHook {
+  readonly hasVersion: (url: string, sha256: string) => boolean;
+  readonly capture: (attempt: {
+    readonly url: string;
+    readonly observedAt: Date;
+    readonly result?: { readonly path: string; readonly bytes: number; readonly sha256: string };
+    readonly httpStatus?: number;
+    readonly error?: string;
+  }) => Promise<void>;
+  readonly onError: (error: unknown) => Promise<void>;
+}
+
 export interface ImportStaticOptions {
+  readonly archive?: StaticArchiveHook;
   readonly pool: Pool;
   readonly source: { readonly kind: 'http'; readonly url: string } | { readonly kind: 'file'; readonly path: string };
   readonly forceRecheck?: boolean;

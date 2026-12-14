@@ -29,6 +29,9 @@ import {
 } from '@atodotren/gtfs-static';
 import { createLogger, createShutdownManager } from '@atodotren/observability';
 
+import { openRealtimeArchive } from './archive-queue.js';
+import { openArchiveCapture } from './archive-capture.js';
+
 type ExitCode = 0 | 1 | 2;
 type Output = Pick<NodeJS.WritableStream, 'write'>;
 const packageVersion = (JSON.parse(
@@ -319,7 +322,10 @@ export async function runImportStaticCommand(
       .split(',').map((value) => value.trim()).filter((value) => value !== '');
     const requiredStations = (environment.GTFS_STATIC_REQUIRED_STATION_IDS ?? '')
       .split(',').map((value) => value.trim()).filter((value) => value !== '');
+    const archive = cliOptions.source.kind === 'http' ? await openArchiveCapture(environment, logger) : undefined;
+    if (archive !== undefined) await shutdown.register('archive-spool', () => archive.close());
     const report = await (dependencies.importStatic ?? importStaticFeed)({
+      ...(archive === undefined ? {} : { archive: archive.static }),
       pool: connection.pool,
       source: cliOptions.source,
       forceRecheck: cliOptions.forceRecheck,
@@ -397,6 +403,8 @@ export async function runIngestCommand(
     await shutdown.register('database-pool', async () => connection?.close());
     spool = new OutageSpool(config.spool.path, config.spool.maxBytes, config.spool.maxBacklogMs);
     await shutdown.register('sqlite-spool', () => spool?.close());
+    const archive = openRealtimeArchive(environment, config.realtime, logger, config.shutdownTimeoutMs);
+    if (archive !== undefined) await shutdown.register('archive-spool', () => archive.close());
     const transports = [
       ...(config.operations.smtp === undefined ? [] : [createSmtpTransport(config.operations.smtp)]),
     ];
@@ -425,6 +433,7 @@ export async function runIngestCommand(
       ...(cliOptions.cycles === undefined ? {} : { cycles: cliOptions.cycles }),
       signal: shutdown.signal,
       transports,
+      ...(archive === undefined ? {} : { onArchiveAttempt: archive.realtime }),
       onEvent: (event, fields) => {
         if (event.startsWith('notification.')) logger.warn(event, 'Notification operation failed', fields);
         else logger.info(event, 'Realtime feed poll completed', fields);

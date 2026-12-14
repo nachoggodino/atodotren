@@ -1,6 +1,6 @@
 import type { Pool } from 'pg';
 
-import { acquireFeed, FeedAcquisitionError, type FeedEndpoint } from './acquisition.js';
+import { acquireFeed, FeedAcquisitionError, type AcquireOptions, type FeedEndpoint } from './acquisition.js';
 import { emitHeartbeat, IncidentTracker, PostgresIncidentStore, type AlertTransport } from './alerts.js';
 import { decodeFeed, FeedDecodeError } from './decoder.js';
 import type { loadStaticMatchIndex } from './matcher.js';
@@ -41,6 +41,8 @@ export interface IngestRunOptions {
   readonly transports?: readonly AlertTransport[];
   readonly fetchImplementation?: typeof fetch;
   readonly sleep?: (milliseconds: number) => Promise<void>;
+  readonly onArchiveAttempt?: NonNullable<AcquireOptions['onAttempt']>;
+  readonly onArchiveError?: NonNullable<AcquireOptions['onArchiveError']>;
   readonly now?: () => Date;
   readonly onEvent?: (event: string, fields: Readonly<Record<string, unknown>>) => void;
   readonly loadStaticIndex?: typeof loadStaticMatchIndex;
@@ -180,10 +182,13 @@ export async function runIngest(options: IngestRunOptions): Promise<IngestRunRep
           maxResponseBytes: options.config.maxResponseBytes,
           ...(options.signal === undefined ? {} : { signal: options.signal }),
           ...(options.fetchImplementation === undefined ? {} : { fetchImplementation: options.fetchImplementation }),
+          ...(options.onArchiveAttempt === undefined ? {} : { onAttempt: options.onArchiveAttempt }),
+          ...(options.onArchiveError === undefined ? {} : { onArchiveError: options.onArchiveError }),
           sleep,
+          now,
         });
         report.responseBytes += acquired.responseBytes;
-        const capturedAt = now();
+        const capturedAt = acquired.observedAt;
         const feed = decodeFeed(acquired.body, endpoint.kind);
         const identities = descriptorsForFeed(feed);
         const staticIndexStarted = performance.now();
