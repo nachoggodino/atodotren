@@ -7,9 +7,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { URL } from 'node:url';
 import { Pool } from 'pg';
-import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
-import { OutageSpool, runIngest } from '@atodotren/gtfs-realtime';
-import { nativeAudit } from './native-history-fixture.mjs';
+import { nativeAudit, seedNativeHistory } from './native-history-fixture.mjs';
 import { ReportingService } from '@atodotren/worker/reporting-service';
 import { pilotReport, statusReport } from '@atodotren/worker/reporting-operations';
 import { ResourceCollector } from '@atodotren/worker/resources';
@@ -19,34 +17,19 @@ import { TelegramOperationalMonitor } from '@atodotren/worker/telegram-monitor';
 import { runDigestCheck } from '@atodotren/worker/telegram-scheduler';
 import { TelegramStateStore } from '@atodotren/worker/telegram-state';
 import { TelegramBotApi } from '@atodotren/worker/telegram-transport';
-import { cycleMs, endpoints, feedFor, runningTrains } from './database-transfer-workload.mjs';
+import { endpoints, feedFor, runningTrains } from './database-transfer-workload.mjs';
 
 export const serviceScenarios = ['finalization', 'telegram-idle', 'telegram-reports', 'web'];
 
-async function seedRunningDay(pool, directory, serviceDate, now, label) {
-  const spool = new OutageSpool(join(directory, label + '.sqlite'), 64 * 1024 * 1024);
-  try {
-    const report = await runIngest({
-      pool, spool, cycles: 1,
-      config: {
-        endpoints, requestTimeoutMs: 10_000, maxResponseBytes: 32 * 1024 * 1024,
-        cycleIntervalMs: cycleMs, alertIntervalMs: 60_000, failureThreshold: 3,
-        matchingRateMinimum: 0.02, matchingRateRecoveryMinimum: 0.05, matchingRecoveryThreshold: 3,
-        malformedRateMaximum: 0.25, spoolWarningRatio: 0.75, staleAfterMs: 120_000,
-      },
-      now: () => now,
-      fetchImplementation: async (url) => new globalThis.Response(
-        feedFor('running', new URL(String(url)).pathname.slice(1), now.getTime(), serviceDate),
-        { status: 200 },
-      ),
-    });
-    assert.equal(report.successfulCycles, 1);
-    assert.equal(report.postgresPersistedFeeds, 3);
-    assert.equal(report.matchedMadrid, 2 * runningTrains);
-    assert.equal(report.spooledFeeds, 0);
-    const canonical = await canonicalizeJourneys({ pool, serviceDate, limit: 100 });
-    assert.deepEqual(canonical.errors, {});
-  } finally { spool.close(); }
+async function seedRunningDay(databaseUrl, directory, serviceDate, now, label) {
+  const start = now.getTime();
+  const feeds = [Object.fromEntries(endpoints.map(({kind}) => [kind, feedFor('running', kind, start, serviceDate)]))];
+  const report = await seedNativeHistory({databaseUrl, directory, label, workload: {
+    start, feeds, count: 1, scenario: 'running', trains: runningTrains
+  }});
+  assert.equal(report.postgresPersistedFeeds, 3);
+  const canonical = await nativeAudit(databaseUrl, directory, 'canonicalize', {options: [{serviceDate, limit: 100}]});
+  assert.deepEqual(canonical.reports[0].errors, {});
 }
 
 function telegramDependencies(pool, url, directory, getNow) {
@@ -189,12 +172,13 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
   // exercise an empty/no-op invocation.
   const previousDate = (await admin.query("SELECT (current_date - 1)::text AS date")).rows[0].date;
   const finalizeAt = new Date(date + 'T04:00:00Z');
-  const seed = new Pool({ connectionString: workerUrl, ssl: false, max: 2 });
-  try {
-    await seedRunningDay(seed, directory, previousDate, new Date(previousDate + 'T10:00:00Z'), 'previous-day');
-    const closed = await closeJourneys({ pool: seed, serviceDate: previousDate, now: finalizeAt, limit: 100 });
-    assert.deepEqual(closed.errors, {});
-  } finally { await seed.end(); }
+  await seedRunningDay(workerUrl, directory, previousDate, new Date(previousDate + 'T10:00:00Z'), 'previous-day');
+  const prepared = await nativeAudit(workerUrl, directory, 'maintenance', {
+    instants: [finalizeAt.toISOString()], finalizeAfter: '00:00', finalizeBefore: '00:01', pilotRetention: false
+  });
+  assert.equal(prepared.report.operationFailures, 0);
+  assert.equal(prepared.report.finalizationAttempts, 0);
+  assert.equal(prepared.events.find(e => e.kind === 'close-journeys').counts.journeysClosed, runningTrains);
 
   await measure('finalization', async (_pool, sample, meteredUrl) => {
     const {reports} = await nativeAudit(meteredUrl, directory, 'analytics', {operations: [{kind: 'finalize', serviceDate: previousDate, now: finalizeAt.toISOString(), limit: 7, retentionMode: 'none'}]});
@@ -258,13 +242,10 @@ export async function auditAdditionalServices({ admin, workerUrl, telegramUrl, w
   // The actual web repository filters vehicle freshness using real time. Seed
   // a fresh snapshot after the historical workloads (never alter product SQL).
   const liveDate = (await admin.query("SELECT (clock_timestamp() AT TIME ZONE 'Europe/Madrid')::date::text AS date")).rows[0].date;
-  const liveSeed = new Pool({ connectionString: workerUrl, ssl: false, max: 2 });
-  try {
-    await admin.query('DELETE FROM ingest.live_vehicle_state');
-    await seedRunningDay(liveSeed, directory, liveDate, new Date(), 'web-live');
-    const active = await admin.query('SELECT count(*)::int AS count FROM api.active_live_vehicle');
-    assert.equal(active.rows[0].count, runningTrains, 'Web fixture must include fresh real vehicles');
-  } finally { await liveSeed.end(); }
+  await admin.query('DELETE FROM ingest.live_vehicle_state');
+  await seedRunningDay(workerUrl, directory, liveDate, new Date(), 'web-live');
+  const active = await admin.query('SELECT count(*)::int AS count FROM api.active_live_vehicle');
+  assert.equal(active.rows[0].count, runningTrains, 'Web fixture must include fresh real vehicles');
   const line = await admin.query('SELECT slug FROM api.line_catalog WHERE network_slug = $1', ['madrid']);
   assert.equal(line.rows.length, 1, 'Expected one synthetic route');
   // Verify least privilege with the actual login, outside the transfer meter.
