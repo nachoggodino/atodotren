@@ -7,6 +7,7 @@ mod format;
 mod resources;
 pub mod notifications;
 pub mod monitor;
+pub mod service;
 pub mod commands;
 use serde_json::{Value,json};
 use transport::{BotApi,Failure};
