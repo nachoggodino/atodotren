@@ -1,49 +1,92 @@
 import assert from 'node:assert/strict';
-import { spawn,spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
+import { mkdirSync,writeFileSync } from 'node:fs';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
-import { decodeFeed,normalizeFeed,loadStaticMatchIndex,protobufTypes as pb } from '../../packages/gtfs-realtime/dist/index.js';
-import { acceptEvidence,insertEvidenceBatch,EVIDENCE_BATCH_SIZE } from '../../packages/gtfs-realtime/dist/evidence-writer.js';
-import { canonicalizeJourneys,CanonicalCheckpointCache } from '../../packages/canonical-journeys/dist/index.js';
+import { audit,envelopes,pb,evidenceRow,rowsAsJson } from './fixture-envelopes.mjs';
 const output=resolve('rust-canonical-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
-import { project,snapshot } from './canonical-parity.mjs';
-async function ts(f){
- // Independent disposable oracle DB: actual per-journey transactions and
- // commits, exactly as TS maintenance runs them. No savepoint surrogate.
- const pool=workerPool('atodotren_audit_upgrade'),reports=[],cache=new CanonicalCheckpointCache();
- try{
-  for(const opts of f.options)reports.push(project(await canonicalizeJourneys({pool,checkpointCache:cache,...opts})));
-  return {reports};
- }finally{await pool.end();}
-}
-function sample(v,file,tag){
- const time=join(output,tag+'.time'),args=v==='rust'?[binary,'canonicalize',file,'1']:[process.execPath,process.argv[1],'child',file];
- const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
- assert.equal(r.status,0,r.error?.message??r.stderr);
- const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
- return {result,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
-}
-async function store(pool,bytes){
- const feed=decodeFeed(bytes,'trip_updates'),capturedAt=new Date(feed.headerTimestamp*1000);
- const date=capturedAt.toISOString().slice(0,10);
- const idx=await loadStaticMatchIndex(pool,feed.entities.map(e=>e.trip),[],[],[date]);
- const ops=normalizeFeed(feed,capturedAt,idx).operations.filter(x=>x.kind==='stop_evidence');
- const client=await pool.connect();
- try{
-  await client.query('BEGIN');
-  await client.query('SELECT ingest.ensure_realtime_partitions($1::date)',[date]);
-  let pending=[];
-  for(const op of ops)if(await acceptEvidence(client,op)){pending.push(op);if(pending.length===EVIDENCE_BATCH_SIZE){await insertEvidenceBatch(client,pending);pending=[];}}
-  await insertEvidenceBatch(client,pending);await client.query('COMMIT');
- }finally{client.release();}
+import { snapshot } from './canonical-parity.mjs';
+// Canonicalization consumes raw evidence and a timetable, not the old
+// writer. Seed the known protobuf fixture through verified normalization and
+// insert the resulting observations directly into the disposable database.
+async function store(pool,dir,date,bytes){
+ const [{batch}]=envelopes(join(dir,'input'),date,[{kind:'trip_updates',bytes}]);
+ const ops=batch.operations;
+ assert.ok(ops.length>0&&ops.every(o=>o.kind==='stop_evidence'));
+ assert.equal(batch.invalidCount,0);assert.equal(batch.unmatchedCount,0);
+ const rows=ops.map(evidenceRow),columns=Object.keys(rows[0]).join(',');
+ const inserted=await pool.query('INSERT INTO ingest.stop_evidence ('+columns+') SELECT '+columns+' FROM jsonb_populate_recordset(NULL::ingest.stop_evidence,$1::jsonb)',[JSON.stringify(rows)]);
+ assert.equal(inserted.rowCount,ops.length);
  return ops;
 }
-
+function reportContract(created,updated,canceled=0){
+ const n=created+updated;
+ return {journeysCreated:created,journeysUpdated:updated,journeysClosed:canceled,journeyStopsMaterialized:created*13,
+   statuses:{pending:(n-canceled)*10,reported_only:(n-canceled)*3,observed_presence:0,skipped:0,canceled:canceled*13,missing_evidence:0},
+   discrepancyCount:0,ignoredStaleEvidence:0,ignoredDuplicateEvidence:0,unresolvedInput:0,ambiguousInput:0,errors:{}};
+}
+async function expectedState(pool,date,first,last,cancellation=null){
+ // Fetch only opaque identifiers and the current evidence token. Times and
+ // topology are defined by the generated timetable, not by canonical rows.
+ const {rows:[ids]}=await pool.query("SELECT v.id::text AS version,v.network_id::text AS network,m.line_id::text AS line,p.branch_id::text AS branch,p.service_pattern_id::text AS pattern,n.timezone FROM gtfs_static.feed_version v JOIN core.network n ON n.id=v.network_id JOIN gtfs_static.route_line_map m ON m.feed_version_id=v.id AND m.route_id='10T0001C1' JOIN gtfs_static.trip_pattern_map p ON p.feed_version_id=v.id AND p.trip_id='10TRIP-METER-0000' WHERE v.status='active'");
+ const {rows:stations}=await pool.query("SELECT stop_id,station_id::text AS station FROM gtfs_static.stop_station_map WHERE feed_version_id=$1 AND stop_id IN ('10STOP-A','10STOP-B','10STOP-C')",[ids.version]);
+ assert.equal(stations.length,3);
+ const station=Object.fromEntries(stations.map(x=>[x.stop_id,x.station]));
+ const {rows:versions}=await pool.query("SELECT source_trip_id,version::text FROM ingest.journey_evidence_version WHERE service_date=$1::date ORDER BY source_trip_id",[date]);
+ assert.equal(versions.length,120);
+ const tokens=new Map(versions.map(x=>[x.source_trip_id,x.version]));
+ // Explicit service-day midnight in Europe/Madrid; the fixture avoids DST
+ // ambiguity by deriving the scheduled instants from its local date.
+ const midnight=(await pool.query("SELECT core.service_instant($1::date,0,$2) AS at",[date,ids.timezone])).rows[0].at.getTime();
+ const scheduled=seconds=>new Date(midnight+seconds*1000).toISOString();
+ const firstByKey=new Map(first.map(o=>[o.evidenceKey,o]));
+ const lastByTrip=new Map();
+ for(const o of last){
+  if(!lastByTrip.has(o.sourceTripId))lastByTrip.set(o.sourceTripId,[]);
+  lastByTrip.get(o.sourceTripId).push(o);
+ }
+ assert.equal(lastByTrip.size,120);
+ const journeys=[],stops=[];
+ for(let i=0;i<120;i++){
+  const source_trip_id='10TRIP-METER-'+String(320+i).padStart(4,'0'),firstSeconds=18000+(320+i)*45;
+  const predictions=lastByTrip.get(source_trip_id);
+  assert.equal(predictions.length,3);
+  const isCanceled=cancellation?.sourceTripId===source_trip_id;
+  const finalAt=isCanceled?cancellation.capturedAt:null;
+  const lastAt=finalAt??predictions[0].capturedAt;
+  const common={service_date:date,feed_version_id:ids.version,source_trip_id,
+    matching_method:'active-exact-trip',matching_version:'madrid-v1',canonical_algorithm_version:'canonical-v1',repair_version:0,finalized_at:finalAt};
+  journeys.push({...common,network_id:ids.network,line_id:ids.line,branch_id:ids.branch,service_pattern_id:ids.pattern,
+    start_time:null,start_date_source:'provided',direction:0,scheduled_start_seconds:firstSeconds,scheduled_end_seconds:firstSeconds+12*120,
+    scheduled_start_at:scheduled(firstSeconds),scheduled_end_at:scheduled(firstSeconds+12*120),
+    trip_relationship:isCanceled?'CANCELED':'SCHEDULED',lifecycle_status:isCanceled?'canceled':'open',matching_confidence:1,
+    first_evidence_at:firstByKey.get(predictions[0].evidenceKey).capturedAt,last_evidence_at:lastAt,
+    revision:cancellation?3:2,opportunity_source:'realtime_evidence',evidence_version:tokens.get(source_trip_id)});
+  for(let j=0;j<13;j++){
+   const stopId=j===12?'10STOP-B':['10STOP-A','10STOP-B','10STOP-C'][j%3];
+   const prediction=predictions.find(o=>o.stopSequence===j+1);
+   const original=prediction?firstByKey.get(prediction.evidenceKey):null;
+   if(prediction)assert.equal(prediction.arrivalDelay,30+i%20+(cancellation?2:1));
+   stops.push({...common,stop_sequence:j+1,source_stop_id:stopId,station_id:station[stopId],
+     scheduled_arrival_seconds:firstSeconds+j*120,scheduled_arrival_at:scheduled(firstSeconds+j*120),
+     renfe_arrival_delay_seconds:prediction?.arrivalDelay??null,
+     selected_delay_seconds:isCanceled?null:prediction?.arrivalDelay??null,
+     selected_delay_source:isCanceled||!prediction?null:'provided_delay',
+     evidence_status:isCanceled?'canceled':prediction?'reported_only':'pending',
+     evidence_first_captured_at:original?.capturedAt??null,evidence_selected_captured_at:prediction?.capturedAt??null,
+     evidence_selected_source_at:prediction?new Date(prediction.sourceTimestamp*1000).toISOString():null,
+     evidence_selected_idempotency_key:prediction?.idempotencyKey??null,stop_relationship:'SCHEDULED',revision:1});
+  }
+ }
+ return {
+  journeys:await rowsAsJson(pool,'core.journey',journeys,'service_date,feed_version_id,source_trip_id,start_time',['id','created_at','updated_at']),
+  stops:await rowsAsJson(pool,'core.journey_stop',stops,'service_date,feed_version_id,source_trip_id,stop_sequence',['journey_id','updated_at'])
+ };
+}
 async function interruptedMaintenance(admin,pool,day){
  const dirtySql="SELECT v.feed_version_id::text,v.source_trip_id,v.service_date::text,v.start_time FROM ingest.journey_evidence_version v JOIN core.journey j ON j.service_date=v.service_date AND j.feed_version_id=v.feed_version_id AND j.source_trip_id=v.source_trip_id AND j.start_time IS NOT DISTINCT FROM v.start_time WHERE v.service_date=$1::date AND j.finalized_at IS NULL AND j.evidence_version IS DISTINCT FROM v.version ORDER BY v.service_date,v.feed_version_id,v.source_trip_id,v.start_time";
  const pending=(await pool.query(dirtySql,[day])).rows;
@@ -87,60 +130,38 @@ async function interruptedMaintenance(admin,pool,day){
 async function report(){
  mkdirSync(output,{recursive:true});
  const admin=await prepareDatabase(),pool=workerPool(),dir=await mkdtemp(join(tmpdir(),'rust-canonicalize-')),data=[];
- let oracleAdmin,oraclePool;
  try{
-  // The helper and shell guard require the local disposable audit instance.
-  await admin.query('CREATE DATABASE atodotren_audit_upgrade');
-  oracleAdmin=await prepareDatabase('atodotren_audit_upgrade');oraclePool=workerPool('atodotren_audit_upgrade');
-  await importFixture(pool,dir);await importFixture(oraclePool,dir);
+  await importFixture(pool,dir);
   const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date;
+  await pool.query('SELECT ingest.ensure_realtime_partitions($1::date)',[date]);
   const workload=prepareFeeds({date,scenario:'running',trains:120,count:4});
-  const storeBoth=async bytes=>{const a=await store(pool,bytes),b=await store(oraclePool,bytes);assert.deepEqual(a,b,'identical normalized evidence input');return a;};
-  await storeBoth(workload.feeds[0].trip_updates);
-  await storeBoth(workload.feeds[1].trip_updates);
-  const run=async(name,options,verify)=>{
-   const file=join(output,name+'.json');writeFileSync(file,JSON.stringify({options}));
-   assert.deepEqual(await snapshot(pool),await snapshot(oraclePool),'identical pre-operation state');
-   const tsResult=sample('ts',file,name+'-ts');
-   const expected=await snapshot(oraclePool);
-   const native=sample('rust',file,name+'-rust');
-   assert.deepEqual(native.result.reports,tsResult.result.reports,name+' reports');
-   const state=await snapshot(pool);
-   assert.deepEqual(state,expected,name+' durable materialization');
-   verify(native.result.reports,state);
-   for(const [v,s] of [['ts',tsResult],['rust',native]]){const m={...s};delete m.result;data.push({name,v,...m});}
-   console.log('CANONICALIZE PARITY OK '+name);
+  const first=await store(pool,dir,date,workload.feeds[0].trip_updates);
+  const second=await store(pool,dir,date,workload.feeds[1].trip_updates);
+  const run=async(name,limits,expectedReports,expected)=>{
+   const file=join(output,name+'.json'),options=limits.map(limit=>({serviceDate:date,limit}));
+   const {reports}=audit('canonicalize',file,{options});
+   assert.deepEqual(reports,expectedReports,name+' reports');
+   assert.deepEqual(await snapshot(pool),expected,name+' complete durable state');
+   const repeated=audit('canonicalize',file,{options:[{serviceDate:date,limit:100}]});
+   assert.deepEqual(repeated.reports,[reportContract(0,0)]);
+   assert.deepEqual(await snapshot(pool),expected,name+' idempotence in a fresh process');
+   data.push({name,reports});
+   console.log('CANONICALIZE CONTRACT OK '+name);
   };
-  await run('create',[{serviceDate:date,limit:12},{serviceDate:date,limit:100},{serviceDate:date,limit:100},{serviceDate:date,limit:100}],(r,state)=>{
-   assert.deepEqual(r.map(x=>x.journeysCreated),[12,100,8,0]);
-   assert.equal(state.journeys.length,120);assert.ok(state.stops.length>=360);
-   assert.ok(state.journeys.every(j=>j.evidence_version!==null&&j.lifecycle_status==='open'));
-  });
-  const third=await storeBoth(workload.feeds[2].trip_updates);
-  assert.ok(third.length>0);
-  // One late cancellation with no vehicle presence, exercising final state and all stops.
-  const source=decodeFeed(workload.feeds[3].trip_updates,'trip_updates');
-  const target=source.entities[0].trip;
-  const stamp=source.headerTimestamp+30;
-  const canceled=pb.FeedMessage.encode({header:{gtfsRealtimeVersion:'2.0',timestamp:stamp},entity:[{id:'cancel-fixture',tripUpdate:{trip:{tripId:target.tripId,routeId:target.routeId,startDate:target.startDate,startTime:target.startTime,scheduleRelationship:3},timestamp:stamp}}]}).finish();
-  await storeBoth(canceled);
-  await run('update',[{serviceDate:date,limit:100},{serviceDate:date,limit:100},{serviceDate:date,limit:100}],(r,state)=>{
-   assert.equal(r.reduce((n,x)=>n+x.journeysCreated,0),0);
-   assert.ok(r.reduce((n,x)=>n+x.journeysUpdated,0)>0);
-   assert.equal(r.at(-1).journeysUpdated,0);
-   assert.equal(state.journeys.filter(j=>j.lifecycle_status==='canceled').length,1);
-   const j=state.journeys.find(j=>j.lifecycle_status==='canceled');
-   assert.ok(state.stops.filter(s=>s.source_trip_id===j.source_trip_id).every(s=>s.evidence_status==='canceled'&&s.finalized_at!==null));
-  });
-  // New evidence after the parity assertions: test actual SIGTERM while SQL waits.
-  await storeBoth(workload.feeds[3].trip_updates);
+  await run('create',[12,100,100,100],[12,100,8,0].map(n=>reportContract(n,0)),await expectedState(pool,date,first,second));
+  const third=await store(pool,dir,date,workload.feeds[2].trip_updates);
+  // One late cancellation with no vehicle presence.
+  const source=pb.FeedMessage.decode(workload.feeds[3].trip_updates);
+  const target=source.entity[0].tripUpdate.trip;
+  const stamp=Number(source.header.timestamp)+30;
+  const canceled=pb.FeedMessage.encode({header:{gtfsRealtimeVersion:'2.0',timestamp:stamp},entity:[{id:'cancel-fixture',tripUpdate:{trip:{tripId:target.tripId,routeId:target.routeId,startDate:target.startDate,scheduleRelationship:3},timestamp:stamp}}]}).finish();
+  const [cancellation]=await store(pool,dir,date,canceled);
+  assert.equal(cancellation.classification,'trip_cancellation');
+  await run('update',[100,100,100],[reportContract(0,100,1),reportContract(0,20),reportContract(0,0)],await expectedState(pool,date,first,third,cancellation));
+  // Preserve the real advisory-lock and SIGTERM boundary test.
+  await store(pool,dir,date,workload.feeds[3].trip_updates);
   await interruptedMaintenance(admin,pool,date);
-  const lines=['# Native canonicalization: real committed state parity','','Both runtimes use real per-journey commits on independently migrated disposable databases. Identical normalized inputs, reports and durable states are asserted. Generated IDs and wall-clock audit timestamps are excluded. Timings are exploratory, one execution per variant.','','| Case | Runtime | CPU ms | Peak RSS MiB | Work ms |','|---|---|---:|---:|---:|'];
-  for(const m of data)lines.push('| '+[m.name,m.v,m.cpuMs.toFixed(0),m.rssMiB.toFixed(2),m.workMs.toFixed(2)].join(' | ')+' |');
-  const md=lines.join('\n')+'\n';writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
-  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);console.log(md);
- }finally{if(oraclePool)await oraclePool.end();if(oracleAdmin)await oracleAdmin.end();await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
+  writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
+ }finally{await pool.end();await admin.end();await rm(dir,{recursive:true,force:true});}
 }
-if(process.argv[2]==='child'){
- const f=JSON.parse(readFileSync(process.argv[3],'utf8')),start=performance.now(),result=await ts(f);console.log(JSON.stringify({workMs:performance.now()-start,result}));
-}else await report();
+await report();
