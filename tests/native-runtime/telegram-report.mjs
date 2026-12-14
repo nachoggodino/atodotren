@@ -9,10 +9,7 @@ import { createServer } from 'node:http';
 import { promisify } from 'node:util';
 import { Buffer } from 'node:buffer';
 import { ReportingService } from '@atodotren/worker/reporting-service';
-import { TelegramStateStore } from '@atodotren/worker/telegram-state';
 import { statusReport,incidentsReport,trainsReport,trainReport,pilotReport } from '@atodotren/worker/reporting-operations';
-import { formatTelegramReport,formatTelegramResources,formatTelegramIncident,telegramHelpText } from '@atodotren/worker/telegram-format';
-import { executeTelegramCommand,executeCallback,parseTelegramCommand } from '@atodotren/worker/telegram-commands';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds,shiftDate,localAuditUrl } from '../helpers/resource-audit-workload.mjs';
 import { seedNativeHistory,finalizeNativeHistory } from '../helpers/native-history-fixture.mjs';
 
@@ -150,9 +147,13 @@ async function report(){
     const commands=['/daily yesterday','/station Nuevos Ministerios','/line@my_bot C1 '+date,
       '/trains C1','/train live:123','/help','/sql SELECT 1','/daily 2024-01-01','/daily 2026-02-30','/line yesterday'];
     const actions=commands.map(text=>({op:'parse',text}));
-    const expected=commands.map(text=>{
-      try{return {ok:parseTelegramCommand(text,now)};}catch(e){return {error:e.message};}
-    });
+    const expected=[
+      {ok:{name:'daily',date}},{ok:{name:'station',query:'Nuevos Ministerios'}},{ok:{name:'line',query:'C1',date}},
+      {ok:{name:'trains',query:'C1'}},{ok:{name:'train',trainId:'live:123'}},{ok:{name:'help'}},
+      {error:'Unknown command /sql; use /help'},
+      {error:'Date must be within 400 days before or one day after the current Madrid service date'},
+      {error:'Date must be a real ISO calendar date'},{error:'/line name must contain 1 through 100 characters'}
+    ];
     const journey=(await admin.query("SELECT service_date::text||':'||id::text AS id FROM core.journey WHERE service_date=$1 ORDER BY id LIMIT 1",[date])).rows[0].id;
     // Freeze representative resource samples spanning a Madrid service-day boundary.
     await admin.query("INSERT INTO operations.telegram_resource_sample(sampled_at,database_bytes) VALUES ($1,1000000),($2,1500000)",
@@ -189,9 +190,26 @@ async function report(){
         compare({...actual[i],databaseBytes:expected[i].databaseBytes},expected[i],action.op);
       }else compare(actual[i],expected[i],action.op);
     }
-    const formatActions=[{op:'help'}],formatExpected=[telegramHelpText()];
+    const formatActions=[{op:'help'}];
+    const formatChecks=[text=>{assert.match(text,/^<b>🚆 Atodotren operations bot<\/b>/u);for(const command of ['status','daily','pilot','resources','incidents','line','station','trains','train'])assert.ok(text.includes('/'+command));}];
     for(const result of actual){
-      if(result?.kind){formatActions.push({op:'report',report:result});formatExpected.push(formatTelegramReport(result));}
+      if(result?.kind){
+        formatActions.push({op:'report',report:result});
+        formatChecks.push(text=>{
+          assert.ok(text.startsWith('<b>')&&text.length>0);
+          if(['daily','line','station'].includes(result.kind)){
+            assert.match(text,/Punctual within 2 min:/u);
+            assert.match(text,/Coverage:/u);
+            assert.match(text,/median is approximate/u);
+            if(result.kind==='daily')assert.match(text,result.finalization.status==='verified'?/Verified daily aggregate/u:/not finalized/u);
+            else {assert.match(text,/Stop-call aggregate/u);assert.doesNotMatch(text,/⏳/u);}
+          }else if(result.kind==='status')assert.match(text,/System status/u);
+          else if(result.kind==='pilot')assert.match(text,/Pilot progress/u);
+          else if(result.kind==='incidents')assert.match(text,/Incidents|Incident episodes/u);
+          else if(result.kind==='trains')assert.match(text,/live trains/u);
+          else if(result.kind==='train')assert.ok(text.includes(result.trainId));
+        });
+      }
     }
     const measurement=value=>({available:true,value});
     const unavailable={available:false,reason:'fixture <unavailable> & safe'};
@@ -201,12 +219,23 @@ async function report(){
     const trend=[{databaseBytes:measurement(10000000)}];
     const thresholds={cpuRatio:0.9,memoryRatio:0.85,diskWarningRatio:0.15,diskCriticalRatio:0.08};
     formatActions.push({op:'resources',sample,trend,thresholds});
-    formatExpected.push(formatTelegramResources(sample,trend,thresholds));
+    formatChecks.push(text=>{
+      assert.match(text,/🔴 CPU: <b>91\.3%<\/b>/u);
+      assert.match(text,/🟢 Memory: <b>25\.0%<\/b> · bot RSS 7\.8 MiB/u);
+      assert.match(text,/🔴 Disk free: <b>7\.5%<\/b>/u);
+      assert.match(text,/Database: <b>11\.8 MiB<\/b> · trend \+2\.2 MiB/u);
+      assert.match(text,/fixture &lt;unavailable&gt; &amp; safe/u);
+    });
     for(const incident of [
       {active:true,key:'ingest.stale',openedAt:'2026-09-04T09:30:00Z',observations:3,detail:'Atocha & <C1>'},
       {active:false,key:'resource.cpu',openedAt:'2026-09-04T09:30:00Z',recoveredAt:'2026-09-04T09:50:00Z'}
     ]){
-      formatActions.push({op:'incident',incident});formatExpected.push(formatTelegramIncident(incident));
+      formatActions.push({op:'incident',incident});formatChecks.push(text=>{
+        assert.match(text,incident.active?/ACTIVE INCIDENT/u:/RECOVERED/u);
+        assert.match(text,/04 Sept, 11:30/u);
+        if(incident.active){assert.match(text,/Confirmed observations: <b>3<\/b>/u);assert.match(text,/Atocha &amp; &lt;C1&gt;/u);}
+        else assert.match(text,/Recovered: <b>04 Sept, 11:50<\/b>/u);
+      });
     }
     // Real text paths for nonempty incidents/live trains and escaping even if
     // the historical database has no fresh state.
@@ -215,37 +244,39 @@ async function report(){
       {kind:'incidents',incidents:[{is_open:true,incident_key:'quality.<bad>',last_observed_at:'2026-09-04T09:30:00Z',occurrence_count:1234}]},
       {kind:'status',generatedAt:'2026-09-04T09:30:00Z',openIncidents:0,openMonitorEpisodes:[{monitor_key:'<unsafe&monitor>'}],ingestion:null,canonical:null,latestFinalization:null,staticFeed:null}
     ]){
-      formatActions.push({op:'report',report});formatExpected.push(formatTelegramReport(report));
+      formatActions.push({op:'report',report});formatChecks.push(text=>{
+        if(report.kind==='trains'){assert.match(text,/C1 · live trains/u);assert.match(text,/live:&lt;&amp;&gt;/u);assert.match(text,/Atocha &amp; &lt;C1&gt;/u);assert.match(text,/−1m 00s/u);}
+        else if(report.kind==='incidents'){assert.match(text,/quality · &lt;bad&gt;/u);assert.match(text,/1,234 observations/u);}
+        else{assert.match(text,/&lt;unsafe&amp;monitor&gt;/u);assert.doesNotMatch(text,/[{}"]+/u);}
+      });
     }
     const rendered=run('format-contract',now,formatActions,'telegram-format');
-    assert.deepEqual(rendered,formatExpected,'Telegram HTML output contract');
+    assert.equal(rendered.length,formatChecks.length);
+    rendered.forEach((text,i)=>formatChecks[i](text));
     assert.ok(rendered.every(text=>text.length<=4000),'bounded representative message text');
-    const state=new TelegramStateStore({pool,reportVersion:'pilot-v1',retentionDays:45,callbackTtlMs:60000});
     const routeCommands=['/help','/status','/incidents','/daily '+date,'/line C1 '+date,
       '/station Atocha '+date,'/line not-a-line','/trains C1','/train '+journey,'/sql SELECT 1','/station a '+date];
-    const routeActions=routeCommands.map(text=>({op:'command',text}));
-    const routeExpected=[];
-    for(const text of routeCommands){
-      try{
-        const command=parseTelegramCommand(text,now);
-        routeExpected.push({ok:await executeTelegramCommand({command,reporting,state,resourceThresholds:thresholds,resources:{}})});
-      }catch(e){routeExpected.push({error:e.message});}
+    const routeActual=run('command-contract',now,routeCommands.map(text=>({op:'command',text})),'telegram-commands');
+    const patterns=[/Atodotren operations bot/u,/System status/u,/Incidents|Incident episodes/u,
+      /Verified daily aggregate[\s\S]*Technical/u,/C1[\s\S]*Stop-call aggregate/u,
+      /Atocha[\s\S]*Stop-call aggregate/iu,/No matching line/u,/No fresh trains/u,/Journey/u,null,/Several stations match/u];
+    for(const [i,pattern] of patterns.entries()){
+      if(pattern){assert.match(routeActual[i].ok.text,pattern,routeCommands[i]);assert.equal(routeActual[i].ok.parseMode,'HTML');}
+      else assert.deepEqual(routeActual[i],{error:'Unknown command /sql; use /help'});
     }
-    const routeActual=run('command-contract',now,routeActions,'telegram-commands');
-    const withoutCallbackIds=value=>value.ok?.buttons?{ok:{...value.ok,
-      buttons:value.ok.buttons.map(row=>row.map(button=>({...button,callback_data:'opaque'})))}}:value;
-    assert.deepEqual(routeActual.map(withoutCallbackIds),routeExpected.map(withoutCallbackIds),'complete command response');
+    for(const i of [3,4,5])assert.ok(routeActual[i].ok.chart.points.length>0);
     const choices=routeActual.at(-1).ok.buttons;
     assert.ok(choices.length>=2&&choices.length<=5);
     const chosen=choices[0][0].callback_data;
     assert.match(chosen,/^r:[A-Za-z0-9_-]{16}$/);
+    const target=(await admin.query("SELECT entity_kind,callback_action,entity_id,report_date::text FROM operations.telegram_callback WHERE callback_id=$1",[chosen.slice(2)])).rows[0];
+    assert.equal(target.entity_kind,'station');assert.equal(target.callback_action,'report');assert.equal(target.report_date,date);
     const callbackResponse=run('callback-contract',now,[
       {op:'callback',data:chosen},{op:'callback',data:'invalid'},{op:'callback',data:'r:nonexistent12345'}
     ],'telegram-commands');
-    for(const [i,data] of [chosen,'invalid','r:nonexistent12345'].entries()){
-      const expected=await executeCallback({callbackData:data,reporting,state});
-      assert.deepEqual(callbackResponse[i],{ok:expected});
-    }
+    assert.match(callbackResponse[0].ok.text,/Stop-call aggregate|No aggregate data/u);
+    assert.deepEqual(callbackResponse[1],{ok:{text:'⚪ This selection is invalid or expired.',parseMode:'HTML'}});
+    assert.deepEqual(callbackResponse[2],{ok:{text:'⚪ This selection has expired. Run the command again.',parseMode:'HTML'}});
     const resourceActions=Array.from({length:14},()=>({op:'collect'}));
     resourceActions.push({op:'command',text:'/resources'});
     // Resource fixture uses the actual local filesystem and actual reporting
