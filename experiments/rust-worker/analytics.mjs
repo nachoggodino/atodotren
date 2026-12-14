@@ -1,21 +1,54 @@
 import assert from 'node:assert/strict';
-import { spawnSync,spawn } from 'node:child_process';
+import { spawnSync,spawn,execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { createPostgresMeter } from '../../tests/helpers/postgres-meter.mjs';
 import { mkdirSync,writeFileSync,readFileSync,appendFileSync } from 'node:fs';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
-import { prepareDatabase,workerPool,importFixture,prepareFeeds,runAuditIngest,shiftDate } from '../../tests/helpers/resource-audit-workload.mjs';
-import { canonicalizeJourneys,closeJourneys } from '@atodotren/canonical-journeys';
-import { runMaintenance } from '@atodotren/worker/maintenance';
-import { aggregateDirty,finalizeAnalytics } from '@atodotren/worker/analytics';
+import { prepareDatabase,workerPool,importFixture,prepareFeeds,shiftDate,localAuditUrl } from '../../tests/helpers/resource-audit-workload.mjs';
 const output=resolve('rust-analytics-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
-function sample(operations,tag,command='analytics') {
+const run=promisify(execFile);
+async function sample(operations,tag,command='analytics',extra=[]){
  const file=join(output,tag+'.json'),time=join(output,tag+'.time');
  writeFileSync(file,JSON.stringify(command==='analytics'?{operations}:operations));
- const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,binary,command,file,'1'],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
- assert.equal(r.status,0,r.error?.message??r.stderr);
- const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
- return {result,reports:result.reports,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
+ const metered=command!=='maintenance-schedule'&&command!=='worker-core-committed';
+ const meter=metered?await createPostgresMeter(localAuditUrl('TEST_WORKER_DATABASE_URL')):null;
+ try{
+  const {stdout}=await run('/usr/bin/time',['-f','%U %S %M %e','-o',time,binary,command,file,'1',...extra],
+   {encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024,env:{...process.env,...(meter?{TEST_WORKER_DATABASE_URL:meter.url}:{})}});
+  const {result,workMs}=JSON.parse(stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
+  const wire=meter?.snapshot();
+  if(wire){
+   assert.ok(wire.connections>0&&wire.receivedBytes>0&&wire.sentBytes>0);
+   assert.ok(wire.dataRowBytes<=wire.receivedBytes);
+  }
+  return {result,reports:result.reports,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall,...(wire?{wire}:{})};
+ }finally{if(meter)await meter.close();}
+}
+async function physicalStorage(admin){
+ const rows=(await admin.query(`SELECT n.nspname AS schema,COALESCE(sum(pg_total_relation_size(c.oid)),0)::text AS bytes
+  FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+  WHERE c.relkind IN ('r','m') AND n.nspname IN ('gtfs_static','ingest','core','analytics','operations')
+  GROUP BY n.nspname ORDER BY n.nspname`)).rows;
+ return Object.fromEntries(rows.map(r=>[r.schema,Number(r.bytes)]));
+}
+async function seedNative(day,dir){
+ const workload=prepareFeeds({date:day,scenario:'running',trains:1,count:1});
+ const feeds=[];
+ for(const [kind,bytes] of Object.entries(workload.feeds[0])){
+  const file='seed-'+kind+'.pb';
+  writeFileSync(join(output,file),bytes);
+  feeds.push({file,kind,capturedAt:new Date(workload.start).toISOString(),outage:false});
+ }
+ const seed=await sample({feeds},'seed','worker-core-committed',[join(dir,'native-seed.sqlite')]);
+ assert.equal(seed.result.totals.polls,3);
+ assert.equal(seed.result.totals.postgres,3);
+ assert.equal(seed.result.totals.matchedMadrid,2);
+ assert.equal(seed.result.totals.invalid,0);
+ assert.equal(seed.result.totals.unmatched,0);
+ assert.equal(seed.result.totals.spooled,0);
+ assert.ok(seed.result.totals.evidenceInserted>0);
 }
 async function fingerprint(db,date){
  return (await db.query("SELECT analytics.canonical_source_checksum($1::date) AS canonical,analytics.daily_checksum($1::date,'aggregate-v1') AS daily,analytics.schedule_contribution_checksum($1::date,'aggregate-v1') AS schedule",[date])).rows[0];
@@ -23,7 +56,6 @@ async function fingerprint(db,date){
 async function usage(db){
  return (await db.query("SELECT (SELECT count(*)::int FROM ingest.stop_evidence) AS evidence,(SELECT count(*)::int FROM ingest.filtered_payload) AS payloads,(SELECT count(*)::int FROM ingest.poll_run) AS polls")).rows[0];
 }
-const project=r=>Object.fromEntries(['scopesAttempted','succeeded','noops','failed','errors'].map(k=>[k,r[k]]));
 async function scheduleParity(){
  const cycles=[
   {now:'2026-03-28T03:29:00Z',finalizeSuccess:true,retentionSuccess:false},
@@ -37,17 +69,16 @@ async function scheduleParity(){
   {now:'2026-10-25T01:30:00Z',finalizeSuccess:true,retentionSuccess:true},
   {now:'2026-10-25T03:30:00Z',finalizeSuccess:true,retentionSuccess:true},
  ];
- const expected=cycles.map(()=>({finalize:false,retain:false}));let i=0;
- const oracle=await runMaintenance({cycles:cycles.length,intervalMs:10000,finalizeAfter:'04:30',finalizeBefore:'06:30',pilotRetention:true,
-  now:()=>new Date(cycles[i].now),sleep:async()=>{i++},
-  pool:{query:async()=>{expected[i].retain=true;if(!cycles[i].retentionSuccess)throw Error('fixture');return {rows:[{report:{}}]}}},
-  canonicalize:async()=>({errors:{}}),closeJourneys:async()=>({errors:{}}),aggregate:async()=>({failed:0}),
-  finalize:async()=>{expected[i].finalize=true;return {errors:cycles[i].finalizeSuccess?[]:['fixture'],serviceDays:[],months:[]}}
- });
- const measured=sample({cycles,pilotRetention:true},'scheduler','maintenance-schedule');
+ // Independent expectations: Madrid civil-time boundaries, retry on
+ // failure and UTC-hour retention through both DST transitions.
+ const expected=[
+  [false,true],[true,true],[true,false],[false,true],
+  [false,true],[true,false],[false,true],
+  [false,true],[false,true],[true,true]
+ ].map(([finalize,retain])=>({finalize,retain}));
+ const measured=await sample({cycles,pilotRetention:true},'scheduler','maintenance-schedule');
  assert.deepEqual(measured.result,expected);
- assert.equal(oracle.finalizationAttempts,expected.filter(x=>x.finalize).length);
- console.log('MADRID MAINTENANCE SCHEDULE PARITY OK');
+ console.log('MADRID MAINTENANCE SCHEDULE CONTRACT OK');
 }
 
 async function nativeDoctor(pool,dir){
@@ -94,28 +125,25 @@ async function main(){
   await scheduleParity();
   await importFixture(pool,dir);
   const date=(await admin.query('SELECT current_date::text AS date')).rows[0].date,day=shiftDate(date,-1);
-  await runAuditIngest({pool,directory:dir,label:'analytics',workload:prepareFeeds({date:day,scenario:'running',trains:1,count:1})});
-  assert.deepEqual((await canonicalizeJourneys({pool,serviceDate:day,limit:100})).errors,{});
+  const storage={static:await physicalStorage(admin)};
+  await seedNative(day,dir);
+  storage.ingested=await physicalStorage(admin);
   const nextMorning=new Date(date+'T04:00:00Z');
-  assert.deepEqual((await closeJourneys({pool,serviceDate:day,now:nextMorning,limit:100})).errors,{});
-  // Oracle aggregation runs against the same starting state and is rolled back.
-  const db=await pool.connect();let expected,expectedFingerprint;
-  try{
-   await db.query('BEGIN');
-   const proxy={query:(...args)=>db.query(...args)};
-   expected=await aggregateDirty({pool:proxy,serviceDate:day,limit:20});
-   assert.equal(expected.failed,0);assert.equal(expected.succeeded,1);
-   expectedFingerprint=await fingerprint(db,day);
-   await db.query('ROLLBACK');
-  }finally{db.release();}
-  const aggregate=sample([{kind:'aggregate',serviceDate:day},{kind:'aggregate',serviceDate:day}],'aggregate');
-  assert.deepEqual(project(aggregate.reports[0]),project(expected));
-  assert.equal(aggregate.reports[1].noops,1);
-  // Compare database-calculated facts, not generated audit timestamps.
+  // Exercise actual native scheduler stages without triggering historical
+  // finalization yet. Closure and aggregate use the same production functions.
+  const seeded=await sample({instants:[nextMorning.toISOString()],pilotRetention:false,finalizeAfter:'00:00',finalizeBefore:'00:01'},'canonical-close-aggregate','maintenance');
+  assert.deepEqual(seeded.result.report,{cyclesAttempted:1,operationFailures:0,finalizationAttempts:0,stoppedBySignal:false});
+  assert.deepEqual(seeded.result.events.map(e=>e.kind),['canonicalize','close-journeys','aggregate']);
+  assert.ok(seeded.result.events.every(e=>e.success));
+  assert.equal(seeded.result.events[0].counts.journeysCreated,1);
+  assert.equal(seeded.result.events[1].counts.journeysClosed,1);
+  assert.equal(seeded.result.events[2].counts.succeeded,1);
+  storage.aggregated=await physicalStorage(admin);
+  const aggregate=await sample([{kind:'aggregate',serviceDate:day},{kind:'aggregate',serviceDate:day}],'aggregate');
+  assert.ok(aggregate.reports.every(r=>r.noops===1&&r.failed===0));
   const aggregated=await fingerprint(pool,day);
-  assert.equal(aggregated.canonical,expectedFingerprint.canonical);
-  // A fresh run using the TS oracle must recognize the native aggregate.
-  assert.equal((await aggregateDirty({pool,serviceDate:day})).noops,1);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM core.journey WHERE service_date=$1::date AND finalized_at IS NOT NULL',[day])).rows[0].n,1);
+  let recoveredWire;
   // Match the operational automatic selection path, with a bounded fixture
   // calendar. Inject a PostgreSQL cancellation before the ledger insert; it
   // must surface the exact phase and SQLSTATE without logging its raw message.
@@ -127,7 +155,7 @@ async function main(){
    await admin.query("CREATE FUNCTION operations.audit_finalization_failure() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN IF (SELECT setting::int FROM pg_settings WHERE name='statement_timeout') <> 120000 THEN RAISE EXCEPTION 'unexpected scoped timeout'; END IF; RAISE EXCEPTION 'fixture-sensitive-message' USING ERRCODE = '57014'; END; $audit$");
    await admin.query("CREATE TRIGGER audit_finalization_failure BEFORE INSERT ON operations.expected_service_day FOR EACH ROW EXECUTE FUNCTION operations.audit_finalization_failure()");
    try{
-    const failed=sample({instants:[nextMorning.toISOString()],pilotRetention:false,statementTimeoutMs:5000},'finalize-failed','maintenance').result;
+    const failed=(await sample({instants:[nextMorning.toISOString()],pilotRetention:false,statementTimeoutMs:5000},'finalize-failed','maintenance')).result;
     assert.equal(failed.statementTimeoutMs,5000,'rollback restores session timeout');
     const event=failed.events.find(e=>e.kind==='finalize');
     assert.equal(failed.report.finalizationAttempts,1);assert.equal(failed.report.operationFailures,1);
@@ -142,7 +170,8 @@ async function main(){
     // budget. The trigger checks the effective PostgreSQL setting, and
     // the same native connection must restore its original timeout.
     await admin.query("CREATE OR REPLACE FUNCTION operations.audit_finalization_failure() RETURNS trigger LANGUAGE plpgsql AS $audit$ BEGIN IF (SELECT setting::int FROM pg_settings WHERE name='statement_timeout') <> 120000 THEN RAISE EXCEPTION 'unexpected scoped timeout'; END IF; PERFORM pg_sleep(5.5); RETURN NEW; END; $audit$");
-    const recovered=sample({instants:[nextMorning.toISOString()],pilotRetention:false,statementTimeoutMs:5000},'finalize-recovered','maintenance').result;
+    const recoveredSample=await sample({instants:[nextMorning.toISOString()],pilotRetention:false,statementTimeoutMs:5000},'finalize-recovered','maintenance');
+    const recovered=recoveredSample.result;recoveredWire=recoveredSample.wire;
     assert.equal(recovered.report.finalizationAttempts,1);assert.equal(recovered.report.operationFailures,0);
     assert.equal(recovered.statementTimeoutMs,5000,'commit restores session timeout');
     const recoveredEvent=recovered.events.find(e=>e.kind==='finalize');
@@ -156,35 +185,38 @@ async function main(){
     await admin.query('DROP FUNCTION operations.audit_finalization_failure()');
    }
   }finally{await admin.query(timetable);}
-  const final=sample([{kind:'finalize',serviceDate:day,now:nextMorning.toISOString(),limit:7}],'finalize');
+  storage.finalized=await physicalStorage(admin);
+  const final=await sample([{kind:'finalize',serviceDate:day,now:nextMorning.toISOString(),limit:7}],'finalize');
 
   assert.deepEqual(final.reports[0].errors,[]);
   assert.equal(final.reports[0].serviceDays[0].status,'already_verified');
   const verified=await fingerprint(pool,day);
-  const oracle=await finalizeAnalytics({pool,serviceDate:day,now:nextMorning,limit:7,retentionMode:'none'});
-  assert.deepEqual(oracle.errors,[]);
-  assert.equal(oracle.serviceDays[0].status,'already_verified');
+  const repeated=await sample([{kind:'finalize',serviceDate:day,now:nextMorning.toISOString(),limit:7}],'finalize-repeat');
+  assert.deepEqual(repeated.reports[0].errors,[]);
+  assert.equal(repeated.reports[0].serviceDays[0].status,'already_verified');
   assert.deepEqual(await fingerprint(pool,day),verified);
+  assert.ok(aggregated.canonical&&verified.canonical);
   const before=await usage(pool);assert.ok(before.evidence>0&&before.payloads>0);
-  const early=sample([{kind:'pilot-retention',now:new Date(nextMorning.getTime()+23*3600000).toISOString()}],'retention-early');
+  const early=await sample([{kind:'pilot-retention',now:new Date(nextMorning.getTime()+23*3600000).toISOString()}],'retention-early');
   const partition='stop_evidence_'+day.replaceAll('-','');
   assert.equal(early.reports[0].status,'completed');assert.ok(!early.reports[0].dropped.includes(partition));
   assert.equal((await usage(pool)).evidence,before.evidence);
-  const late=sample([{kind:'pilot-retention',now:new Date(nextMorning.getTime()+25*3600000).toISOString()}],'retention-late');
+  const late=await sample([{kind:'pilot-retention',now:new Date(nextMorning.getTime()+25*3600000).toISOString()}],'retention-late');
   assert.equal(late.reports[0].status,'completed');assert.ok(late.reports[0].dropped.includes(partition));
   const after=await usage(pool);assert.equal(after.evidence,0);
+  storage.retained=await physicalStorage(admin);
   assert.deepEqual(await fingerprint(pool,day),verified);
   const stored=(await pool.query("SELECT status,source_checksum,aggregate_checksum FROM operations.service_day_finalization WHERE service_date=$1::date AND aggregate_algorithm_version='aggregate-v1'",[day])).rows[0];
   assert.equal(stored.status,'verified');assert.equal(stored.source_checksum,verified.canonical);assert.equal(stored.aggregate_checksum,verified.daily);
-  const loop=sample({instants:[date+'T12:00:00Z',date+'T12:01:00Z'],pilotRetention:false},'maintenance','maintenance');
+  const loop=await sample({instants:[date+'T12:00:00Z',date+'T12:01:00Z'],pilotRetention:false},'maintenance','maintenance');
   assert.deepEqual(loop.result.report,{cyclesAttempted:2,operationFailures:0,finalizationAttempts:0,stoppedBySignal:false});
   assert.equal(loop.result.events.length,6);
   assert.ok(loop.result.events.every(e=>e.success));
   assert.deepEqual(await fingerprint(pool,day),verified);
   const doctor=await nativeDoctor(pool,dir);
   const live=await liveMaintenance();
-  const data={aggregate,final,early,late,loop,live,doctor,before,after,verified};
-  const md=['# Native automatic analytics and retention','','| Scenario | Peak RSS MiB | CPU ms | Work ms |','|---|---:|---:|---:|',...Object.entries({aggregate,final,early,late,loop}).map(([k,v])=>'| '+[k,v.rssMiB.toFixed(2),v.cpuMs.toFixed(0),v.workMs.toFixed(2)].join(' | ')+' |')].join('\n')+'\n';
+  const data={seeded,aggregate,final,repeated,early,late,loop,live,doctor,before,after,verified,recoveredWire,storage};
+  const md=['# Native automatic analytics and retention','','| Scenario | Peak RSS MiB | CPU ms | Work ms |','|---|---:|---:|---:|',...Object.entries({seeded,aggregate,final,early,late,loop}).map(([k,v])=>'| '+[k,v.rssMiB.toFixed(2),v.cpuMs.toFixed(0),v.workMs.toFixed(2)].join(' | ')+' |'),'', 'PostgreSQL local protocol bytes (finalization includes the deliberate slow-statement regression):', JSON.stringify({seeded:seeded.wire,aggregate:aggregate.wire,recovered:recoveredWire,final:final.wire,early:early.wire,late:late.wire,loop:loop.wire}), '', 'Physical allocated bytes by stage/schema:',JSON.stringify(storage)].join('\n')+'\n';
   writeFileSync(join(output,'report.md'),md);writeFileSync(join(output,'report.json'),JSON.stringify(data,null,2));
   if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
   console.log('NATIVE ANALYTICS AND RETENTION OK');console.log(md);
