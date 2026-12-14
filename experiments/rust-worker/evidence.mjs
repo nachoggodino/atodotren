@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync,writeFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { mkdtemp,rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { resolve,join } from 'node:path';
 import { prepareDatabase,workerPool,importFixture,prepareFeeds } from '../../tests/helpers/resource-audit-workload.mjs';
-import { decodeFeed,normalizeFeed,loadStaticMatchIndex } from '../../packages/gtfs-realtime/dist/index.js';
+import { envelopes, evidenceKey, evidenceRow, stateRow, rowsAsJson } from './fixture-envelopes.mjs';
 import { closureBenchmark } from './closure.mjs';
 import { canonicalStopsBenchmark } from './canonical-stops.mjs';
 import { replayBenchmark } from './replay.mjs';
@@ -15,8 +14,6 @@ const output=resolve('rust-evidence-report'),binary=resolve('crates/worker-nativ
 // duplicate deliveries. Expected rows are derived from those inputs without
 // executing a second persistence implementation. PostgreSQL only formats types.
 async function expectedEvidence(pool,batches,n){
-  const bytea=hex=>'\\x'+hex;
-  const evidenceKey=op=>bytea(createHash('sha256').update(op.evidenceKey).digest('hex'));
   const all=batches.slice(0,3).flat();
   assert.equal(new Set(batches[0].map(evidenceKey)).size,n*3);
   assert.deepEqual(batches.slice(1,3).map(batch=>batch.map(evidenceKey)),[batches[0].map(evidenceKey),batches[0].map(evidenceKey)]);
@@ -24,19 +21,8 @@ async function expectedEvidence(pool,batches,n){
     assert.notEqual(batches[i][j].evidenceChecksum,batches[i-1][j].evidenceChecksum);
     assert.ok(batches[i][j].capturedAt>batches[i-1][j].capturedAt);
   }
-  const raw=all.map(op=>({
-    captured_at:op.capturedAt,idempotency_key:bytea(op.idempotencyKey),evidence_key:evidenceKey(op),
-    evidence_checksum:bytea(op.evidenceChecksum),feed_kind:op.feedKind,feed_version_id:op.feedVersionId,
-    source_trip_id:op.sourceTripId,service_date:op.serviceDate,start_time:op.startTime,
-    start_date_source:op.startDateSource,stop_id:op.stopId,stop_sequence:op.stopSequence,station_id:op.stationId,
-    renfe_arrival_time:op.arrivalTime,renfe_arrival_delay:op.arrivalDelay,trip_relationship:op.tripRelationship,
-    stop_relationship:op.stopRelationship,source_timestamp:op.sourceTimestamp,matching_method:op.matchingMethod,
-    matching_version:op.matchingVersion,evidence_classification:op.classification
-  }));
-  const latest=batches[2].map(op=>({evidence_key:evidenceKey(op),evidence_checksum:bytea(op.evidenceChecksum),
-    last_idempotency_key:bytea(op.idempotencyKey),updated_at:op.capturedAt}));
-  const evidence=JSON.parse((await pool.query("SELECT jsonb_agg(to_jsonb(e)-'id' ORDER BY captured_at,idempotency_key)::text AS snapshot FROM jsonb_populate_recordset(NULL::ingest.stop_evidence,$1::jsonb) e",[JSON.stringify(raw)])).rows[0].snapshot);
-  const state=JSON.parse((await pool.query("SELECT jsonb_agg(to_jsonb(e) ORDER BY evidence_key)::text AS snapshot FROM jsonb_populate_recordset(NULL::ingest.evidence_state,$1::jsonb) e",[JSON.stringify(latest)])).rows[0].snapshot);
+  const evidence=await rowsAsJson(pool,'ingest.stop_evidence',all.map(evidenceRow),'captured_at,idempotency_key',['id']);
+  const state=await rowsAsJson(pool,'ingest.evidence_state',batches[2].map(stateRow),'evidence_key');
   const counts=[...Array.from({length:3},()=>({inserted:n*3,repeated:0})),...Array.from({length:2},()=>({inserted:0,repeated:n*3})),{inserted:0,repeated:n*6}];
   return {counts,evidence,state};
 }
@@ -51,14 +37,9 @@ async function report(){
     let replayOps;
     for(const n of [12,120]){
       const workload=prepareFeeds({date,scenario:'running',trains:n,count:3});
-      const batches=[];
-      for(let cycle=0;cycle<workload.feeds.length;cycle++){
-        const feed=decodeFeed(workload.feeds[cycle].trip_updates,'trip_updates');
-        const index=await loadStaticMatchIndex(pool,feed.entities.map(e=>e.trip),[],[],[date]);
-        const batch=normalizeFeed(feed,new Date(feed.headerTimestamp*1000),index);
-        const ops=batch.operations.filter(x=>x.kind==='stop_evidence');
-        assert.equal(ops.length,n*3);batches.push(ops);
-      }
+      const batches=envelopes(join(dir,'evidence-'+n),date,workload.feeds.map(feed=>({kind:'trip_updates',bytes:feed.trip_updates})))
+        .map(e=>e.batch.operations.filter(x=>x.kind==='stop_evidence'));
+      assert.ok(batches.every(ops=>ops.length===n*3));
       if(n===12)replayOps=batches[0];
       batches.push(batches[2],batches[0], [...batches[1],...batches[2]]);
       const file=join(output,'fixture-'+n+'.json');

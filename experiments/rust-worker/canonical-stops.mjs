@@ -1,68 +1,45 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import { writeFileSync,readFileSync,appendFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { resolve,join } from 'node:path';
-import { performance } from 'node:perf_hooks';
-import { workerPool } from '../../tests/helpers/resource-audit-workload.mjs';
-import { canonicalizeJourneys } from '../../packages/canonical-journeys/dist/index.js';
-import { replayEvidencePages } from '../../packages/canonical-journeys/dist/checkpoint.js';
-import { persistCanonicalStops } from '../../packages/canonical-journeys/dist/stop-writer.js';
-const output=resolve('rust-evidence-report'),binary=resolve('crates/worker-native/target/release/atodotren-native');
+import { audit } from './fixture-envelopes.mjs';
+const output=resolve('rust-evidence-report');
 const snapshot="SELECT COALESCE(jsonb_agg(to_jsonb(s)-'updated_at' ORDER BY service_date,journey_id,stop_sequence),'[]'::jsonb)::text AS snapshot FROM core.journey_stop s";
-async function runTs(f){
-  const pool=workerPool(),client=await pool.connect(),changes=[];
-  try{
-    await client.query('BEGIN');
-    for(const j of f.writes){
-      let changed=0;
-      const proxy={query:async(sql,args)=>{const r=await client.query(sql,args);changed+=r.rowCount??0;return r;}};
-      const states=j.states.map(s=>Object.fromEntries(Object.entries(s).map(([k,v])=>[k,v!==null&&['scheduledArrivalAt','renfeArrivalAt','firstPresenceAt','firstCapturedAt','selectedCapturedAt','selectedSourceAt'].includes(k)?new Date(v):v])));
-      await persistCanonicalStops(proxy,j.serviceDate,j.journeyId,states,j.algorithmVersion,j.repairVersion,j.matchingMethod,j.matchingVersion);
-      changes.push(changed);
-    }
-    const rows=JSON.parse((await client.query(snapshot)).rows[0].snapshot);
-    await client.query('ROLLBACK');return {changes,rows};
-  }finally{client.release();await pool.end();}
-}
-function sample(v,file,tag){
-  const time=join(output,tag+'.time'),args=v==='rust'?[binary,'canonical-stops',file,'1']:[process.execPath,resolve('experiments/rust-worker/canonical-stops.mjs'),'child',file];
-  const r=spawnSync('/usr/bin/time',['-f','%U %S %M %e','-o',time,...args],{encoding:'utf8',timeout:240000,maxBuffer:64*1024*1024});
-  assert.equal(r.status,0,r.error?.message??r.stderr);
-  const {result,workMs}=JSON.parse(r.stdout),[u,s,rss,wall]=readFileSync(time,'utf8').trim().split(/\s+/).map(Number);
-  return {result,workMs,cpuMs:(u+s)*1000,rssMiB:rss/1024,wall};
-}
+async function rows(pool){return JSON.parse((await pool.query(snapshot)).rows[0].snapshot);}
 export async function canonicalStopsBenchmark(pool){
-  const report=await canonicalizeJourneys({pool,limit:12});
+  const {reports:[report]}=audit('canonicalize',join(output,'canonical-create-fixture.json'),{options:[{limit:12}]});
   assert.deepEqual(report.errors,{});assert.equal(report.journeysCreated,12);
-  const client=await pool.connect(),writes=[];
-  try{
-    const {rows:journeys}=await client.query("SELECT id::text,service_date::text,feed_version_id::text,source_trip_id,start_time,matching_method,matching_version FROM core.journey ORDER BY id");
-    for(const j of journeys){
-      const stops=(await client.query('SELECT stop_sequence,scheduled_arrival_at FROM core.journey_stop WHERE service_date=$1::date AND journey_id=$2 ORDER BY stop_sequence',[j.service_date,j.id])).rows;
-      const replay=await replayEvidencePages(client,[j.feed_version_id,j.source_trip_id,j.service_date,j.start_time],stops);
-      const states=[...replay.states.values()].map(s=>Object.fromEntries(Object.entries(s).map(([k,v])=>[k,v instanceof Date?v.getTime():v])));
-      const base={serviceDate:j.service_date,journeyId:j.id,states,algorithmVersion:'canonical-v1',repairVersion:0,matchingMethod:j.matching_method,matchingVersion:j.matching_version};
-      writes.push(base);
-      const changed=structuredClone(base);
-      for(const s of changed.states)if(s.status==='reported_only'&&s.selectedDelaySource==='provided_delay'){s.providedDelay+=1;s.selectedDelay+=1;}
-      writes.push(changed,changed);
+  const before=await rows(pool),expected=structuredClone(before),writes=[],changes=[];
+  const {rows:journeys}=await pool.query("SELECT id::text,service_date::text,feed_version_id::text,source_trip_id,start_time,matching_method,matching_version FROM core.journey ORDER BY id");
+  assert.equal(journeys.length,12);
+  for(const j of journeys){
+    const stops=before.filter(s=>String(s.journey_id)===j.id&&s.service_date===j.service_date);
+    assert.equal(stops.length,13);
+    const states=stops.map(s=>({
+      stopSequence:s.stop_sequence,scheduledArrivalAt:Date.parse(s.scheduled_arrival_at),
+      renfeArrivalAt:s.renfe_arrival_at===null?null:Date.parse(s.renfe_arrival_at),
+      providedDelay:s.renfe_arrival_delay_seconds,derivedDelay:s.derived_delay_seconds,discrepancy:s.delay_discrepancy_seconds,
+      firstPresenceAt:s.first_stopped_presence_at===null?null:Date.parse(s.first_stopped_presence_at),
+      selectedDelay:s.selected_delay_seconds,selectedDelaySource:s.selected_delay_source,status:s.evidence_status,
+      firstCapturedAt:s.evidence_first_captured_at===null?null:Date.parse(s.evidence_first_captured_at),
+      selectedCapturedAt:s.evidence_selected_captured_at===null?null:Date.parse(s.evidence_selected_captured_at),
+      selectedSourceAt:s.evidence_selected_source_at===null?null:Date.parse(s.evidence_selected_source_at),
+      selectedIdempotencyKey:s.evidence_selected_idempotency_key,stopRelationship:s.stop_relationship
+    }));
+    const base={serviceDate:j.service_date,journeyId:j.id,states,algorithmVersion:'canonical-v1',repairVersion:0,matchingMethod:j.matching_method,matchingVersion:j.matching_version};
+    const changed=structuredClone(base);
+    let count=0;
+    for(const s of changed.states)if(s.status==='reported_only'&&s.selectedDelaySource==='provided_delay'){
+      assert.equal(s.selectedDelay,24);
+      s.providedDelay++;s.selectedDelay++;count++;
+      const row=expected.find(x=>String(x.journey_id)===j.id&&x.service_date===j.service_date&&x.stop_sequence===s.stopSequence);
+      row.renfe_arrival_delay_seconds++;row.selected_delay_seconds++;
     }
-  }finally{client.release();}
-  const file=join(output,'canonical-stops-fixture.json');writeFileSync(file,JSON.stringify({writes}));
-  const data=[];let expected;
-  for(let i=0;i<3;i++)for(const v of (i%2===0?['ts','rust']:['rust','ts'])){
-    const {result,...m}=sample(v,file,'canonical-stops-'+i+'-'+v);
-    if(expected===undefined)expected=result;
-    assert.deepEqual(result,expected,'canonical stop SQL parity '+v);
-    for(let i=0;i<result.changes.length;i+=3){assert.equal(result.changes[i],0);assert.ok(result.changes[i+1]>0);assert.equal(result.changes[i+2],0);}
-    data.push({v,...m});
+    assert.equal(count,3);
+    writes.push(base,changed,changed);changes.push(0,count,0);
   }
-  const lines=['# Native canonical stop writer','','| Runtime | CPU ms | Peak RSS MiB | Work ms |','|---|---:|---:|---:|'];
-  for(const v of ['ts','rust']){const xs=data.filter(x=>x.v===v),med=k=>xs.map(x=>x[k]).sort((a,b)=>a-b)[1];lines.push('| '+[v,med('cpuMs').toFixed(0),med('rssMiB').toFixed(2),med('workMs').toFixed(2)].join(' | ')+' |');}
-  const md=lines.join('\n')+'\n';writeFileSync(join(output,'canonical-stops-report.md'),md);writeFileSync(join(output,'canonical-stops-report.json'),JSON.stringify(data,null,2));
-  if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,md);
-  console.log('CANONICAL STOP WRITER PARITY OK');console.log(md);
-}
-if(resolve(process.argv[1])===resolve('experiments/rust-worker/canonical-stops.mjs')&&process.argv[2]==='child'){
-  const f=JSON.parse(readFileSync(process.argv[3],'utf8')),start=performance.now(),result=await runTs(f);console.log(JSON.stringify({workMs:performance.now()-start,result}));
+  const result=audit('canonical-stops',join(output,'canonical-stops-fixture.json'),{writes});
+  assert.deepEqual(result,{changes,rows:expected},'complete stop writer and no-op contract');
+  assert.deepEqual(await rows(pool),before,'audit transaction must roll back');
+  writeFileSync(join(output,'canonical-stops-report.json'),JSON.stringify({changes},null,2));
+  console.log('CANONICAL STOP WRITER CONTRACT OK');
 }
