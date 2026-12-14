@@ -51,6 +51,42 @@ pub fn aggregate_interruptible(pg:&mut Client,opts:&Value,stop:&std::sync::atomi
  }
  Ok(json!({"command":"aggregate","algorithmVersion":algo,"scopesAttempted":attempted,"succeeded":succeeded,"noops":noops,"failed":errors.len(),"results":results,"errors":errors}))
 }
+// Diagnostic events contain only bounded structured fields, not database
+// messages, SQL statements, connection strings or untrusted report details.
+fn stage<T>(trace:&mut Vec<Value>,name:&str,scope:Option<&str>,op:impl FnOnce()->Result<T>)->Result<T>{
+ let start=std::time::Instant::now();
+ let result=op();
+ let mut item=json!({"stage":name,"scope":scope,"success":result.is_ok(),"durationMs":start.elapsed().as_secs_f64()*1000.0});
+ if let Err(ref err)=result{
+  item["errorClass"]=json!("operation_error");
+  if let Some(pg)=err.downcast_ref::<postgres::Error>(){
+   item["errorClass"]=json!("postgres_error");
+   if let Some(code)=pg.code(){item["sqlState"]=json!(code.code());}
+   if pg.is_closed(){item["connectionClosed"]=json!(true);}
+  }
+ }
+ trace.push(item);
+ result
+}
+fn code(v:&Value)->Option<&str>{
+ v.as_str().filter(|s|!s.is_empty()&&s.len()<=96&&s.bytes().all(|c|c.is_ascii_lowercase()||c.is_ascii_digit()||b"_-".contains(&c)))
+}
+fn trace_report(trace:&mut [Value],v:&Value){
+ if let Some(item)=trace.last_mut(){
+  if let Some(status)=code(&v["status"]){item["status"]=json!(status);}
+  if let Some(blockers)=v["blockers"].as_array(){
+   item["blockers"]=json!(blockers.iter().take(32).filter_map(code).collect::<Vec<_>>());
+  }
+  for k in ["expectedJourneys","expectedStops","expectedJourneyCount","expectedStopCount","canonicalJourneyCount","canonicalStopCount","journeysCreated","stopsCreated"]{
+   if let Some(n)=v[k].as_u64(){item[k]=json!(n);}
+  }
+ }
+}
+fn stage_report(trace:&mut Vec<Value>,name:&str,scope:&str,op:impl FnOnce()->Result<Value>)->Result<Value>{
+ let result=stage(trace,name,Some(scope),op)?;
+ trace_report(trace,&result);
+ Ok(result)
+}
 pub fn finalize(pg:&mut Client,opts:&Value)->Result<Value>{finalize_interruptible(pg,opts,&std::sync::atomic::AtomicBool::new(false))}
 pub fn finalize_interruptible(pg:&mut Client,opts:&Value,stop:&std::sync::atomic::AtomicBool)->Result<Value>{
  let algo=algorithm(opts)?;let limit=integer(opts,"limit",20,1,200)?;
@@ -60,33 +96,63 @@ pub fn finalize_interruptible(pg:&mut Client,opts:&Value,stop:&std::sync::atomic
  // Automatic maintenance is strictly non-destructive. Administrative
  // authorizations, manual acknowledgements and apply remain in TS for now.
  if opts["retentionMode"].as_str().unwrap_or("none")!="none"||!opts["acknowledgeIncomplete"].is_null(){return Err("manual finalization/retention modes not supported".into())}
- let dates=selection(pg,day(opts,"serviceDate")?,DATES,&[&algo,&now,&limit])?;
- let(mut days,mut months,mut summaries,mut errors)=(vec![],vec![],vec![],vec![]);
- for d in dates{
-  if crate::shutdown::requested(stop){break}
-  let outcome=(||->Result<Value>{
-   pg.query("SELECT operations.materialize_expected_service_day($1::text::date,$2,$3::text::timestamptz,$4)",&[&d,&algo,&now,&grace])?;
-   pg.query("SELECT analytics.recompute_daily($1::text::date,$2)",&[&d,&algo])?;
-   summaries.push(report(pg,"SELECT operations.summarize_operations_date($1::text::date)::text",&[&d])?);
-   report(pg,"SELECT operations.finalize_service_day($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&grace])
-  })();
-  match outcome{Ok(r)=>{
-   let status=r["status"].as_str().unwrap_or("unknown");
-   if ["failed","blocked","locked"].contains(&status){errors.push(format!("{d}: finalization {status}"));}
-   days.push(r);
-  },Err(e)=>errors.push(format!("{d}: {}",error_text(e.as_ref())))}
+ let explicit_day=day(opts,"serviceDate")?;
+ let explicit_month=day(opts,"month")?;
+ let(mut days,mut months,mut summaries,mut errors,mut trace)=(vec![],vec![],vec![],vec![],vec![]);
+ let dates=stage(&mut trace,"select-service-days",None,||selection(pg,explicit_day,DATES,&[&algo,&now,&limit]));
+ let selected=dates.is_ok();
+ match dates{
+  Ok(dates)=>for d in dates{
+   if crate::shutdown::requested(stop){break}
+   let outcome=(||->Result<Value>{
+    stage_report(&mut trace,"materialize-expected-service-day",&d,||report(pg,"SELECT operations.materialize_expected_service_day($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&grace]))?;
+    stage_report(&mut trace,"recompute-daily",&d,||report(pg,"SELECT analytics.recompute_daily($1::text::date,$2)::text",&[&d,&algo]))?;
+    summaries.push(stage_report(&mut trace,"summarize-operations-date",&d,||report(pg,"SELECT operations.summarize_operations_date($1::text::date)::text",&[&d]))?);
+    stage_report(&mut trace,"finalize-service-day",&d,||report(pg,"SELECT operations.finalize_service_day($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&grace]))
+   })();
+   match outcome{Ok(r)=>{
+    let status=r["status"].as_str().unwrap_or("unknown");
+    if ["failed","blocked","locked"].contains(&status){errors.push(format!("{d}: finalization {status}"));}
+    days.push(r);
+   },Err(e)=>errors.push(format!("{d}: {}",error_text(e.as_ref())))}
+  },
+  Err(e)=>errors.push(format!("select-service-days: {}",error_text(e.as_ref())))
  }
- let month_candidates=if crate::shutdown::requested(stop){vec![]}else{selection(pg,day(opts,"month")?,MONTHS,&[&algo,&now,&limit])?};
- for d in month_candidates{
-  if crate::shutdown::requested(stop){break}
-  match report(pg,"SELECT operations.seal_month($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&month_grace]){
-   Ok(r)=>{let status=r["status"].as_str().unwrap_or("unknown");
-    if ["failed","blocked","locked"].contains(&status){errors.push(format!("{d}: month sealing {status}"));}
-    months.push(r);
-   },Err(e)=>errors.push(format!("{d}: {}",error_text(e.as_ref())))
+ if selected&&!crate::shutdown::requested(stop){
+  match stage(&mut trace,"select-months",None,||selection(pg,explicit_month,MONTHS,&[&algo,&now,&limit])){
+   Ok(month_candidates)=>for d in month_candidates{
+    if crate::shutdown::requested(stop){break}
+    match stage_report(&mut trace,"seal-month",&d,||report(pg,"SELECT operations.seal_month($1::text::date,$2,$3::text::timestamptz,$4)::text",&[&d,&algo,&now,&month_grace])){
+     Ok(r)=>{let status=r["status"].as_str().unwrap_or("unknown");
+      if ["failed","blocked","locked"].contains(&status){errors.push(format!("{d}: month sealing {status}"));}
+      months.push(r);
+     },Err(e)=>errors.push(format!("{d}: {}",error_text(e.as_ref())))
+    }
+   },
+   Err(e)=>errors.push(format!("select-months: {}",error_text(e.as_ref())))
   }
  }
- Ok(json!({"command":"finalize","algorithmVersion":algo,"checkedAt":now,"serviceDays":days,"months":months,"operationsSummaries":summaries,"retention":{"mode":"none","candidates":[],"authorizations":[],"drops":[],"liveState":null},"errors":errors}))
+ Ok(json!({"command":"finalize","algorithmVersion":algo,"checkedAt":now,"serviceDays":days,"months":months,"operationsSummaries":summaries,"retention":{"mode":"none","candidates":[],"authorizations":[],"drops":[],"liveState":null},"errors":errors,"diagnostics":trace}))
+}
+#[cfg(test)]
+mod diagnostics_tests{
+ use super::*;
+ #[test]fn diagnostic_report_is_bounded_and_structured(){
+  let mut trace=vec![json!({"stage":"finalize-service-day"})];
+  let blockers=vec!["expected_stop_count_mismatch";40];
+  trace_report(&mut trace,&json!({"status":"blocked","blockers":blockers,"details":{"secret":"do-not-log"},"canonicalStopCount":13}));
+  assert_eq!(trace[0]["status"],"blocked");assert_eq!(trace[0]["canonicalStopCount"],13);
+  assert_eq!(trace[0]["blockers"].as_array().unwrap().len(),32);
+  assert!(trace[0].get("details").is_none());
+  trace_report(&mut trace,&json!({"status":"invalid status secret","blockers":["good_code","secret text"]}));
+  assert_eq!(trace[0]["blockers"],json!(["good_code"]));
+ }
+ #[test]fn stage_errors_do_not_log_raw_messages(){
+  let mut trace=vec![];
+  let result:Result<()>=stage(&mut trace,"select-service-days",None,||Err("secret fixture".into()));
+  assert!(result.is_err());assert_eq!(trace[0]["success"],false);
+  assert!(!trace[0].to_string().contains("secret fixture"));
+ }
 }
 pub fn pilot_retention(pg:&mut Client,now:&str)->Result<Value>{
  DateTime::parse_from_rfc3339(now)?;

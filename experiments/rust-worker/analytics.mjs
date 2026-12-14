@@ -116,9 +116,41 @@ async function main(){
   assert.equal(aggregated.canonical,expectedFingerprint.canonical);
   // A fresh run using the TS oracle must recognize the native aggregate.
   assert.equal((await aggregateDirty({pool,serviceDate:day})).noops,1);
+  // Match the operational automatic selection path, with a bounded fixture
+  // calendar. Inject a PostgreSQL cancellation before the ledger insert; it
+  // must surface the exact phase and SQLSTATE without logging its raw message.
+  const timetable=(await admin.query("SELECT pg_get_functiondef('operations.timetable_service_dates(date,date)'::regprocedure) AS definition")).rows[0].definition;
+  const restricted=timetable.replace('WHERE range_start <= range_end',"WHERE range_start <= range_end AND value::date = DATE '"+day+"'");
+  assert.notEqual(restricted,timetable);
+  await admin.query(restricted);
+  try{
+   await admin.query("CREATE FUNCTION operations.audit_finalization_failure() RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RAISE EXCEPTION 'fixture-sensitive-message' USING ERRCODE = '57014'; END; $");
+   await admin.query("CREATE TRIGGER audit_finalization_failure BEFORE INSERT ON operations.expected_service_day FOR EACH ROW EXECUTE FUNCTION operations.audit_finalization_failure()");
+   try{
+    const failed=sample({instants:[nextMorning.toISOString()],pilotRetention:false},'finalize-failed','maintenance').result;
+    const event=failed.events.find(e=>e.kind==='finalize');
+    assert.equal(failed.report.finalizationAttempts,1);assert.equal(failed.report.operationFailures,1);
+    assert.equal(event.success,false);assert.equal(event.errorCount,1);
+    const stage=event.diagnostics.find(e=>e.stage==='materialize-expected-service-day');
+    assert.equal(stage.scope,day);assert.equal(stage.success,false);assert.equal(stage.sqlState,'57014');
+    assert.equal(event.diagnostics[0].stage,'select-service-days');
+    assert.ok(!JSON.stringify(event).includes('fixture-sensitive-message'));
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM operations.expected_service_day WHERE service_date=$1::date',[day])).rows[0].n,0);
+   }finally{
+    await admin.query('DROP TRIGGER audit_finalization_failure ON operations.expected_service_day');
+    await admin.query('DROP FUNCTION operations.audit_finalization_failure()');
+   }
+   const recovered=sample({instants:[nextMorning.toISOString()],pilotRetention:false},'finalize-recovered','maintenance').result;
+   assert.equal(recovered.report.finalizationAttempts,1);assert.equal(recovered.report.operationFailures,0);
+   const event=recovered.events.find(e=>e.kind==='finalize');
+   assert.equal(event.success,true);
+   assert.equal(event.diagnostics.find(e=>e.stage==='finalize-service-day').status,'verified');
+   console.log('AUTOMATIC FINALIZATION FAILURE DIAGNOSTICS AND RECOVERY OK');
+  }finally{await admin.query(timetable);}
   const final=sample([{kind:'finalize',serviceDate:day,now:nextMorning.toISOString(),limit:7}],'finalize');
+
   assert.deepEqual(final.reports[0].errors,[]);
-  assert.equal(final.reports[0].serviceDays[0].status,'verified');
+  assert.equal(final.reports[0].serviceDays[0].status,'already_verified');
   const verified=await fingerprint(pool,day);
   const oracle=await finalizeAnalytics({pool,serviceDate:day,now:nextMorning,limit:7,retentionMode:'none'});
   assert.deepEqual(oracle.errors,[]);

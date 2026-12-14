@@ -52,3 +52,7 @@ The native spool writer and PR #40 uploader passed interoperability on both arch
 ## Limitations
 
 No production deployment occurred. Exact-candidate real replay, provider-level checks and cutover validation remain gates. Manual repair/admin/migrations/static import stay TS. Reconcile any main changes before merge; keep the archival branch and remote storage approval separate. Chrono/chrono-tz unmaintained advisories are tracked; replace only with DST/service-date regression coverage. No forced npm downgrade.
+
+## Finalization diagnostics
+
+Maintenance's `maintenance.cycle` log includes bounded `diagnostics` on the `finalize` operation: stage, date/month scope, duration, SQLSTATE on database errors, and structured report status/blockers/counts. Raw PostgreSQL error messages and connection details are not emitted. `57014` means a cancellation (possibly statement timeout), not proof of a timeout by itself. A failed stage is not marked successful, no retention authorization or manual acknowledgement is automatic, and core maintenance health remains independent. Inspect these events before changing statement timeouts or historical data.

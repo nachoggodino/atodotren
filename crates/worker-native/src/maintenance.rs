@@ -1,5 +1,4 @@
-//! Finite maintenance runner for integration tests. No production connection
-//! is permitted by its entrypoint. The scheduler uses Madrid civil time.
+//! Native maintenance runtime and integration-test runner. The scheduler uses Madrid civil time.
 use crate::{analytics,canonicalize,closure,replay::Checkpoints,shutdown};
 use postgres::Client;
 use serde_json::{Value,json};
@@ -32,11 +31,32 @@ impl Schedule{
  }
 }
 fn attempt(kind:&str,report:&mut Value,events:&mut Vec<Value>,operation:impl FnOnce()->Result<Value>)->bool{
- let started=std::time::Instant::now();let result=operation();let ok=result.is_ok();
+ attempt_checked(kind,report,events,operation,|_|true)
+}
+fn attempt_checked(kind:&str,report:&mut Value,events:&mut Vec<Value>,operation:impl FnOnce()->Result<Value>,validate:impl FnOnce(&Value)->bool)->bool{
+ let started=std::time::Instant::now();let result=operation();
+ let ok=result.as_ref().is_ok_and(validate);
  if !ok{report["operationFailures"]=json!(report["operationFailures"].as_u64().unwrap()+1);}
  let mut counts=json!({});
- if let Ok(ref r)=result{for k in ["journeysCreated","journeysUpdated","journeysClosed","journeyStopsMaterialized","scopesAttempted","succeeded","noops","failed"]{if let Some(n)=r[k].as_u64(){counts[k]=json!(n);}}}
- events.push(json!({"kind":kind,"success":ok,"durationMs":started.elapsed().as_secs_f64()*1000.0,"counts":counts}));ok
+ let mut event=json!({"kind":kind,"success":ok,"durationMs":started.elapsed().as_secs_f64()*1000.0});
+ match &result{
+  Ok(r)=>{
+   for k in ["journeysCreated","journeysUpdated","journeysClosed","journeyStopsMaterialized","scopesAttempted","succeeded","noops","failed"]{if let Some(n)=r[k].as_u64(){counts[k]=json!(n);}}
+   if kind=="finalize"{
+    event["diagnostics"]=r["diagnostics"].clone();
+    event["errorCount"]=json!(r["errors"].as_array().map_or(0,Vec::len));
+   }
+  },
+  Err(e)=>{
+   event["errorClass"]=json!("operation_error");
+   if let Some(pg)=e.downcast_ref::<postgres::Error>(){
+    event["errorClass"]=json!("postgres_error");
+    if let Some(code)=pg.code(){event["sqlState"]=json!(code.code());}
+   }
+  }
+ }
+ event["counts"]=counts;
+ events.push(event);ok
 }
 fn errors_empty(v:&Value)->bool{
  v.as_object().is_some_and(|o|o.is_empty())||v.as_array().is_some_and(|a|a.is_empty())
@@ -79,10 +99,9 @@ fn cycle(pg:&mut Client,cache:&mut Checkpoints,clock:impl Fn()->DateTime<Utc>,sc
  let now=clock();let due=schedule.due(now);
  let finalized=if due.finalize{
   report["finalizationAttempts"]=json!(report["finalizationAttempts"].as_u64().unwrap()+1);
-  attempt("finalize",report,events,||{
-   let r=analytics::finalize_interruptible(pg,&json!({"limit":7,"now":now.to_rfc3339(),"retentionMode":"none"}),stop)?;
-   if !finalize_ok(&r){return Err("finalization incomplete".into())}Ok(r)
-  })
+  attempt_checked("finalize",report,events,||{
+   analytics::finalize_interruptible(pg,&json!({"limit":7,"now":now.to_rfc3339(),"retentionMode":"none"}),stop)
+  },finalize_ok)
  }else{false};
  if shutdown::requested(stop){return}
  let retained=if due.retain{attempt("pilot-retention",report,events,||{
@@ -114,8 +133,7 @@ mod tests{
  #[test]fn bounds(){assert!(Schedule::new("06:30","04:30",true).is_err());assert!(minute("24:00").is_err());assert!(minute("4:30").is_err());}
 }
 
-// Continuous service candidate, intentionally guarded to the CI database until
-// the production deployment contract and the complete operational tests pass.
+// Continuous service with explicit audit/production profile guards.
 pub fn serve(once:bool,check_only:bool)->Result<Value>{
  let profile=crate::runtime_profile::Profile::from_env()?;
  let db=crate::db_connection::RuntimeDb::from_env("atodotren-maintenance-native")?;
