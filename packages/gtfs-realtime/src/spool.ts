@@ -2,9 +2,7 @@ import { existsSync, mkdirSync, statSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import type { Pool } from 'pg';
 
-import { persistBatch, type PersistenceResult } from './persistence.js';
 import type { NormalizedBatch, PollRecord } from './types.js';
 
 const maximumConfiguredBytes = 10 * 1024 * 1024 * 1024;
@@ -224,23 +222,4 @@ export class OutageSpool {
       droppedByReason,
     };
   }
-}
-
-export async function replaySpool(
-  spool: OutageSpool,
-  pool: Pool,
-  maximumItems = Number.POSITIVE_INFINITY,
-): Promise<{ readonly replayed: number; readonly lastResult?: PersistenceResult }> {
-  // Do not resurrect expired partitions after a prolonged outage.
-  spool.purgeExpired();
-  let replayed = 0;
-  let lastResult: PersistenceResult | undefined;
-  while (replayed < maximumItems) {
-    const next = spool.peek();
-    if (next === undefined) break;
-    lastResult = await persistBatch(pool, next.envelope.poll, next.envelope.batch);
-    spool.acknowledge(next.sequence);
-    replayed += 1;
-  }
-  return { replayed, ...(lastResult === undefined ? {} : { lastResult }) };
 }

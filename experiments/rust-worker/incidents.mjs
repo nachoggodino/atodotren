@@ -13,6 +13,8 @@ function fixture(){
  add('save',true,{threshold:1,fault:'save'});add('save',true,{threshold:1,fault:'zero-save'});add('save',true,{threshold:1});add('save',false);
  add('hysteresis',true,{threshold:1});add('hysteresis',false,{recoveryObserved:false,recoveryThreshold:2});add('hysteresis',false,{recoveryObserved:true,recoveryThreshold:2});add('hysteresis',false,{recoveryObserved:false,recoveryThreshold:2});add('hysteresis',false,{recoveryObserved:true,recoveryThreshold:2});add('hysteresis',false,{recoveryObserved:true,recoveryThreshold:2});
  add('partial-recovery',true,{threshold:1,failChannels:[1]});add('partial-recovery',false);
+ add('neutral',true,{threshold:1,fault:'mark'});add('neutral',false,{recoveryObserved:false});add('neutral',false,{fault:'zero-close'});add('neutral',false);add('neutral',false,{restart:true});
+ add('neutral',true);add('neutral',false);
  return {channels:2,observations};
 }
 export async function incidentsBenchmark(pool,output){
@@ -39,9 +41,13 @@ export async function incidentsBenchmark(pool,output){
   row('notified',active),row('opened'),row('opened'),row('opened'),row('opened'),row('recovered',recovery),
   // Recovery is sent only to the channel that received the active episode.
   row('opened',partial),row('recovered',[attempt(0,true)]),
+  // Retry a failed marker on a neutral observation, then a failed close.
+  // Reopening below the threshold must clear the prior notification marker.
+  row('opened',active),row('opened'),row('opened',recovery),row('recovered'),row('none'),
+  row('opened'),row('recovered'),
  ];
  const rows=[
-  ['hysteresis',1,true],['marker',2,true],['partial',2,true],
+  ['hysteresis',1,true],['marker',2,true],['neutral',1,false],['partial',2,true],
   ['partial-recovery',1,false],['save',3,true],['threshold',4,true],
  ].map(([name,count,notified])=>({key:'native-fixture.'+name,open:false,count,notified,details:{title:'Fixture',body:name}}));
  const expected={observations,rows};

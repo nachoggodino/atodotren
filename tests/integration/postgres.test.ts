@@ -8,19 +8,7 @@ import test from 'node:test';
 
 import { migrateToLatest } from '@atodotren/db';
 import { canonicalizeJourneys, closeJourneys } from '@atodotren/canonical-journeys';
-import {
-  checksum,
-  IncidentTracker,
-  loadStaticMatchIndex,
-  matchTrip,
-  normalizeFeed,
-  OutageSpool,
-  PostgresIncidentStore,
-  persistBatch,
-  replaySpool,
-  type DecodedFeed,
-  type PollRecord,
-} from '@atodotren/gtfs-realtime';
+import { checksum } from '@atodotren/gtfs-realtime';
 import { importStaticFeed, renfeMadridMapping } from '@atodotren/gtfs-static';
 import { Client, Pool } from 'pg';
 import { connectLegacyEvidenceAdmin } from '../helpers/legacy-evidence-storage.js';
@@ -849,7 +837,7 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
       }
     });
 
-    await t.test('realtime persistence is Madrid-only, previous-aware, changed-only, replaceable, bounded, and replay-idempotent', async () => {
+    await t.test('previous timetable and bounded service-date backfill preserve SQL and role contracts', async () => {
       const directory = await mkdtemp('/tmp/atodotren-realtime-integration-');
       const pool = new Pool({ connectionString: workerDatabaseUrl, max: 3 });
       try {
@@ -894,151 +882,45 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
         });
         assert.equal(changedStatic.result, 'imported', JSON.stringify(changedStatic));
 
-        const oldDescriptor = { tripId: '10TRIP-A', scheduleRelationship: 'SCHEDULED' } as const;
-        const previousIndex = await loadStaticMatchIndex(pool, [oldDescriptor]);
-        const previousMatch = matchTrip(previousIndex, oldDescriptor);
-        assert.equal(previousMatch.disposition, 'previous-exact-trip');
-        const previousFeedVersionId = previousMatch.candidate!.feedVersionId;
+        const oldDescriptor = { tripId: '10TRIP-A' } as const;
+        const previousFeedVersionId = previousStatic.feedVersionId;
+        assert.ok(previousFeedVersionId);
         const fallbackDate = await pool.query<{ feed_version_id: string }>(`
           SELECT feed_version_id::text
           FROM operations.timetable_service_dates($1::date, $1::date)
         `, [serviceDate]);
-        assert.equal(fallbackDate.rows[0]?.feed_version_id, previousIndex.versionIdentity?.previousFeedVersionId);
+        assert.equal(fallbackDate.rows[0]?.feed_version_id, previousFeedVersionId);
 
+        // These are pre-backfill observations, not an ingestion implementation.
+        // Seed the exact legacy state directly under the actual worker role.
         const captured = new Date(`${serviceDate}T22:05:00Z`);
-        const makeFeed = (delay: number, at: Date): DecodedFeed => ({
-          feedKind: 'trip_updates', headerTimestamp: Math.floor(at.getTime() / 1000), entityTotal: 2,
-          invalidEntities: [],
-          entities: [
-            {
-              kind: 'trip_update', entityId: `entity-${delay}`, trip: oldDescriptor,
-              timestamp: Math.floor(at.getTime() / 1000),
-              stopUpdates: [{ stopSequence: 1, stopId: '10STOP-A', arrivalDelay: delay, relationship: 'SCHEDULED' }],
-            },
-            {
-              kind: 'trip_update', entityId: 'national',
-              trip: { tripId: '20TRIP-A', routeId: '20T0001C1', scheduleRelationship: 'SCHEDULED' },
-              stopUpdates: [],
-            },
-          ],
-        });
-        const makePoll = (batch: ReturnType<typeof normalizeFeed>, suffix: string): PollRecord => ({
-          idempotencyKey: checksum([batch.feedKind, batch.capturedAt, suffix]),
-          feedKind: batch.feedKind, startedAt: batch.capturedAt, completedAt: batch.capturedAt,
-          capturedAt: batch.capturedAt, feedHeaderTimestamp: batch.headerTimestamp,
-          httpStatus: 200, resultClass: 'success', responseBytes: 200, entityTotal: 2,
-          matchedMadridCount: batch.matchedMadridCount, nonMadridCount: batch.nonMadridCount,
-          unmatchedCount: batch.unmatchedCount, invalidCount: batch.invalidCount,
-          responseDurationMs: 5, persistenceDurationMs: 0,
-        });
-
-        const firstBatch = normalizeFeed(makeFeed(-30, captured), captured, previousIndex);
-        assert.equal(firstBatch.matchedMadridCount, 1);
-        assert.equal(firstBatch.nonMadridCount, 1);
-        const firstPoll = makePoll(firstBatch, 'first');
-        const first = await persistBatch(pool, firstPoll, firstBatch);
-        assert.equal(first.evidenceInserted, 1);
-        const duplicate = await persistBatch(pool, firstPoll, firstBatch);
-        assert.equal(duplicate.evidenceInserted, 0);
-        assert.equal(duplicate.evidenceRepeated, 1);
-
-        const changedAt = new Date(captured.getTime() + 1_000);
-        const changedBatch = normalizeFeed(makeFeed(60, changedAt), changedAt, previousIndex);
-        const changed = await persistBatch(pool, makePoll(changedBatch, 'changed'), changedBatch);
-        assert.equal(changed.evidenceInserted, 1);
-
-        const vehicleAt = new Date(captured.getTime() + 2_000);
-        const vehicleIndex = await loadStaticMatchIndex(pool, [oldDescriptor]);
-        const vehicleFeed = (latitude: number, at: Date): DecodedFeed => ({
-          feedKind: 'vehicle_positions', headerTimestamp: Math.floor(at.getTime() / 1000),
-          entityTotal: 1, invalidEntities: [], entities: [{
-            kind: 'vehicle_position', entityId: 'vehicle-entity', trip: oldDescriptor,
-            vehicleId: 'vehicle-1', timestamp: Math.floor(at.getTime() / 1000),
-            latitude, longitude: -3.7, currentStopSequence: 1, stopId: '10STOP-A',
-            currentStatus: 'STOPPED_AT',
-          }],
-        });
-        const vehicleBatchOne = normalizeFeed(vehicleFeed(40.4, vehicleAt), vehicleAt, vehicleIndex);
-        await persistBatch(pool, makePoll(vehicleBatchOne, 'vehicle-1'), vehicleBatchOne);
-        const vehicleLater = new Date(vehicleAt.getTime() + 1_000);
-        const vehicleBatchTwo = normalizeFeed(vehicleFeed(40.5, vehicleLater), vehicleLater, vehicleIndex);
-        await persistBatch(pool, makePoll(vehicleBatchTwo, 'vehicle-2'), vehicleBatchTwo);
-
-        const ambiguousAt = new Date(captured.getTime() + 4_000);
-        const ambiguousFeed: DecodedFeed = {
-          feedKind: 'trip_updates', headerTimestamp: Math.floor(ambiguousAt.getTime() / 1000),
-          entityTotal: 1, invalidEntities: [], entities: [{
-            kind: 'trip_update', entityId: 'ambiguous-stop', trip: oldDescriptor,
-            stopUpdates: [{ stopId: '10STOP-C', arrivalDelay: 20, relationship: 'SCHEDULED' }],
-          }],
+        await pool.query('SELECT ingest.ensure_realtime_partitions($1::date)', [serviceDate]);
+        const insertUndated = async (at: Date, delay: number): Promise<void> => {
+          const identity = checksum(['backfill-fixture', at.toISOString(), delay]);
+          const inserted = await pool.query(`
+            INSERT INTO ingest.stop_evidence (
+              captured_at, idempotency_key, evidence_key, evidence_checksum, feed_kind,
+              feed_version_id, source_trip_id, service_date, start_date_source,
+              stop_id, stop_sequence, station_id, renfe_arrival_delay,
+              trip_relationship, stop_relationship, source_timestamp,
+              matching_method, matching_version, evidence_classification
+            )
+            SELECT $1, ingest.sha256_from_hex($2), ingest.evidence_key_from_text('legacy:backfill-fixture'),
+              ingest.sha256_from_hex($2), 'trip_updates', $3, $4, NULL, 'missing',
+              stop_time.stop_id, stop_time.stop_sequence, station_map.station_id, $5,
+              'SCHEDULED', 'SCHEDULED', extract(epoch from $1::timestamptz)::bigint,
+              'previous-exact-trip', 'madrid-v1', 'reported_prediction'
+            FROM gtfs_static.stop_time AS stop_time
+            JOIN gtfs_static.stop_station_map AS station_map
+              ON station_map.feed_version_id = stop_time.feed_version_id
+             AND station_map.stop_id = stop_time.stop_id
+            WHERE stop_time.feed_version_id = $3 AND stop_time.trip_id = $4 AND stop_time.stop_sequence = 1
+          `, [at, identity, previousFeedVersionId, oldDescriptor.tripId, delay]);
+          assert.equal(inserted.rowCount, 1);
         };
-        const ambiguousBatch = normalizeFeed(ambiguousFeed, ambiguousAt, previousIndex);
-        await persistBatch(pool, makePoll(ambiguousBatch, 'ambiguous'), ambiguousBatch);
-
-        const alertAt = new Date(captured.getTime() + 5_000);
-        const alertIndex = await loadStaticMatchIndex(pool, [], ['10T0001C1'], ['10STOP-A']);
-        const alertFeed: DecodedFeed = {
-          feedKind: 'service_alerts', headerTimestamp: Math.floor(alertAt.getTime() / 1000),
-          entityTotal: 1, invalidEntities: [], entities: [{
-            kind: 'alert', entityId: 'alert-1', activePeriods: [], cause: 'TECHNICAL_PROBLEM',
-            effect: 'SIGNIFICANT_DELAYS', headerText: 'Incidencia', descriptionText: 'Demoras',
-            targets: [{ routeId: '10T0001C1', stopId: '10STOP-A' }],
-          }],
-        };
-        const alertBatch = normalizeFeed(alertFeed, alertAt, alertIndex);
-        await persistBatch(pool, makePoll(alertBatch, 'alert'), alertBatch);
-
-        const state = await pool.query<{
-          prediction_count: string; presence_count: string; latest_delay: number;
-          latitude: number; quarantine_count: string; alert_count: string;
-          target_count: string; poll_count: string;
-        }>(`
-          SELECT
-            (SELECT count(*) FROM ingest.stop_evidence WHERE evidence_classification = 'reported_prediction')::text AS prediction_count,
-            (SELECT count(*) FROM ingest.stop_evidence WHERE evidence_classification = 'observed_presence')::text AS presence_count,
-            (SELECT renfe_arrival_delay FROM ingest.stop_evidence WHERE evidence_classification = 'reported_prediction' ORDER BY captured_at DESC LIMIT 1) AS latest_delay,
-            (SELECT latitude FROM ingest.live_vehicle_state WHERE vehicle_id = 'vehicle-1') AS latitude,
-            (SELECT count(*) FROM ingest.quarantined_entity WHERE reason_code = 'matching.stop_ambiguous')::text AS quarantine_count,
-            (SELECT count(*) FROM ingest.service_alert WHERE source_alert_id = 'alert-1')::text AS alert_count,
-            (SELECT count(*) FROM ingest.service_alert_target WHERE source_alert_id = 'alert-1')::text AS target_count,
-            (SELECT count(*) FROM ingest.poll_run)::text AS poll_count
-        `);
-        assert.deepEqual(state.rows[0], {
-          prediction_count: '2', presence_count: '1', latest_delay: 60,
-          latitude: 40.5, quarantine_count: '1', alert_count: '1', target_count: '1', poll_count: '6',
-        });
-
-        const spool = new OutageSpool(join(directory, 'outage-spool.sqlite'), 4 * 1024 * 1024);
-        try {
-          const outageAt = new Date(captured.getTime() + 6_000);
-          const outageBatch = normalizeFeed(makeFeed(90, outageAt), outageAt, previousIndex);
-          const outagePoll = makePoll(outageBatch, 'outage');
-          const unavailablePool = new Pool({
-            connectionString: 'postgresql://nobody:nothing@127.0.0.1:1/unavailable',
-            connectionTimeoutMillis: 100,
-          });
-          await assert.rejects(persistBatch(unavailablePool, outagePoll, outageBatch));
-          await unavailablePool.end();
-          assert.equal(spool.enqueue({ poll: outagePoll, batch: outageBatch }).stored, true);
-          assert.equal(spool.stats().pendingCount, 1);
-          assert.equal((await replaySpool(spool, pool)).replayed, 1);
-          assert.equal(spool.stats().pendingCount, 0);
-          assert.equal(spool.enqueue({ poll: outagePoll, batch: outageBatch }).stored, true);
-          assert.equal((await replaySpool(spool, pool)).replayed, 1);
-          assert.equal(spool.enqueue({ poll: firstPoll, batch: firstBatch }).stored, true);
-          assert.equal((await replaySpool(spool, pool)).replayed, 1);
-          const repeatAfterStaleReplay = await persistBatch(pool, outagePoll, outageBatch);
-          assert.equal(repeatAfterStaleReplay.evidenceInserted, 0);
-          assert.equal(repeatAfterStaleReplay.evidenceRepeated, 1);
-          const replayState = await pool.query<{ predictions: string; polls: string }>(`
-            SELECT
-              (SELECT count(*) FROM ingest.stop_evidence WHERE evidence_classification = 'reported_prediction')::text AS predictions,
-              (SELECT count(*) FROM ingest.poll_run WHERE idempotency_key = $1)::text AS polls
-          `, [outagePoll.idempotencyKey]);
-          assert.deepEqual(replayState.rows[0], { predictions: '3', polls: '1' });
-        } finally {
-          spool.close();
-        }
+        await insertUndated(captured, -30);
+        await insertUndated(new Date(captured.getTime() + 1_000), 60);
+        await insertUndated(new Date(captured.getTime() + 6_000), 90);
 
         const unresolvedAt = new Date(captured.getTime() - 1_000);
         const unresolvedArrivalTime = Math.floor((captured.getTime() + 24 * 60 * 60 * 1_000) / 1_000);
@@ -1080,8 +962,7 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
         assert.ok(updatedTotal >= 3);
 
         const laterAt = new Date(captured.getTime() + 8_000);
-        const laterBatch = normalizeFeed(makeFeed(150, laterAt), laterAt, previousIndex);
-        await persistBatch(pool, makePoll(laterBatch, 'after-unresolved'), laterBatch);
+        await insertUndated(laterAt, 150);
         const afterUnresolved = await pool.query<BackfillReport>(
           'SELECT operations.backfill_realtime_service_dates(1) AS report',
         );
@@ -1116,38 +997,6 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
         `);
         assert.deepEqual(permissions.rows[0], { can_delete_evidence: false, can_update_vehicle: true });
 
-        const alertDeliveries: boolean[] = [];
-        const incident = {
-          transports: [{
-            name: 'fake',
-            send: (message: { readonly recovery: boolean }) => {
-              alertDeliveries.push(message.recovery);
-              return Promise.resolve();
-            },
-          }],
-          incidentKey: 'integration.threshold', title: 'Threshold alert', body: 'test', threshold: 3,
-        };
-        const tracker = new IncidentTracker({
-          store: new PostgresIncidentStore(pool), transports: incident.transports,
-        });
-        assert.equal(await tracker.observe({ ...incident, active: true }), 'opened');
-        assert.equal(await tracker.observe({ ...incident, active: true }), 'opened');
-        assert.equal(await tracker.observe({ ...incident, active: true }), 'notified');
-        assert.equal(await tracker.observe({ ...incident, active: true }), 'opened');
-        assert.equal(await tracker.observe({ ...incident, active: false }), 'recovered');
-        assert.deepEqual(alertDeliveries, [false, true]);
-        assert.equal(await tracker.observe({ ...incident, active: true }), 'opened');
-        assert.equal(await tracker.observe({ ...incident, active: false }), 'recovered');
-        assert.deepEqual(alertDeliveries, [false, true]);
-        const reopened = await pool.query<{
-          occurrence_count: number; is_open: boolean; last_notified_at: Date | null;
-        }>(`
-          SELECT occurrence_count, is_open, last_notified_at
-          FROM operations.notification_incident WHERE incident_key = $1
-        `, [incident.incidentKey]);
-        assert.deepEqual(reopened.rows[0], {
-          occurrence_count: 1, is_open: false, last_notified_at: null,
-        });
       } finally {
         await pool.end();
         await rm(directory, { recursive: true, force: true });
@@ -1166,15 +1015,17 @@ void test('empty PostgreSQL migration, idempotency, permissions, and worker doct
             ((current_date + 3)::timestamp AT TIME ZONE 'Europe/Madrid') + interval '30 minutes' AS outside_at
         `);
         const value = boundary.rows[0]!;
-        const makeBoundaryPoll = (capturedAt: Date, suffix: string): PollRecord => ({
-          idempotencyKey: checksum(['madrid-midnight', suffix]),
-          feedKind: 'service_alerts', startedAt: capturedAt.toISOString(), completedAt: capturedAt.toISOString(),
-          capturedAt: capturedAt.toISOString(), resultClass: 'success', responseBytes: 10, entityTotal: 1,
-          matchedMadridCount: 1, nonMadridCount: 0, unmatchedCount: 0, invalidCount: 0,
-          responseDurationMs: 1, persistenceDurationMs: 0,
-        });
-        await persistBatch(pool, makeBoundaryPoll(value.inside_at, 'inside'));
-        await persistBatch(pool, makeBoundaryPoll(value.outside_at, 'outside'));
+        for (const [capturedAt, suffix] of [[value.inside_at, 'inside'], [value.outside_at, 'outside']] as const) {
+          await pool.query('SELECT ingest.ensure_realtime_partitions($1::date)', [capturedAt.toISOString().slice(0, 10)]);
+          await pool.query(`
+            INSERT INTO ingest.poll_run (
+              captured_at, idempotency_key, feed_kind, started_at, completed_at,
+              result_class, response_bytes, entity_total, matched_madrid_count,
+              non_madrid_count, unmatched_count, invalid_count, evidence_changed_count,
+              evidence_repeated_count, response_duration_ms, persistence_duration_ms
+            ) VALUES ($1, $2, 'service_alerts', $1, $1, 'success', 10, 1, 1, 0, 0, 0, 0, 0, 1, 0)
+          `, [capturedAt, checksum(['madrid-midnight', suffix])]);
+        }
 
         const live = await reportingPool.query<{ poll_count: string }>(`
           SELECT poll_count::text FROM operations.report_feed_coverage
