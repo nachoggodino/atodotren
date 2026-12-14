@@ -116,6 +116,9 @@ jobs:
       - name: Telegram daemon lifecycle
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh telegram-service
+      - name: Integrated Telegram daemon resource comparison
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tests/native-runtime/with-postgres.sh telegram-daemon-benchmark
       - name: Static cache
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: bash tests/native-runtime/with-postgres.sh static-index

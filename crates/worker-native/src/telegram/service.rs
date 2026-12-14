@@ -44,7 +44,9 @@ struct Config {
     maintenance_interval:Duration, database_retry:Duration,
     thresholds:Value, notification:notifications::NotificationConfig,
     monitor:monitor::Config, health:PathBuf,
+    fixed_now:Option<chrono::DateTime<Utc>>,
 }
+impl Config{fn now(&self)->chrono::DateTime<Utc>{self.fixed_now.unwrap_or_else(Utc::now)}}
 fn process(store:&mut Store,api:&BotApi,collector:&Mutex<Collector>,config:&Config,update:&Value,id:i64,fallback:&mut Fallback)->Result<Outcome>{
     if !policy::authorized(update,&config.user,&config.chat){return Ok(Outcome::Handled);}
     if let Some((key,message_id))=fallback.sent.get(&id){
@@ -61,7 +63,7 @@ fn process(store:&mut Store,api:&BotApi,collector:&Mutex<Collector>,config:&Conf
         Err(error) if db_unavailable(error.as_ref())=>{fallback.notice(id,api,&config.chat);return Ok(Outcome::Reconnect);},
         Err(error)=>return Err(error)
     };
-    let now=Utc::now();
+    let now=config.now();
     if let Some(row)=previous{
         let attempts=u32::try_from(row.attempts)?;
         if row.delivered||policy::abandoned(row.delivered,attempts,row.failure_class.as_deref()){return Ok(Outcome::Handled);}
@@ -145,7 +147,7 @@ fn maintenance_loop(api:&BotApi,config:&Config,collector:&Mutex<Collector>,stop:
         // On recovery, durable tasks must wait for the polling owner to
         // reacquire its advisory lock before sending any further messages.
         if !available||owned.load(Ordering::Acquire){
-            let now=Utc::now();
+            let now=config.now();
             let ready=monitor.postgres_available(available,api,&config.chat,&config.monitor,now);
             if ready&&owned.load(Ordering::Acquire){
                 if let Some(s)=store.as_mut(){
@@ -225,7 +227,8 @@ pub fn run(f:&Value)->Result<Value>{
         thresholds:thresholds.clone(),notification:notifications::NotificationConfig{chat:"202".into(),report_version:"pilot-v1".into(),
             ready:240,target:300,blocked:390,ingestion_consecutive:3,spool_backlog_ms:300_000,thresholds},
         monitor:monitor::Config{postgres_consecutive:3,stale_ms:120_000,cpu_ratio:0.9,cpu_duration_ms:900_000,memory_ratio:0.85,memory_duration_ms:600_000,disk_warning_ratio:0.15,disk_critical_ratio:0.08,static_age_days:8.0},
-        health:PathBuf::from(f["health"].as_str().ok_or("health path")?)};
+        health:PathBuf::from(f["health"].as_str().ok_or("health path")?),
+        fixed_now:f["fixedNow"].as_str().map(chrono::DateTime::parse_from_rfc3339).transpose()?.map(|at|at.with_timezone(&Utc))};
     let store=connect_locked()?;
     api.assert_long_polling_available().map_err(|e|e.name())?;
     api.register_commands(&config.chat).map_err(|e|e.name())?;
