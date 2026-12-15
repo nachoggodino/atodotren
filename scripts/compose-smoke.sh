@@ -178,7 +178,10 @@ if [[ "${madrid_only}" != '0' ]]; then
   exit 1
 fi
 
-compose up --detach --wait fake-telegram telegram-ops
+compose up --detach --wait fake-telegram
+export SMOKE_TELEGRAM_PORT="$(compose port fake-telegram 4020 | sed -E 's/.*:([0-9]+)$/\1/')"
+[[ "${SMOKE_TELEGRAM_PORT}" =~ ^[0-9]+$ ]]
+compose up --detach --wait telegram-ops
 for _attempt in {1..30}; do
   if [[ "$(fake_telegram_count)" -ge 1 ]]; then break; fi
   sleep 1
@@ -191,7 +194,7 @@ if ! grep -q 'System status' <<<"${telegram_state}" || ! grep -q '"parse_mode":"
 fi
 
 before_test="$(fake_telegram_count)"
-compose run --rm --no-deps telegram-ops test-notification --confirm-send >/dev/null
+compose run --rm --no-deps telegram-ops telegram-ops test-notification --confirm-send >/dev/null
 after_test="$(fake_telegram_count)"
 if [[ "${after_test}" -ne $((before_test + 1)) ]]; then
   compose logs telegram-ops fake-telegram >&2

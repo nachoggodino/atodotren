@@ -773,7 +773,7 @@ unavailable`. The projection extrapolates only observed database-size change and
 does not claim future static-feed or index changes.
 
 A PostgreSQL outage is the unavoidable durability exception: while PostgreSQL is down,
-`telegram-ops` keeps long polling and independent monitoring alive where possible and a
+The native `telegram-ops` pauses long polling if it loses the PostgreSQL advisory lock, reacquires it before resuming, keeps independent database outage monitoring where possible, and a
 queued command receives one bounded `Reporting database unavailable` response per process.
 The PostgreSQL ACTIVE/RECOVERY sent marker and this per-update fallback are bounded
 process-local state because their durable ledger is itself unavailable. Therefore exactly-
@@ -784,7 +784,7 @@ A deliberately real one-shot Telegram delivery test is available without startin
 changing command menus, querying PostgreSQL, or touching incident state:
 
 ```sh
-docker compose --env-file .env run --rm --no-deps telegram-ops   test-notification --confirm-send
+docker compose --env-file .env run --rm --no-deps telegram-ops telegram-ops test-notification --confirm-send
 ```
 
 The command refuses to send without the literal confirmation flag, validates the bot token

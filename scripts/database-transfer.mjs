@@ -47,6 +47,7 @@ const violations = [];
 const unexpectedWebFailures = [];
 const expectedScenarios = [...Object.keys(baseline.scenarios), ...serviceScenarios];
 const nativeScenarios = new Set([...Object.keys(baseline.scenarios), 'finalization']);
+const nativeTelegramScenarios = new Set(['telegram-idle','telegram-reports']);
 const run = promisify(execFile);
 
 // The real native HTTP loop exercises exactly 24 logical cycles at the old
@@ -185,7 +186,7 @@ async function measure(name, operation, databaseUrl = workerUrl) {
         unexpectedWebFailures.push(failure);
       }
     }
-    const summary = { name, runtime: nativeScenarios.has(name) ? 'rust' : 'typescript', total, samples, sql, result, comparison };
+    const summary = { name, runtime: nativeScenarios.has(name) || nativeTelegramScenarios.has(name) ? 'rust' : 'typescript', total, samples, sql, result, comparison };
     scenarios.push(summary);
     console.log('TRANSFER_SCENARIO ' + JSON.stringify({
       name, total, calls: sql.calls, rowsAffectedOrReturned: sql.rowsAffectedOrReturned,

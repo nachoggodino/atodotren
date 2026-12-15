@@ -31,3 +31,19 @@ services:
       retries: 3
       start_period: 5m
     stop_grace_period: 3m
+
+  telegram-ops:
+    image: ${ATODOTREN_NATIVE_IMAGE:?Set the verified native candidate image}
+    entrypoint: ["/usr/local/bin/atodotren-native"]
+    command: ["telegram-ops"]
+    environment:
+      NODE_ENV: production
+      ATODOTREN_NATIVE_EXPERIMENT: "false"
+      ATODOTREN_NATIVE_PRODUCTION: "true"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/atodotren-native", "healthcheck", "telegram"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    stop_grace_period: 3m

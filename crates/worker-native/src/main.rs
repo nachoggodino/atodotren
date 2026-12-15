@@ -27,6 +27,7 @@ mod health;
 
 #[cfg(not(feature="production-candidate"))]
 mod audit;
+mod telegram;
 mod archive_spool;
 mod archive_producer;
 
@@ -42,6 +43,19 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     if a.get(1).map(String::as_str)==Some("doctor"){
         if a.len()!=2{return Err("usage: doctor".into())}
         serde_json::to_writer(std::io::stdout().lock(),&doctor::serve()?)?;return Ok(());
+    }
+    if matches!(a.get(1).map(String::as_str),Some("telegram-ops"))||matches!(a.as_slice(),[_,command,service] if (command=="healthcheck"||command=="config-check")&&service=="telegram"){
+        let result=match a.as_slice(){
+            [_,command] if command=="telegram-ops"=>telegram::service::start(),
+            [_,command,action,confirm] if command=="telegram-ops"&&action=="test-notification"&&confirm=="--confirm-send"=>telegram::service::test_notification(),
+            [_,command,service] if command=="healthcheck"&&service=="telegram"=>telegram::service::healthcheck(),
+            [_,command,service] if command=="config-check"&&service=="telegram"=>telegram::service::config_check(),
+            _=>return Err("usage: telegram-ops [test-notification --confirm-send] | healthcheck telegram | config-check telegram".into())
+        };
+        // Never leak credentials, raw database error details, or response text.
+        let result=result.map_err(|_|"Telegram configuration or runtime failed; sensitive details suppressed")?;
+        serde_json::to_writer(std::io::stdout().lock(),&result)?;
+        return Ok(());
     }
     if a.get(1).map(String::as_str)==Some("healthcheck"){
         let result=match a.as_slice(){[_,_,service]=>health::check(service)?,_=>return Err("usage: healthcheck ingest|maintain".into())};
@@ -60,5 +74,5 @@ fn main() -> Result<(),Box<dyn std::error::Error>> {
     #[cfg(not(feature="production-candidate"))]
     { audit::run(&a) }
     #[cfg(feature="production-candidate")]
-    { Err("production runtime accepts only ingest, maintain, doctor, healthcheck, config-check and --version".into()) }
+    { Err("production runtime accepts only ingest, maintain, telegram-ops, doctor, healthcheck, config-check and --version".into()) }
 }

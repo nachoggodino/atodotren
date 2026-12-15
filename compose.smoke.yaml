@@ -21,6 +21,8 @@ services:
   fake-telegram:
     image: node:24.24.0-bookworm-slim
     command: ["node", "/fixtures/fake-telegram-server.mjs"]
+    ports:
+      - "127.0.0.1::4020"
     environment:
       FAKE_TELEGRAM_PORT: 4020
       FAKE_TELEGRAM_USER_ID: 10101
@@ -90,13 +92,18 @@ services:
       MAINTENANCE_FINALIZE_BEFORE: "00:01"
 
   telegram-ops:
+    network_mode: host
     environment:
       NODE_ENV: test
+      ATODOTREN_NATIVE_EXPERIMENT: "true"
+      ATODOTREN_NATIVE_PRODUCTION: "false"
+      DATABASE_URL: postgresql://atodotren_telegram:${ATODOTREN_TELEGRAM_PASSWORD}@127.0.0.1:${SMOKE_DB_PORT:-1}/atodotren_audit
+      DATABASE_SSL_MODE: disable
       TELEGRAM_OPERATIONS_ENABLED: "true"
       TELEGRAM_BOT_TOKEN: ci-fake-token
       TELEGRAM_ALLOWED_USER_ID: "10101"
       TELEGRAM_PRIVATE_CHAT_ID: "10101"
-      TELEGRAM_API_BASE_URL: http://fake-telegram:4020
+      TELEGRAM_API_BASE_URL: http://127.0.0.1:${SMOKE_TELEGRAM_PORT:-1}
       TELEGRAM_POLL_TIMEOUT_SECONDS: 1
       DATABASE_CONNECTION_TIMEOUT_MS: 500
       DATABASE_STATEMENT_TIMEOUT_MS: 2000

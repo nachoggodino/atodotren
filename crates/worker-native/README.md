@@ -9,4 +9,4 @@ Rust is the production runtime for realtime acquisition and automatic maintenanc
 Build the isolated test executable: `cargo build --locked --release --manifest-path crates/worker-native/Cargo.toml`.
 Build a production image from an exact, clean Git checkout: `bash scripts/build-native-candidate.sh <approved-sha>`.
 
-See the [production runbook](../../docs/NATIVE_WORKER.md). The explicit profile guard and pinned revision are required. TypeScript remains for static import, Telegram and administrative operations; native regression tests are not deployment instructions.
+See the [production runbook](../../docs/NATIVE_WORKER.md). The explicit profile guard and pinned revision are required. TypeScript remains for static import and administrative operations; native regression tests are not deployment instructions.

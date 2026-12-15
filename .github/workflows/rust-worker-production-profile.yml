@@ -63,6 +63,37 @@ jobs:
           rm /tmp/native-audit-rejected.txt
           echo 'OFFLINE PRODUCTION PROFILE CONTRACT OK'
 
+      - name: Validate native Telegram production CLI offline
+        env:
+          NODE_ENV: production
+          ATODOTREN_NATIVE_PRODUCTION: 'true'
+          DATABASE_URL: postgresql://atodotren_telegram:placeholder@ep-example.eu-west-2.aws.neon.tech/example
+          DATABASE_SSL_MODE: require
+          TELEGRAM_OPERATIONS_ENABLED: 'true'
+          TELEGRAM_BOT_TOKEN: fixture-token
+          TELEGRAM_ALLOWED_USER_ID: '101'
+          TELEGRAM_PRIVATE_CHAT_ID: '202'
+        run: |
+          set -e
+          bin() { docker run --rm --network none --env NODE_ENV --env ATODOTREN_NATIVE_PRODUCTION --env ATODOTREN_NATIVE_EXPERIMENT --env DATABASE_URL --env DATABASE_SSL_MODE --env TELEGRAM_OPERATIONS_ENABLED --env TELEGRAM_BOT_TOKEN --env TELEGRAM_ALLOWED_USER_ID --env TELEGRAM_PRIVATE_CHAT_ID --env TELEGRAM_API_BASE_URL --env TELEGRAM_DIGEST_READY_TIME --env TELEGRAM_DIGEST_TARGET_TIME --env TELEGRAM_POLL_TIMEOUT_SECONDS --env TELEGRAM_REPORT_VERSION --env TELEGRAM_HOST_METRICS_ENABLED "atodotren-native:candidate-$GITHUB_SHA" "$@"; }
+          bin config-check telegram | grep -F '"enabled":true'
+          TELEGRAM_OPERATIONS_ENABLED=false TELEGRAM_BOT_TOKEN= DATABASE_URL= bin healthcheck telegram | grep -F '"enabled":false'
+          if bin healthcheck telegram; then exit 1; fi
+          if bin telegram-ops test-notification; then exit 1; fi
+          if ATODOTREN_NATIVE_EXPERIMENT=true bin config-check telegram; then exit 1; fi
+          if DATABASE_SSL_MODE=disable bin config-check telegram; then exit 1; fi
+          if DATABASE_URL=postgresql://atodotren_worker:placeholder@ep-example.eu-west-2.aws.neon.tech/example bin config-check telegram; then exit 1; fi
+          if DATABASE_URL=postgresql://atodotren_telegram:placeholder@ep-example-pooler.eu-west-2.aws.neon.tech/example bin config-check telegram; then exit 1; fi
+          if TELEGRAM_API_BASE_URL=https://example.invalid bin config-check telegram; then exit 1; fi
+          if TELEGRAM_BOT_TOKEN= bin config-check telegram; then exit 1; fi
+          if TELEGRAM_ALLOWED_USER_ID=bad bin config-check telegram; then exit 1; fi
+          if TELEGRAM_DIGEST_TARGET_TIME=03:00 bin config-check telegram; then exit 1; fi
+          if TELEGRAM_POLL_TIMEOUT_SECONDS=51 bin config-check telegram; then exit 1; fi
+          if TELEGRAM_REPORT_VERSION=bad/version bin config-check telegram; then exit 1; fi
+          if TELEGRAM_HOST_METRICS_ENABLED=true bin config-check telegram; then exit 1; fi
+          if bin telegram-service /unused-fixture 1; then exit 1; fi
+          echo 'OFFLINE NATIVE TELEGRAM PRODUCTION CONTRACT OK'
+
       - name: Verify native defaults and exact image pin
         env:
           POSTGRES_DB: atodotren_audit
@@ -80,7 +111,7 @@ jobs:
           a=json.load(open('/tmp/atodotren-base.json'))
           b=json.load(open('/tmp/atodotren-native.json'))
           assert a==b, 'explicit image pin must preserve native defaults'
-          for name, command in [('worker','ingest'),('maintenance','maintain')]:
+          for name, command in [('worker','ingest'),('maintenance','maintain'),('telegram-ops','telegram-ops')]:
               service=a['services'][name]
               assert service['image']==os.environ['ATODOTREN_NATIVE_IMAGE']
               assert service['entrypoint']==['/usr/local/bin/atodotren-native']

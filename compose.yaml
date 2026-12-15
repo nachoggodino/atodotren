@@ -177,10 +177,13 @@ services:
     restart: unless-stopped
 
   telegram-ops:
-    image: atodotren-worker:milestone-5
-    entrypoint: ["node", "apps/worker/dist/telegram-cli.js"]
+    image: ${ATODOTREN_NATIVE_IMAGE:-atodotren-native:unconfigured}
+    entrypoint: ["/usr/local/bin/atodotren-native"]
+    command: ["telegram-ops"]
     environment:
-      NODE_ENV: ${NODE_ENV:-production}
+      NODE_ENV: production
+      ATODOTREN_NATIVE_EXPERIMENT: "false"
+      ATODOTREN_NATIVE_PRODUCTION: "true"
       LOG_LEVEL: ${LOG_LEVEL:-info}
       DATABASE_URL: postgresql://atodotren_telegram:${ATODOTREN_TELEGRAM_PASSWORD}@postgres:5432/${POSTGRES_DB}
       DATABASE_SSL_MODE: disable
@@ -223,11 +226,12 @@ services:
       spool-init:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "node", "apps/worker/dist/telegram-cli.js", "healthcheck"]
+      test: ["CMD", "/usr/local/bin/atodotren-native", "healthcheck", "telegram"]
       interval: 10s
       timeout: 3s
       retries: 3
       start_period: 10s
+    stop_grace_period: 3m
     restart: unless-stopped
 
 volumes:
