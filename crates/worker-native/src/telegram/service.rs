@@ -1,7 +1,9 @@
 //! Telegram daemon orchestration. The audit entrypoint runs the same poll and
 //! maintenance loops against a disposable database and loopback Bot API.
 //! The production entrypoint shares these loops and uses verified Neon TLS.
-use super::{commands,monitor,notifications,policy,report_core::{self,Result},resources::Collector,state::{self,Store},transport::BotApi};
+use super::{commands,monitor,notifications,policy,report_core::{self,Result},resources::Collector,state::Store,transport::BotApi};
+#[cfg(not(feature="production-candidate"))]
+use super::state;
 use crate::shutdown;
 use chrono::Utc;
 use serde_json::{json,Value};

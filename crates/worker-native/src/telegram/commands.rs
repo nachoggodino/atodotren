@@ -2,6 +2,7 @@
 use super::{format,report,report_core::{self,Result,scalar},resources::{self,Collector},state::{Store,CallbackTarget}};
 use chrono::{Utc,DateTime};
 use serde_json::{Value,json};
+#[cfg(not(feature="production-candidate"))]
 use std::path::PathBuf;
 
 fn html(text:String)->Result<Value>{
