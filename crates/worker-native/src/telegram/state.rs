@@ -1,13 +1,16 @@
 //! Durable Telegram state, owned by the reporting login. No schema changes.
 //! Prepared statements are cached per connection; polling and maintenance
 //! can each own a bounded session without a large general-purpose pool.
-use postgres::{Client, Config, NoTls, Row, Statement, config::Host, types::ToSql};
+use postgres::{Client, Row, Statement, types::ToSql};
 use serde::Serialize;
-use serde_json::{json, Value};
-use std::{collections::HashMap, time::Duration};
+use serde_json::Value;
+use std::collections::HashMap;
+#[cfg(not(feature="production-candidate"))]
+use {postgres::{Config, NoTls, config::Host}, serde_json::json, std::time::Duration};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LOCK: &str = "SELECT pg_try_advisory_lock(hashtextextended('atodotren:telegram-long-poll',0))";
+#[cfg(not(feature="production-candidate"))]
 const UNLOCK: &str = "SELECT pg_advisory_unlock(hashtextextended('atodotren:telegram-long-poll',0))";
 const OFFSET: &str = "SELECT next_update_id FROM operations.telegram_checkpoint WHERE singleton";
 const CONFIRM: &str = "UPDATE operations.telegram_checkpoint SET next_update_id=GREATEST(next_update_id,$1::bigint+1),updated_at=clock_timestamp() WHERE singleton";
@@ -113,6 +116,7 @@ impl Store {
         self.owns_lock=self.client.query_one(LOCK,&[])?.try_get(0)?;
         Ok(self.owns_lock)
     }
+    #[cfg(not(feature="production-candidate"))]
     pub fn release_lock(&mut self)->Result<()> {
         if self.owns_lock {
             self.client.query_one(UNLOCK,&[])?;
