@@ -283,6 +283,33 @@ try {
       { station_id: "atocha", sample: "6", delay_sum: "180", mean_seconds: 30 },
     ]);
 
+    // Use the existing canonical fixture to isolate the arrival-board contract.
+    const arrivalAdmin = new Client({ connectionString: adminDb });
+    await arrivalAdmin.connect();
+    try {
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET scheduled_arrival_at = $1::timestamptz + interval '4 minutes',
+          renfe_arrival_at = $1::timestamptz + interval '7 minutes',
+          derived_delay_seconds = 180, selected_delay_seconds = 180, selected_delay_source = 'arrival_time',
+          evidence_status = 'reported_only', evidence_selected_captured_at = $1::timestamptz - interval '30 seconds'
+        WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2
+      `, [cutoff, today.service_date]);
+      await arrivalAdmin.query("UPDATE gtfs_static.stop SET platform_code = '3' WHERE stop_id = 'middle'");
+      const arrivals = await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
+      assert.equal(arrivals.rowCount, 1);
+      const [arrival] = arrivals.rows;
+      assert.equal(arrival.vehicle_id, null);
+      assert.equal(arrival.arrival_source, "reported");
+      assert.equal(arrival.station_expected_arrival_at.toISOString(), new Date(Date.parse(cutoff) + 420_000).toISOString());
+      assert.equal(arrival.platform_code, "3");
+      assert.deepEqual(arrival.following_stations.map((station) => station.id), ["atocha"]);
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '4 minutes' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
+      assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds', first_stopped_presence_at = $1::timestamptz WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 3", [cutoff, today.service_date]);
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
+      assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
+    } finally { await arrivalAdmin.end(); }
+
     const started = performance.now();
     for (let index = 0; index < 25; index += 1) await web.query("SELECT * FROM api.catalog_search('C1', 12)");
     const elapsed = performance.now() - started;

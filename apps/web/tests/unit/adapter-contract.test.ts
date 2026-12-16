@@ -279,6 +279,11 @@ function stationArrivalRows(serviceDate: string, capturedAt: string): RawPostgre
     target_station_id: "atocha",
     station_scheduled_arrival_at: `${serviceDate}T08:10:00Z`,
     station_expected_arrival_at: `${serviceDate}T08:13:00Z`,
+    station_reported_arrival_at: null,
+    arrival_source: "train-delay",
+    target_stop_sequence: 2,
+    platform_code: null,
+    following_stations: [],
     last_stopped_station_id: "chamartin",
     last_stopped_station_slug_es: "chamartin",
     last_stopped_station_slug_en: "chamartin",
@@ -329,7 +334,7 @@ function postgresHarness(): AdapterHarness {
           if (text.includes("api.catalog_search")) return [{ entity_kind: "station", stable_id: "atocha", slug_es: "atocha", slug_en: "atocha", public_code: null, name_es: "Atocha", name_en: "Atocha" }];
           if (text.includes("api.schematic_pattern_stop")) return topologyRows();
           if (text.includes("api.live_health")) return scenario === "outage" ? [] : [{ latest_successful_poll_at: capturedAt }];
-          if (text.includes("api.upcoming_station_live_vehicle")) return stationArrivalRows(date, capturedAt);
+          if (text.includes("api.upcoming_station_arrivals")) return stationArrivalRows(date, capturedAt);
           if (text.includes("api.active_live_vehicle")) return vehicleRows(date, capturedAt);
           if (text.includes("api.service_day_state")) {
             const dates = Array.isArray(values[0]) ? values[0] as string[] : [date];

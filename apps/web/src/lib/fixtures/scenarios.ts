@@ -33,7 +33,13 @@ function fixtureStationTrains(scenario: FixtureScenario, stationId: string): rea
       const scheduledArrivalAt = new Date(now + (3 + distance * 4 + index) * 60_000).toISOString();
       const probableArrivalAt = train.delaySeconds === null ? null : new Date(Date.parse(scheduledArrivalAt) + train.delaySeconds * 1000).toISOString();
       const lastStoppedStation = train.currentStation ?? (train.observedPastArrivalAt === null ? null : train.previousStation);
-      return [{ ...train, scheduledArrivalAt, probableArrivalAt, lastStoppedStation }];
+      const pattern = c1Patterns("reverse-branch").find((candidate) => candidate.id === train.patternId);
+      const targetIndex = pattern?.stops.findIndex((stop) => stop.station.id === stationId) ?? -1;
+      const followingStations = pattern?.stops.slice(targetIndex + 1).map((stop) => stop.station) ?? [];
+      return [{ ...train, scheduledArrivalAt, probableArrivalAt: probableArrivalAt ?? scheduledArrivalAt,
+        renfeReportedArrivalAt: null, lastStoppedStation, targetStopSequence: targetIndex + 1,
+        arrivalSource: train.delaySeconds === null ? "schedule" as const : "train-delay" as const,
+        platformCode: null, followingStations }];
     })
     .sort((left, right) => Date.parse(left.probableArrivalAt ?? left.scheduledArrivalAt ?? FIXTURE_NOW) - Date.parse(right.probableArrivalAt ?? right.scheduledArrivalAt ?? FIXTURE_NOW))
     .slice(0, STATION_ARRIVAL_LIMIT);

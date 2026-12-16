@@ -1,5 +1,5 @@
 import { stationDisplayName } from "@/lib/domain/station-names";
-import type { Capability, Comparison, LinePerformance, LineRef, LiveContextResponse, LiveNetworkResponse, LiveStationResponse, StationDelayTrendPoint, StationRef, StationUpcomingTrain } from "@/lib/domain/contracts";
+import type { Capability, Comparison, LinePerformance, LineRef, LiveContextResponse, LiveNetworkResponse, LiveStationResponse, StationArrivalSource, StationDelayTrendPoint, StationRef, StationUpcomingTrain } from "@/lib/domain/contracts";
 import { algorithmProvenance, liveResponseMeta } from "@/lib/domain/data-policy";
 import { currentMadridDate, madridHour } from "@/lib/domain/dates";
 import { STATION_UPCOMING_TRAIN_LIMIT } from "@/lib/domain/live-policy";
@@ -75,13 +75,33 @@ function lastStoppedStationFromRow(row: RawPostgresRow): StationRef | null {
 }
 
 function parseStationArrivalVehicle(row: RawPostgresRow) {
+  const arrivalSource = row.arrival_source;
+  if (arrivalSource !== "reported" && arrivalSource !== "stop-delay" && arrivalSource !== "train-delay" && arrivalSource !== "schedule" && arrivalSource !== "unavailable") throw new Error("Invalid station arrival source");
+  const rawExpected = row.station_expected_arrival_at;
+  const expected = rawExpected === null ? null : new Date(rawExpected instanceof Date ? rawExpected.getTime() : requiredString(rawExpected, "station expected arrival"));
+  if (expected !== null && !Number.isFinite(expected.getTime())) throw new Error("Invalid station expected arrival");
+  if (!Array.isArray(row.following_stations)) throw new Error("Invalid following stations");
+  const followingStations: StationRef[] = row.following_stations.map((station: unknown) => {
+    if (station === null || typeof station !== "object") throw new Error("Invalid following station");
+    const s = station as { id?: unknown; slug?: { es?: unknown; en?: unknown }; name?: { es?: unknown; en?: unknown } };
+    return {
+      id: requiredString(s.id, "following station id"),
+      slug: { es: requiredString(s.slug?.es, "following station slug"), en: requiredString(s.slug?.en, "following station slug") },
+      name: { es: stationDisplayName(requiredString(s.name?.es, "following station name")), en: stationDisplayName(requiredString(s.name?.en, "following station name")) },
+    };
+  });
   return {
     vehicle: parseLiveVehicleRow({
       ...row,
       scheduled_next_arrival_at: row.station_scheduled_arrival_at,
-      reported_next_arrival_at: null,
+      reported_next_arrival_at: row.station_reported_arrival_at,
     }),
     lastStoppedStation: lastStoppedStationFromRow(row),
+    expectedArrivalAt: expected?.toISOString() ?? null,
+    arrivalSource: arrivalSource satisfies StationArrivalSource,
+    targetStopSequence: strictAggregate(row.target_stop_sequence, "target stop sequence"),
+    platformCode: row.platform_code == null ? null : requiredString(row.platform_code, "platform code"),
+    followingStations,
   };
 }
 
@@ -126,10 +146,10 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
     return (await client.query(`SELECT * FROM api.active_live_vehicle WHERE ${clauses.join(" AND ")} ORDER BY captured_at DESC, state_key`, values)).map(parseLiveVehicleRow);
   }
 
-  async function upcomingStationVehicles(stationId: string) {
+  async function upcomingStationVehicles(stationId: string, now: Date) {
     const rows = await client.query(
-      "SELECT * FROM api.upcoming_station_live_vehicle WHERE network_slug = $1 AND target_station_id = $2 ORDER BY station_expected_arrival_at, state_key LIMIT $3",
-      [MADRID_NETWORK.slug, stationId, STATION_UPCOMING_TRAIN_LIMIT],
+      "SELECT * FROM api.upcoming_station_arrivals($1, $2, $3, $4::timestamptz)",
+      [MADRID_NETWORK.slug, stationId, STATION_UPCOMING_TRAIN_LIMIT, now.toISOString()],
     );
     return rows.map(parseStationArrivalVehicle);
   }
@@ -201,7 +221,7 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
       const [rows, health, vehicleRows, lines, dayMetadata, usual, addedDelay] = await Promise.all([
         client.query("SELECT * FROM api.history_station_hour WHERE network_slug = $1 AND station_id = $2 AND service_date = $3::date", [MADRID_NETWORK.slug, station.id, date]),
         sourceAt(),
-        upcomingStationVehicles(station.id),
+        upcomingStationVehicles(station.id, now),
         catalog.lines(),
         metadata.forDates([date], now),
         comparison("history_station_hour", "station_id", station.id, date, madridHour(now)),
@@ -211,10 +231,20 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
       const aggregates = records.map((record) => record.aggregate);
       const stats = aggregates.length === 0 ? emptySummaryStats() : summaryFromAggregateRows(aggregates);
       const lineMap = new Map(lines.map((line) => [line.slug, line]));
-      const trains: StationUpcomingTrain[] = vehicleRows.map(({ vehicle, lastStoppedStation }) => ({
-        ...liveTrainFromRow(vehicle, lineMap.get(vehicle.lineSlug) ?? ({ id: `line-${vehicle.lineSlug}`, slug: vehicle.lineSlug, code: vehicle.publicCode, name: { es: vehicle.lineNameEs, en: vehicle.lineNameEn }, color: fallbackLineColor(vehicle.lineSlug) } satisfies LineRef)),
-        lastStoppedStation,
-      }));
+      const trains: StationUpcomingTrain[] = vehicleRows.map(({ vehicle, lastStoppedStation, expectedArrivalAt, arrivalSource, targetStopSequence, platformCode, followingStations }) => {
+        const train = liveTrainFromRow(vehicle, lineMap.get(vehicle.lineSlug) ?? ({ id: `line-${vehicle.lineSlug}`, slug: vehicle.lineSlug, code: vehicle.publicCode, name: { es: vehicle.lineNameEs, en: vehicle.lineNameEn }, color: fallbackLineColor(vehicle.lineSlug) } satisfies LineRef));
+        return {
+          ...train,
+          probableArrivalAt: expectedArrivalAt,
+          information: {
+            ...train.information,
+            probableArrival: arrivalSource === "reported" ? { origin: "reported", confidence: "high" }
+              : arrivalSource === "unavailable" ? { origin: "unavailable", confidence: "unavailable" }
+              : { origin: "inferred", confidence: arrivalSource === "schedule" ? "low" : "medium" },
+          },
+          lastStoppedStation, arrivalSource, targetStopSequence, platformCode, followingStations,
+        };
+      });
       const stationInsights = { delayTrend: stationDelayTrend(records), ...addedDelay };
       return { meta: liveResponseMeta({ stats, sourceAt: health, activeTrains: trains.length, serviceDate: date, finalization: dayMetadata.finalization, provenance: algorithmProvenance(aggregates.flatMap((row) => row.algorithmVersions)), precision: "mixed", now }), context: station, stats, comparison: usual, patterns: [], trains, stationInsights };
     },

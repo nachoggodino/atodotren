@@ -122,7 +122,7 @@ describe("PostgreSQL domain mapping", () => {
         { id: "18000", label: "Atocha", slug_es: "atocha", slug_en: "atocha", sample: 6, delay_sum: 180, punctual_sample: 9, punctual_count: 8 },
       ];
       if (text.includes("api.station_catalog")) return [{ station_id: "31", public_id: "18000", slug_es: "18000", slug_en: "18000", name_es: "Atocha", name_en: "Atocha" }];
-      if (text.includes("api.upcoming_station_live_vehicle")) {
+      if (text.includes("api.upcoming_station_arrivals")) {
         expect(values[1]).toBe("18000");
         return [];
       }
@@ -149,7 +149,7 @@ describe("PostgreSQL domain mapping", () => {
       if (text.includes("api.station_catalog")) return [{ public_id: "atocha", slug_es: "atocha", slug_en: "atocha", name_es: "Atocha", name_en: "Atocha" }];
       if (text.includes("api.history_station_hour")) return [];
       if (text.includes("api.live_health")) return [];
-      if (text.includes("api.upcoming_station_live_vehicle")) return [];
+      if (text.includes("api.upcoming_station_arrivals")) return [];
       if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog")) return [];
       if (text.includes("api.service_day_state")) return [];
