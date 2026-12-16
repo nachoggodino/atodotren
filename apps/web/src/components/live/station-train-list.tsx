@@ -31,7 +31,7 @@ function DetailField({ label, value }: { readonly label: string; readonly value:
 }
 
 function StationTrainRow({ train, now, lang, messages }: { readonly train: StationUpcomingTrain; readonly now: number; readonly lang: Lang; readonly messages: Messages }) {
-  const station = train.lastStoppedStation ?? train.currentStation ?? train.previousStation;
+  const station = train.currentStation ?? train.lastStoppedStation;
   const minutes = remainingStationMinutes(train.probableArrivalAt, now);
   const eta = minutes === null ? "—" : `${minutes} min`;
   const destination = destinationLabel(train, lang, messages);

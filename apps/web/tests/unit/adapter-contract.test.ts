@@ -61,6 +61,8 @@ function publicDataAdapterContract(name: string, harness: AdapterHarness) {
       expect(station?.trains.length).toBeLessThanOrEqual(10);
       expect(station?.trains.every((train) => train.scheduledArrivalAt !== null)).toBe(true);
       expect(station?.trains.some((train) => train.lastStoppedStation !== null)).toBe(true);
+      expect(station?.trains.every((train) => train.arrivalSource !== "unavailable" && train.probableArrivalAt !== null)).toBe(true);
+      expect(station?.trains.every((train) => train.followingStations.every((stop) => stop.id !== station.context.id))).toBe(true);
       expect(station?.stationInsights.delayTrend.length).toBeGreaterThan(0);
       expect(station?.stationInsights.meanAddedDelaySeconds).toBeGreaterThan(0);
     });

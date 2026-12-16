@@ -19,4 +19,11 @@ test("station upcoming train detail opens from the keyboard", async ({ page }) =
   await expect(detail).toContainText("Llegada programada");
   await expect(detail).toContainText("Llegada prevista");
   await expect(detail).toContainText("Última parada");
+  await expect(detail).toContainText("Próximas paradas");
+  await page.keyboard.press("Escape");
+  const filter = page.getByRole("searchbox", { name: "Filtrar próximos trenes" });
+  await filter.fill("zz-no-train");
+  await expect(page.getByTestId("station-train-row")).toHaveCount(0);
+  await filter.fill(lineCode);
+  await expect(page.getByTestId("station-train-row").first()).toBeVisible();
 });

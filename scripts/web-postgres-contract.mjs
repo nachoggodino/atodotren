@@ -305,6 +305,34 @@ try {
       assert.deepEqual(arrival.following_stations.map((station) => station.id), ["atocha"]);
       await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '4 minutes' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
       assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
+      // A fresh vehicle can supply a bounded timetable or an upstream delay when
+      // the station-specific prediction is stale; position at/past the target wins.
+      await arrivalAdmin.query(`
+        INSERT INTO ingest.poll_run (captured_at, idempotency_key, feed_kind, started_at, completed_at, result_class, response_duration_ms)
+        VALUES ($1::timestamptz - interval '15 seconds', repeat('c',64), 'vehicle_positions',
+          $1::timestamptz - interval '16 seconds', $1::timestamptz - interval '15 seconds', 'success', 1)
+      `, [cutoff]);
+      await arrivalAdmin.query(`
+        INSERT INTO ingest.live_vehicle_state (state_key, feed_version_id, source_trip_id, service_date, start_time,
+          line_id, branch_id, service_pattern_id, vehicle_id, entity_id, current_stop_sequence, current_stop_id,
+          current_station_id, current_status, feed_header_timestamp, captured_at, content_checksum)
+        SELECT 'station-board-position', j.feed_version_id, j.source_trip_id, j.service_date, j.start_time,
+          j.line_id, j.branch_id, j.service_pattern_id, 'board-train', 'board-train', 1, s.source_stop_id,
+          s.station_id, 'STOPPED_AT', extract(epoch FROM $1::timestamptz - interval '15 seconds')::bigint,
+          $1::timestamptz - interval '15 seconds', repeat('d',64)
+        FROM core.journey j JOIN core.journey_stop s ON s.service_date = j.service_date AND s.journey_id = j.id
+        WHERE j.service_date = $2::date AND j.source_trip_id = 'station-contract-7' AND s.stop_sequence = 1
+      `, [cutoff, today.service_date]);
+      const inferred = await web.query("SELECT arrival_source, station_expected_arrival_at FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
+      assert.equal(inferred.rows[0].arrival_source, "train-delay");
+      assert.equal(inferred.rows[0].station_expected_arrival_at.toISOString(), new Date(Date.parse(cutoff) + 360_000).toISOString());
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '20 minutes' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 1", [cutoff, today.service_date]);
+      const scheduled = await web.query("SELECT arrival_source, station_expected_arrival_at FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
+      assert.equal(scheduled.rows[0].arrival_source, "schedule");
+      assert.equal(scheduled.rows[0].station_expected_arrival_at.toISOString(), new Date(Date.parse(cutoff) + 240_000).toISOString());
+      await arrivalAdmin.query("UPDATE ingest.live_vehicle_state SET current_stop_sequence = 2 WHERE state_key = 'station-board-position'");
+      assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
+      await arrivalAdmin.query("DELETE FROM ingest.live_vehicle_state WHERE state_key = 'station-board-position'");
       await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds', first_stopped_presence_at = $1::timestamptz WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 3", [cutoff, today.service_date]);
       await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
       assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);

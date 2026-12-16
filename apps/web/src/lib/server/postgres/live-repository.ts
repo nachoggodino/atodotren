@@ -98,7 +98,7 @@ function parseStationArrivalVehicle(row: RawPostgresRow) {
     }),
     lastStoppedStation: lastStoppedStationFromRow(row),
     expectedArrivalAt: expected?.toISOString() ?? null,
-    arrivalSource: arrivalSource satisfies StationArrivalSource,
+    arrivalSource: arrivalSource as StationArrivalSource,
     targetStopSequence: strictAggregate(row.target_stop_sequence, "target stop sequence"),
     platformCode: row.platform_code == null ? null : requiredString(row.platform_code, "platform code"),
     followingStations,
