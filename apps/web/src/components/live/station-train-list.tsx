@@ -38,7 +38,8 @@ function StationTrainRow({ train, now, lang, messages }: { readonly train: Stati
   const delayTone = delayStatusLevel(train.delaySeconds);
   const source = minutes === null ? messages.live.stationPredictionUnavailable : sourceLabel(train, messages);
   const following = train.followingStations;
-  const preview = following.slice(0, 3).map((stop) => stop.name[lang]).join(" · ");
+  const followingNames = following.map((stop) => stop.name[lang]);
+  const preview = followingNames.slice(0, 3).join(" · ");
   return (
     <Ariakit.PopoverProvider placement="top">
       <Ariakit.PopoverDisclosure
@@ -57,7 +58,7 @@ function StationTrainRow({ train, now, lang, messages }: { readonly train: Stati
             {train.delaySeconds !== null && <span className="live-tone inline-flex items-center gap-1.5" data-tone={delayTone}><span aria-hidden="true" className="live-tone-dot size-[.55rem] shrink-0 rounded-full" />{messages.live.delay}: {formatCompactDelay(train.delaySeconds, lang)}</span>}
             {train.platformCode !== null && <span>{messages.live.stationPlatform} {train.platformCode} · {messages.live.stationScheduled}</span>}
           </span>
-          {preview !== "" && <span className="mt-1 block truncate text-xs opacity-85" title={following.map((stop) => stop.name[lang]).join(" · ")}>{preview}{following.length > 3 ? " …" : ""}</span>}
+          {preview !== "" && <span className="mt-1 block truncate text-xs opacity-85" title={followingNames.join(" · ")}>{preview}{following.length > 3 ? " …" : ""}</span>}
         </span>
         <span className="flex flex-col items-end gap-0.5 text-right">
           <strong className="metric-value whitespace-nowrap text-xl font-black tabular-nums sm:text-2xl">{eta}</strong>
@@ -83,7 +84,7 @@ function StationTrainRow({ train, now, lang, messages }: { readonly train: Stati
         </dl>
         <div className="mt-4 border-t border-border pt-3">
           <h3 className="text-xs font-bold uppercase tracking-wide text-muted">{messages.live.stationFollowingStops}</h3>
-          {following.length === 0 ? <p className="mt-2 text-sm">{messages.live.stationTerminus}</p> : <ol className="mt-2 space-y-1.5 text-sm">{following.map((stop, index) => <li key={`${stop.id}-${index}`} className="flex gap-2"><span aria-hidden="true" className="text-muted">·</span>{stop.name[lang]}</li>)}</ol>}
+          {following.length === 0 ? <p className="mt-2 text-sm">{messages.live.stationTerminus}</p> : <p className="mt-2 text-sm leading-relaxed">{followingNames.join(" · ")}</p>}
         </div>
       </Ariakit.Popover>
     </Ariakit.PopoverProvider>
