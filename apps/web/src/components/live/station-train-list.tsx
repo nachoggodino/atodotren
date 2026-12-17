@@ -19,8 +19,8 @@ function destinationLabel(train: StationUpcomingTrain, lang: Lang, messages: Mes
 function sourceLabel(train: StationUpcomingTrain, messages: Messages): string {
   switch (train.arrivalSource) {
     case "reported": return messages.live.stationReported;
-    case "stop-delay": return messages.live.stationEstimated;
-    case "train-delay": return messages.live.stationEstimated;
+    case "stop-delay": return messages.live.stationStopDelay;
+    case "train-delay": return messages.live.stationTrainDelay;
     case "schedule": return messages.live.stationScheduled;
     case "unavailable": return messages.live.stationPredictionUnavailable;
   }
@@ -37,6 +37,7 @@ function StationTrainRow({ train, now, lang, messages }: { readonly train: Stati
   const destination = destinationLabel(train, lang, messages);
   const delayTone = delayStatusLevel(train.delaySeconds);
   const source = minutes === null ? messages.live.stationPredictionUnavailable : sourceLabel(train, messages);
+  const platformSource = train.platformSource === "reported" ? messages.live.stationPlatformReported : messages.live.stationPlatformScheduled;
   const following = train.followingStations;
   const followingNames = following.map((stop) => stop.name[lang]);
   const preview = followingNames.slice(0, 3).join(" · ");
@@ -56,7 +57,7 @@ function StationTrainRow({ train, now, lang, messages }: { readonly train: Stati
           </span>
           <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[.68rem] font-bold opacity-90">
             {train.delaySeconds !== null && <span className="live-tone inline-flex items-center gap-1.5" data-tone={delayTone}><span aria-hidden="true" className="live-tone-dot size-[.55rem] shrink-0 rounded-full" />{messages.live.delay}: {formatCompactDelay(train.delaySeconds, lang)}</span>}
-            {train.platformCode !== null && <span>{messages.live.stationPlatform} {train.platformCode} · {messages.live.stationScheduled}</span>}
+            {train.platformCode !== null && <span>{messages.live.stationPlatform} {train.platformCode} · {platformSource}</span>}
           </span>
           {preview !== "" && <span className="mt-1 block truncate text-xs opacity-85" title={followingNames.join(" · ")}>{preview}{following.length > 3 ? " …" : ""}</span>}
         </span>
@@ -80,7 +81,7 @@ function StationTrainRow({ train, now, lang, messages }: { readonly train: Stati
           <DetailField label={messages.live.probableArrival} value={minutes === null ? "—" : formatMadridTime(train.probableArrivalAt, lang, true)} />
           <DetailField label={messages.live.delay} value={formatDelay(train.delaySeconds, lang)} />
           <DetailField label={messages.live.lastObservedStop} value={station?.name[lang] ?? messages.common.unavailable} />
-          {train.platformCode !== null && <DetailField label={messages.live.stationPlatform} value={`${train.platformCode} · ${messages.live.stationScheduled}`} />}
+          {train.platformCode !== null && <DetailField label={messages.live.stationPlatform} value={`${train.platformCode} · ${platformSource}`} />}
         </dl>
         <div className="mt-4 border-t border-border pt-3">
           <h3 className="text-xs font-bold uppercase tracking-wide text-muted">{messages.live.stationFollowingStops}</h3>

@@ -63,12 +63,31 @@ function assignedStopCoverage(buffer){
   }
  return {tripUpdates,stopUpdates,assignedStops};
 }
+function vehicleLabelCoverage(buffer){
+ let vehicles=0,labels=0,platformMarkers=0,markersWithStop=0;
+ for(const [entityTag,entity] of fields(buffer))if(entityTag===2)
+  for(const [vehicleTag,vehicle] of fields(entity))if(vehicleTag===4){
+   vehicles++;
+   const vehicleFields=[...fields(vehicle)];
+   const descriptor=vehicleFields.find(([tag])=>tag===8)?.[1];
+   const label=descriptor&&[...fields(descriptor)].find(([tag])=>tag===2)?.[1];
+   if(label&&label.length>0){
+    labels++;
+    if(label.toString('utf8').includes('-PLATF.(')){
+     platformMarkers++;
+     if(vehicleFields.some(([tag,stopId])=>tag===7&&stopId.length>0))markersWithStop++;
+    }
+   }
+  }
+ return {vehicles,labels,platformMarkers,markersWithStop};
+}
 const manifest={version:1,static:{source:RENFE_STATIC_URL,...await get(RENFE_STATIC_URL,'static.zip',256*1024*1024,120000)},feeds:[]};
 for(let cycle=0;cycle<3;cycle++){
  for(const [kind,url] of Object.entries(endpoints)){
   const file=manifest.feeds.length+'.pb',capture=await get(url,file,32*1024*1024,30000);
   manifest.feeds.push({kind,...capture,outage:false});
   if(kind==="trip_updates")console.log("PUBLIC FEED PLATFORM COVERAGE "+JSON.stringify({cycle,...assignedStopCoverage(await readFile(join(dest,file)))}));
+  if(kind==="vehicle_positions")console.log("PUBLIC FEED VEHICLE LABEL COVERAGE "+JSON.stringify({cycle,...vehicleLabelCoverage(await readFile(join(dest,file)))}));
  }
  if(cycle<2)await sleep(30000);
 }

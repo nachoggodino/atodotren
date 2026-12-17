@@ -90,6 +90,9 @@ function parseStationArrivalVehicle(row: RawPostgresRow) {
       name: { es: stationDisplayName(requiredString(s.name?.es, "following station name")), en: stationDisplayName(requiredString(s.name?.en, "following station name")) },
     };
   });
+  // Migration 0038 remains usable in previews until 0039 is applied.
+  const reportedPlatform = row.reported_platform_code == null ? null : requiredString(row.reported_platform_code, "reported platform code");
+  const scheduledPlatform = row.platform_code == null ? null : requiredString(row.platform_code, "scheduled platform code");
   return {
     vehicle: parseLiveVehicleRow({
       ...row,
@@ -100,7 +103,8 @@ function parseStationArrivalVehicle(row: RawPostgresRow) {
     expectedArrivalAt: expected?.toISOString() ?? null,
     arrivalSource: arrivalSource as StationArrivalSource,
     targetStopSequence: strictAggregate(row.target_stop_sequence, "target stop sequence"),
-    platformCode: row.platform_code == null ? null : requiredString(row.platform_code, "platform code"),
+    platformCode: reportedPlatform ?? scheduledPlatform,
+    platformSource: reportedPlatform !== null ? "reported" as const : scheduledPlatform !== null ? "schedule" as const : null,
     followingStations,
   };
 }
@@ -231,7 +235,7 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
       const aggregates = records.map((record) => record.aggregate);
       const stats = aggregates.length === 0 ? emptySummaryStats() : summaryFromAggregateRows(aggregates);
       const lineMap = new Map(lines.map((line) => [line.slug, line]));
-      const trains: StationUpcomingTrain[] = vehicleRows.map(({ vehicle, lastStoppedStation, expectedArrivalAt, arrivalSource, targetStopSequence, platformCode, followingStations }) => {
+      const trains: StationUpcomingTrain[] = vehicleRows.map(({ vehicle, lastStoppedStation, expectedArrivalAt, arrivalSource, targetStopSequence, platformCode, platformSource, followingStations }) => {
         const train = liveTrainFromRow(vehicle, lineMap.get(vehicle.lineSlug) ?? ({ id: `line-${vehicle.lineSlug}`, slug: vehicle.lineSlug, code: vehicle.publicCode, name: { es: vehicle.lineNameEs, en: vehicle.lineNameEn }, color: fallbackLineColor(vehicle.lineSlug) } satisfies LineRef));
         return {
           ...train,
@@ -242,7 +246,7 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
               : arrivalSource === "unavailable" ? { origin: "unavailable", confidence: "unavailable" }
               : { origin: "inferred", confidence: arrivalSource === "schedule" ? "low" : "medium" },
           },
-          lastStoppedStation, arrivalSource, targetStopSequence, platformCode, followingStations,
+          lastStoppedStation, arrivalSource, targetStopSequence, platformCode, platformSource, followingStations,
         };
       });
       const stationInsights = { delayTrend: stationDelayTrend(records), ...addedDelay };

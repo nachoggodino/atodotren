@@ -126,6 +126,7 @@ export interface StationUpcomingTrain extends TrainDetail {
   readonly targetStopSequence: number;
   readonly arrivalSource: StationArrivalSource;
   readonly platformCode: string | null;
+  readonly platformSource: "reported" | "schedule" | null;
   readonly followingStations: readonly StationRef[];
 }
 

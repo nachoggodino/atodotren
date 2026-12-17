@@ -39,7 +39,7 @@ function fixtureStationTrains(scenario: FixtureScenario, stationId: string): rea
       return [{ ...train, scheduledArrivalAt, probableArrivalAt: probableArrivalAt ?? scheduledArrivalAt,
         renfeReportedArrivalAt: null, lastStoppedStation, targetStopSequence: targetIndex + 1,
         arrivalSource: train.delaySeconds === null ? "schedule" as const : "train-delay" as const,
-        platformCode: null, followingStations }];
+        platformCode: null, platformSource: null, followingStations }];
     })
     .sort((left, right) => Date.parse(left.probableArrivalAt ?? left.scheduledArrivalAt ?? FIXTURE_NOW) - Date.parse(right.probableArrivalAt ?? right.scheduledArrivalAt ?? FIXTURE_NOW))
     .slice(0, STATION_ARRIVAL_LIMIT);

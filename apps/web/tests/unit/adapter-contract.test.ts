@@ -273,7 +273,7 @@ function vehicleRows(serviceDate: string, capturedAt: string): RawPostgresRow[] 
   ];
 }
 
-function stationArrivalRows(serviceDate: string, capturedAt: string): RawPostgresRow[] {
+function stationArrivalRows(serviceDate: string, capturedAt: string, platformFields: RawPostgresRow = { platform_code: "3", reported_platform_code: "7" }): RawPostgresRow[] {
   const movingTrain = vehicleRows(serviceDate, capturedAt).find((row) => row.current_status === "IN_TRANSIT_TO");
   if (movingTrain === undefined) return [];
   return [{
@@ -284,7 +284,7 @@ function stationArrivalRows(serviceDate: string, capturedAt: string): RawPostgre
     station_reported_arrival_at: null,
     arrival_source: "train-delay",
     target_stop_sequence: 2,
-    platform_code: null,
+    ...platformFields,
     following_stations: [],
     last_stopped_station_id: "chamartin",
     last_stopped_station_slug_es: "chamartin",
@@ -325,7 +325,7 @@ const postgresConfig: WebServerConfig = {
   statementTimeoutMs: 5_000,
 };
 
-function postgresHarness(): AdapterHarness {
+function postgresHarness(platformFields?: RawPostgresRow): AdapterHarness {
   const date = currentMadridDate();
   return {
     date,
@@ -336,7 +336,7 @@ function postgresHarness(): AdapterHarness {
           if (text.includes("api.catalog_search")) return [{ entity_kind: "station", stable_id: "atocha", slug_es: "atocha", slug_en: "atocha", public_code: null, name_es: "Atocha", name_en: "Atocha" }];
           if (text.includes("api.schematic_pattern_stop")) return topologyRows();
           if (text.includes("api.live_health")) return scenario === "outage" ? [] : [{ latest_successful_poll_at: capturedAt }];
-          if (text.includes("api.upcoming_station_arrivals")) return stationArrivalRows(date, capturedAt);
+          if (text.includes("api.upcoming_station_arrivals")) return stationArrivalRows(date, capturedAt, platformFields);
           if (text.includes("api.active_live_vehicle")) return vehicleRows(date, capturedAt);
           if (text.includes("api.service_day_state")) {
             const dates = Array.isArray(values[0]) ? values[0] as string[] : [date];
@@ -376,3 +376,12 @@ function postgresHarness(): AdapterHarness {
 
 publicDataAdapterContract("fixture", fixtureHarness);
 publicDataAdapterContract("postgres", postgresHarness());
+
+it.each([
+  { fields: { platform_code: "3", reported_platform_code: "7" }, code: "7", source: "reported" },
+  { fields: { platform_code: "3" }, code: "3", source: "schedule" }, // migration 0038
+  { fields: { platform_code: null, reported_platform_code: null }, code: null, source: null },
+])("maps station platform provenance ($source)", async ({ fields, code, source }) => {
+  const station = await postgresHarness(fields).create("healthy").liveStation("atocha");
+  expect(station?.trains[0]).toMatchObject({ platformCode: code, platformSource: source });
+});
