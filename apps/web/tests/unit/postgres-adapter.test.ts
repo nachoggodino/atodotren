@@ -122,8 +122,10 @@ describe("PostgreSQL domain mapping", () => {
         { id: "18000", label: "Atocha", slug_es: "atocha", slug_en: "atocha", sample: 6, delay_sum: 180, punctual_sample: 9, punctual_count: 8 },
       ];
       if (text.includes("api.station_catalog")) return [{ station_id: "31", public_id: "18000", slug_es: "18000", slug_en: "18000", name_es: "Atocha", name_en: "Atocha" }];
-      if (text.includes("api.upcoming_station_live_vehicle")) {
+      if (text.includes("api.upcoming_station_arrivals")) {
         expect(values[1]).toBe("18000");
+        expect(text).toContain("api.upcoming_station_arrivals_filtered");
+        expect(values.slice(4)).toEqual([["c2", "c7"], "10002"]);
         return [];
       }
       if (text.includes("api.history_station_hour")) {
@@ -131,16 +133,45 @@ describe("PostgreSQL domain mapping", () => {
         return text.includes("SELECT *") ? [{ ...aggregateRow(String(values[2])), scheduled_hour: 8 }] : [];
       }
       if (text.includes("api.live_health")) return [];
+      if (text.includes("WITH serving AS")) return [];
       if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog") || text.includes("api.service_day_state")) return [];
       throw new Error(`Unexpected query: ${text}`);
     }));
 
-    const station = await adapter.liveStation("18000");
+    const station = await adapter.liveStation("18000", undefined, { lineSlugs: ["c2", "c7"], followingStationId: "10002" });
     expect(station?.context.id).toBe("18000");
     expect(station?.stats.observed).toBe(9);
     expect(station?.stationInsights.meanAddedDelaySeconds).toBe(30);
     expect(station?.stationInsights.addedDelaySample).toBe(6);
+  });
+
+  it("shares static options and summary across filters, without pretending to filter on a pre-0041 database", async () => {
+    let summaryReads = 0;
+    let topologyReads = 0;
+    let boardReads = 0;
+    const adapter = createPostgresAdapter(config, client(async (text) => {
+      if (text.includes("api.station_added_delay_day")) return [];
+      if (text.includes("api.station_catalog")) return [{ public_id: "atocha", slug_es: "atocha", slug_en: "atocha", name_es: "Atocha", name_en: "Atocha" }];
+      if (text.includes("api.upcoming_station_arrivals_filtered")) throw Object.assign(new Error("function api.upcoming_station_arrivals_filtered does not exist"), { code: "42883" });
+      if (text.includes("api.upcoming_station_arrivals")) { boardReads++; return []; }
+      if (text.includes("WITH serving AS")) {
+        topologyReads++;
+        return [{ line_slug: "c1", station_id: "10002", station_slug_es: "10002", station_slug_en: "10002", station_name_es: "Pozuelo", station_name_en: "Pozuelo" }];
+      }
+      if (text.includes("api.history_station_hour")) { if (text.includes("SELECT *")) summaryReads++; return []; }
+      if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
+      if (text.includes("api.line_catalog") || text.includes("api.live_health") || text.includes("api.service_day_state")) return [];
+      throw new Error(`Unexpected query: ${text}`);
+    }));
+    const now = new Date();
+    const unfiltered = await adapter.liveStation("atocha", now);
+    const filtered = await adapter.liveStation("atocha", now, { lineSlugs: ["c1"], followingStationId: "10002" });
+    expect(filtered?.arrivalFiltersAvailable).toBe(false);
+    expect(filtered?.trains).toEqual([]);
+    expect(filtered?.arrivalFilterOptions).toEqual(unfiltered?.arrivalFilterOptions);
+    expect(filtered?.arrivalFilterOptions.followingStations[0]?.id).toBe("10002");
+    expect([summaryReads, topologyReads, boardReads]).toEqual([1, 1, 1]);
   });
 
   it.each([{ sum: -95, sample: 4, mean: -24 }, { sum: 0, sample: 6, mean: 0 }, { sum: 0, sample: 0, mean: null }])("preserves signed mean station-added delay ($sum / $sample)", async ({ sum, sample, mean }) => {
@@ -149,7 +180,8 @@ describe("PostgreSQL domain mapping", () => {
       if (text.includes("api.station_catalog")) return [{ public_id: "atocha", slug_es: "atocha", slug_en: "atocha", name_es: "Atocha", name_en: "Atocha" }];
       if (text.includes("api.history_station_hour")) return [];
       if (text.includes("api.live_health")) return [];
-      if (text.includes("api.upcoming_station_live_vehicle")) return [];
+      if (text.includes("api.upcoming_station_arrivals")) return [];
+      if (text.includes("WITH serving AS")) return [];
       if (text.includes("api.active_feed_version")) return [{ feed_version_id: "1", previous_feed_version_id: null }];
       if (text.includes("api.line_catalog")) return [];
       if (text.includes("api.service_day_state")) return [];

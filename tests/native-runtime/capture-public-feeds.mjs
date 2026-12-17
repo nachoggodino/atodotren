@@ -1,7 +1,7 @@
 // Capture bounded public Renfe data only, once per interval. No credentials,
 // production environment, DB connection, private archive or alert delivery.
 import assert from 'node:assert/strict';
-import { mkdir,writeFile,rename,stat } from 'node:fs/promises';
+import { mkdir,writeFile,rename,stat,readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join,resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -37,11 +37,57 @@ async function get(url,file,max,timeout){
  assert.ok(bytes>0);await rename(temp,join(dest,file));assert.equal((await stat(join(dest,file))).size,bytes);
  return {file,bytes,sha256:hash.digest('hex'),capturedAt:new Date().toISOString()};
 }
+// Scan only the documented protobuf fields, returning aggregate counts (no raw payloads).
+function* fields(buffer) {
+ let offset=0;
+ function varint(){let value=0n;for(let shift=0n;shift<70n;shift+=7n){if(offset>=buffer.length)throw Error("truncated protobuf");const b=buffer[offset++];value|=BigInt(b&127)<<shift;if(!(b&128))return value;}throw Error("oversized protobuf varint");}
+ while(offset<buffer.length){
+  const key=Number(varint()),field=key>>>3,wire=key&7;
+  if(wire===0){varint();continue;}
+  let size;
+  if(wire===2)size=Number(varint());else if(wire===1)size=8;else if(wire===5)size=4;else throw Error("unsupported protobuf wire type");
+  if(!Number.isSafeInteger(size)||size<0||offset+size>buffer.length)throw Error("truncated protobuf field");
+  if(wire===2)yield [field,buffer.subarray(offset,offset+size)];
+  offset+=size;
+ }
+}
+function assignedStopCoverage(buffer){
+ let tripUpdates=0,stopUpdates=0,assignedStops=0;
+ for(const [entityTag,entity] of fields(buffer))if(entityTag===2)
+  for(const [tripTag,trip] of fields(entity))if(tripTag===3){
+   tripUpdates++;
+   for(const [stopTag,stop] of fields(trip))if(stopTag===2){
+    stopUpdates++;
+    if([...fields(stop)].some(([tag,properties])=>tag===6&&[...fields(properties)].some(([idTag,id])=>idTag===1&&id.length>0)))assignedStops++;
+   }
+  }
+ return {tripUpdates,stopUpdates,assignedStops};
+}
+function vehicleLabelCoverage(buffer){
+ let vehicles=0,labels=0,platformMarkers=0,markersWithStop=0;
+ for(const [entityTag,entity] of fields(buffer))if(entityTag===2)
+  for(const [vehicleTag,vehicle] of fields(entity))if(vehicleTag===4){
+   vehicles++;
+   const vehicleFields=[...fields(vehicle)];
+   const descriptor=vehicleFields.find(([tag])=>tag===8)?.[1];
+   const label=descriptor&&[...fields(descriptor)].find(([tag])=>tag===2)?.[1];
+   if(label&&label.length>0){
+    labels++;
+    if(label.toString('utf8').includes('-PLATF.(')){
+     platformMarkers++;
+     if(vehicleFields.some(([tag,stopId])=>tag===7&&stopId.length>0))markersWithStop++;
+    }
+   }
+  }
+ return {vehicles,labels,platformMarkers,markersWithStop};
+}
 const manifest={version:1,static:{source:RENFE_STATIC_URL,...await get(RENFE_STATIC_URL,'static.zip',256*1024*1024,120000)},feeds:[]};
 for(let cycle=0;cycle<3;cycle++){
  for(const [kind,url] of Object.entries(endpoints)){
   const file=manifest.feeds.length+'.pb',capture=await get(url,file,32*1024*1024,30000);
   manifest.feeds.push({kind,...capture,outage:false});
+  if(kind==="trip_updates")console.log("PUBLIC FEED PLATFORM COVERAGE "+JSON.stringify({cycle,...assignedStopCoverage(await readFile(join(dest,file)))}));
+  if(kind==="vehicle_positions")console.log("PUBLIC FEED VEHICLE LABEL COVERAGE "+JSON.stringify({cycle,...vehicleLabelCoverage(await readFile(join(dest,file)))}));
  }
  if(cycle<2)await sleep(30000);
 }

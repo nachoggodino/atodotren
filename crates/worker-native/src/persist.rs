@@ -1,7 +1,7 @@
 //! Native port of persistBatch with the original SQL conflict rules.
 //! The lab driver permits only the disposable local audit database.
 use crate::{evidence_writer,normalizer::{canonical,checksum},payload_codec::filtered_payload_json};
-use postgres::{GenericClient,types::ToSql};
+use postgres::{GenericClient,ToStatement,types::ToSql};
 use serde_json::{Value,json};
 use flate2::{write::GzEncoder,Compression};
 use std::io::Write;
@@ -12,7 +12,7 @@ const TARGET:&str=include_str!("sql/target.sql");
 const QUARANTINE:&str=include_str!("sql/quarantine.sql");
 const POLL:&str=include_str!("sql/poll.sql");
 const PAYLOAD:&str=include_str!("sql/payload.sql");
-fn bind(tx:&mut impl GenericClient,sql:&str,v:&Value,keys:&[&str])->Result<u64>{
+fn bind<S:ToStatement+?Sized>(tx:&mut impl GenericClient,sql:&S,v:&Value,keys:&[&str])->Result<u64>{
  let params:Vec<Option<String>>=keys.iter().map(|k|match &v[*k]{Value::Null=>None,Value::String(s)=>Some(s.clone()),Value::Number(_)=>Some(canonical(&v[*k])),other=>Some(other.to_string())}).collect();
  let refs=params.iter().map(|v|v as &(dyn ToSql+Sync)).collect::<Vec<_>>();
  Ok(tx.execute(sql,&refs)?)
@@ -41,6 +41,7 @@ pub fn persist_batch(tx:&mut impl GenericClient,poll:&Value,batch:Option<&Value>
   insert_payload(tx,b)?;
   let accept=tx.prepare(evidence_writer::ACCEPT)?;
   let mut pending=Vec::with_capacity(128);
+  let mut vehicle_statement=None;
   for op in b["operations"].as_array().ok_or("operations")?{
    match op["kind"].as_str().ok_or("op kind")?{
     "stop_evidence"=>{
@@ -49,7 +50,8 @@ pub fn persist_batch(tx:&mut impl GenericClient,poll:&Value,batch:Option<&Value>
      if tx.execute(&accept,&[&key,&hash,&id,&captured])?>0{inserted+=1;pending.push(op);if pending.len()==128{evidence_writer::flush(tx,&pending)?;pending.clear();}}else{repeated+=1;}
     },
     "vehicle_state"=>{
-     bind(tx,VEHICLE,op,&["stateKey","feedVersionId","sourceTripId","serviceDate","startTime","lineId","branchId","servicePatternId","vehicleId","entityId","latitude","longitude","bearing","speed","currentStopSequence","currentStopId","currentStationId","currentStatus","latestStopDelay","vehicleTimestamp","feedHeaderTimestamp","capturedAt","shapeId","projectionInput","projectionConfidence","contentChecksum"])?;vehicles+=1;
+     if vehicle_statement.is_none(){vehicle_statement=Some(tx.prepare(VEHICLE)?);}
+     bind(tx,vehicle_statement.as_ref().unwrap(),op,&["stateKey","feedVersionId","sourceTripId","serviceDate","startTime","lineId","branchId","servicePatternId","vehicleId","entityId","latitude","longitude","bearing","speed","currentStopSequence","currentStopId","currentStationId","currentStatus","latestStopDelay","vehicleTimestamp","feedHeaderTimestamp","capturedAt","shapeId","projectionInput","projectionConfidence","contentChecksum","reportedPlatformCode"])?;vehicles+=1;
     },
     "service_alert"=>{
      let changed=bind(tx,ALERT,op,&["sourceAlertId","feedHeaderTimestamp","capturedAt","activePeriods","cause","effect","headerText","descriptionText","url","contentChecksum"])?;

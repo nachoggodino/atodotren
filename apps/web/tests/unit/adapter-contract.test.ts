@@ -61,6 +61,8 @@ function publicDataAdapterContract(name: string, harness: AdapterHarness) {
       expect(station?.trains.length).toBeLessThanOrEqual(10);
       expect(station?.trains.every((train) => train.scheduledArrivalAt !== null)).toBe(true);
       expect(station?.trains.some((train) => train.lastStoppedStation !== null)).toBe(true);
+      expect(station?.trains.every((train) => train.arrivalSource !== "unavailable" && train.probableArrivalAt !== null)).toBe(true);
+      expect(station?.trains.every((train) => train.followingStations.every((stop) => stop.id !== station.context.id))).toBe(true);
       expect(station?.stationInsights.delayTrend.length).toBeGreaterThan(0);
       expect(station?.stationInsights.meanAddedDelaySeconds).toBeGreaterThan(0);
     });
@@ -271,7 +273,7 @@ function vehicleRows(serviceDate: string, capturedAt: string): RawPostgresRow[] 
   ];
 }
 
-function stationArrivalRows(serviceDate: string, capturedAt: string): RawPostgresRow[] {
+function stationArrivalRows(serviceDate: string, capturedAt: string, platformFields: RawPostgresRow = { platform_code: "3", reported_platform_code: "7" }): RawPostgresRow[] {
   const movingTrain = vehicleRows(serviceDate, capturedAt).find((row) => row.current_status === "IN_TRANSIT_TO");
   if (movingTrain === undefined) return [];
   return [{
@@ -279,6 +281,11 @@ function stationArrivalRows(serviceDate: string, capturedAt: string): RawPostgre
     target_station_id: "atocha",
     station_scheduled_arrival_at: `${serviceDate}T08:10:00Z`,
     station_expected_arrival_at: `${serviceDate}T08:13:00Z`,
+    station_reported_arrival_at: null,
+    arrival_source: "train-delay",
+    target_stop_sequence: 2,
+    ...platformFields,
+    following_stations: [],
     last_stopped_station_id: "chamartin",
     last_stopped_station_slug_es: "chamartin",
     last_stopped_station_slug_en: "chamartin",
@@ -318,7 +325,7 @@ const postgresConfig: WebServerConfig = {
   statementTimeoutMs: 5_000,
 };
 
-function postgresHarness(): AdapterHarness {
+function postgresHarness(platformFields?: RawPostgresRow): AdapterHarness {
   const date = currentMadridDate();
   return {
     date,
@@ -327,9 +334,10 @@ function postgresHarness(): AdapterHarness {
       const client: PostgresClient = {
         async query(text, values = []) {
           if (text.includes("api.catalog_search")) return [{ entity_kind: "station", stable_id: "atocha", slug_es: "atocha", slug_en: "atocha", public_code: null, name_es: "Atocha", name_en: "Atocha" }];
+          if (text.includes("WITH serving AS")) return [{ line_slug: "c1", station_id: "chamartin", station_slug_es: "chamartin", station_slug_en: "chamartin", station_name_es: "Chamartín", station_name_en: "Chamartín" }];
           if (text.includes("api.schematic_pattern_stop")) return topologyRows();
           if (text.includes("api.live_health")) return scenario === "outage" ? [] : [{ latest_successful_poll_at: capturedAt }];
-          if (text.includes("api.upcoming_station_live_vehicle")) return stationArrivalRows(date, capturedAt);
+          if (text.includes("api.upcoming_station_arrivals")) return stationArrivalRows(date, capturedAt, platformFields);
           if (text.includes("api.active_live_vehicle")) return vehicleRows(date, capturedAt);
           if (text.includes("api.service_day_state")) {
             const dates = Array.isArray(values[0]) ? values[0] as string[] : [date];
@@ -369,3 +377,23 @@ function postgresHarness(): AdapterHarness {
 
 publicDataAdapterContract("fixture", fixtureHarness);
 publicDataAdapterContract("postgres", postgresHarness());
+
+it.each([
+  { fields: { platform_code: "3", reported_platform_code: "7" }, code: "7" },
+  { fields: { platform_code: "3" }, code: null }, // migration 0038: no announced platform
+  { fields: { platform_code: "3", reported_platform_code: null }, code: null },
+])("only exposes an announced station platform ($code)", async ({ fields, code }) => {
+  const station = await postgresHarness(fields).create("healthy").liveStation("atocha");
+  expect(station?.trains[0]).toMatchObject({ platformCode: code });
+});
+
+it.each([
+  { raw: "reported", source: "reported" }, { raw: "stop-delay", source: "reported" },
+  { raw: "observed", source: "observed" }, { raw: "train-delay", source: "train-delay" },
+  { raw: "schedule", source: "unavailable" },
+])("maps arrival source $raw to $source across migration versions", async ({ raw, source }) => {
+  const station = await postgresHarness({ arrival_source: raw }).create("healthy").liveStation("atocha");
+  expect(station?.trains[0]?.arrivalSource).toBe(source);
+  if (source === "unavailable") expect(station?.trains[0]?.probableArrivalAt).toBeNull();
+  else expect(station?.trains[0]?.probableArrivalAt).not.toBeNull();
+});

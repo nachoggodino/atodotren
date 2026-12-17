@@ -38,7 +38,7 @@ async function expectedPersistence(pool,f,n){
   const pollIndices=[0,1,2,3,4,5,6,7,8,9,10,e.length-1];
   const polls=pollIndices.map(i=>({...row(e[i].poll,'capturedAt idempotencyKey feedKind startedAt completedAt feedHeaderTimestamp httpStatus resultClass responseBytes entityTotal matchedMadridCount nonMadridCount unmatchedCount invalidCount responseDurationMs errorCode'),
     evidence_changed_count:counts[i].ok.evidenceInserted,evidence_repeated_count:counts[i].ok.evidenceRepeated}));
-  const vehicles=ops(e[7],'vehicle_state').map(o=>row(o,'stateKey feedVersionId sourceTripId serviceDate startTime lineId branchId servicePatternId vehicleId entityId latitude longitude bearing speed currentStopSequence currentStopId currentStationId currentStatus latestStopDelay vehicleTimestamp feedHeaderTimestamp capturedAt shapeId projectionInput projectionConfidence contentChecksum'));
+  const vehicles=ops(e[7],'vehicle_state').map(o=>({...row(o,'stateKey feedVersionId sourceTripId serviceDate startTime lineId branchId servicePatternId vehicleId entityId latitude longitude bearing speed currentStopSequence currentStopId currentStationId currentStatus latestStopDelay vehicleTimestamp feedHeaderTimestamp capturedAt shapeId projectionInput projectionConfidence contentChecksum reportedPlatformCode'),reported_platform_captured_at:o.reportedPlatformCode==null?null:o.capturedAt}));
   const bits=(value,size)=>{if(value==null)return null;const b=Buffer.alloc(size);if(size===8)b.writeDoubleBE(value);else b.writeFloatBE(value);return b.toString('hex');};
   const vehicleBits=vehicles.map(v=>[v.state_key,bits(v.latitude,8),bits(v.longitude,8),bits(v.bearing,4),bits(v.speed,4),bits(v.projection_confidence,4)])
     .sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
@@ -79,7 +79,7 @@ function unpack(result){
 function makeFixture(dir,date,n){
   const running=prepareFeeds({date,scenario:'running',trains:n,count:3}),night=prepareFeeds({date,scenario:'night-alerts',count:1});
   const specs=[];
-  for(const feeds of running.feeds)for(const kind of ['trip_updates','vehicle_positions','service_alerts']){
+  for(const [cycle,feeds] of running.feeds.entries())for(const kind of ['trip_updates','vehicle_positions','service_alerts']){
     let bytes=feeds[kind];
     if(kind==='vehicle_positions'){
       // Exercise exact widening of protobuf float32 coordinates to double
@@ -91,6 +91,8 @@ function makeFixture(dir,date,n){
         entity.vehicle.position.longitude=Math.fround(-3.69-index*0.000137);
         entity.vehicle.position.bearing=Math.fround(index*2.013);
         entity.vehicle.position.speed=Math.fround(index*0.119);
+        // First snapshots report a platform; the final snapshot clears all but one.
+        entity.vehicle.vehicle.label=cycle<2 ? 'C1-'+index+'-PLATF.(7)' : index===0 ? 'C1-0-PLATF.(3)' : 'C1-'+index;
       }
       bytes=pb.FeedMessage.encode(message).finish();
     }
@@ -194,6 +196,8 @@ async function report(){
       const expected=await expectedPersistence(pool,f,n);
       const result=unpack(audit('persist',join(output,'fixture-'+n+'.json'),f));
       assert.deepEqual(result,expected,'complete persistence contract '+n);
+      assert.equal(result.vehicles.filter(v=>v.reported_platform_code==='3').length,1);
+      assert.equal(result.vehicles.filter(v=>v.reported_platform_code===null).length,n-1,'missing label clears the prior assignment');
       // The failing envelope must be fully rolled back, including its payload
       // and evidence state, so the valid retry inserts the expected revision.
       for(const sql of Object.values(snapshots))assert.deepEqual(JSON.parse(Object.values((await pool.query(sql)).rows[0])[0]),[]);

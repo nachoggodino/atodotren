@@ -103,6 +103,7 @@ try {
     await web.query("SELECT * FROM api.line_catalog LIMIT 1");
     await web.query("SELECT * FROM api.active_live_vehicle LIMIT 1");
     await web.query("SELECT * FROM api.upcoming_station_live_vehicle LIMIT 1");
+    await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','atocha',10,CURRENT_TIMESTAMP)");
     await web.query("SELECT * FROM api.history_segment_hour LIMIT 1");
     await web.query("SELECT delay_histogram FROM api.history_line_hour LIMIT 1");
     await web.query("SELECT delay_histogram FROM api.history_station_hour LIMIT 1");
