@@ -32,16 +32,24 @@ test("station upcoming train detail opens from the keyboard", async ({ page }) =
 test("station board filters by line and later stops together", async ({ page }) => {
   await page.goto("/es/live/station/atocha");
   const rows = page.getByTestId("station-train-row");
-  const line = page.getByRole("combobox", { name: "Línea", exact: true });
+  const line = page.getByRole("button", { name: "C1", exact: true });
+  const apply = page.getByRole("button", { name: "Aplicar", exact: true });
   const stop = page.getByRole("combobox", { name: "Parada futura" });
   await expect(rows).toHaveCount(3);
-  await line.selectOption({ label: "C1" });
+  await line.click();
+  await expect(line).toHaveAttribute("aria-pressed", "true");
   await stop.selectOption("mendez-alvaro");
+  await expect(rows).toHaveCount(3); // draft does not change results
+  await apply.click();
+  await expect(page).toHaveURL(/lines=c1.*stop=mendez-alvaro/);
   await expect(rows).toHaveCount(2);
   await expect(rows.first()).toContainText("Méndez Álvaro");
   await stop.selectOption("recoletos");
+  await apply.click();
   await expect(rows).toHaveCount(1);
   await expect(rows.first()).toContainText("Recoletos");
   await stop.selectOption("");
+  await page.getByRole("button", { name: "Todas", exact: true }).click();
+  await apply.click();
   await expect(rows).toHaveCount(3);
 });

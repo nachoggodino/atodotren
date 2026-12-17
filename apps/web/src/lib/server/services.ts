@@ -1,11 +1,12 @@
 import "server-only";
 
-import type { HistoryFilters, HistoryResponse, LandingOverviewResponse, LandingRankings, MatrixResult } from "@/lib/domain/contracts";
+import type { HistoryFilters, HistoryResponse, LandingOverviewResponse, LandingRankings, MatrixResult, StationArrivalFilters } from "@/lib/domain/contracts";
 import { madridDateOffset } from "@/lib/domain/dates";
 import { MADRID_NETWORK } from "@/lib/domain/network";
 import { completeHistoryTrend } from "@/lib/domain/history-analysis";
 import { boundedDateRange } from "@/lib/domain/filters";
 import type { HistoryAnalysisContext, HistoryHeatmapRequest, HistoryHeatmapResponse, HistoryTrendPoint } from "@/lib/domain/history-analysis";
+import { EMPTY_STATION_ARRIVAL_FILTERS } from "@/lib/domain/station-arrival-filters";
 import { LIVE_CACHE_SECONDS, liveCacheWindow } from "@/lib/domain/live-policy";
 import { fixtureHistoryHeatmap, fixtureHistoryTrend, fixtureLineDirections } from "@/lib/fixtures/history-analysis";
 import { effectiveFixtureScenario, getDataAdapter } from "./adapter";
@@ -72,10 +73,10 @@ export async function getLiveLine(slug: string, scenario?: string) {
   return getCached(cacheKey(["live", "line", slug, scenarioKey(scenario)]), LIVE_CACHE_SECONDS, () => adapter.liveLine(slug));
 }
 
-export async function getLiveStation(slug: string, scenario?: string) {
+export async function getLiveStation(slug: string, scenario?: string, filters: StationArrivalFilters = EMPTY_STATION_ARRIVAL_FILTERS) {
   const adapter = await getDataAdapter(scenario);
   const now = new Date();
-  return getCached(cacheKey(["live", "station", slug, scenarioKey(scenario), madridDateOffset(0, now), liveCacheWindow(now)]), LIVE_CACHE_SECONDS, () => adapter.liveStation(slug, now));
+  return getCached(cacheKey(["live", "station", slug, scenarioKey(scenario), madridDateOffset(0, now), liveCacheWindow(now), filters]), LIVE_CACHE_SECONDS, () => adapter.liveStation(slug, now, filters));
 }
 
 export async function getJourney(serviceDate: string, journeyId: string, scenario?: string) {

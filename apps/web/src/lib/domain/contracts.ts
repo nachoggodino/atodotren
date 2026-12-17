@@ -144,7 +144,16 @@ export interface StationAddedDelayMetrics {
 export interface StationLiveInsights extends StationAddedDelayMetrics {
   readonly delayTrend: readonly StationDelayTrendPoint[];
 }
-export type LiveStationResponse = Omit<LiveContextResponse, "context" | "trains"> & { readonly context: StationRef; readonly trains: readonly StationUpcomingTrain[]; readonly stationInsights: StationLiveInsights };
+export interface StationArrivalFilters { readonly lineSlugs: readonly string[]; readonly followingStationId: string | null }
+export interface StationArrivalFilterOptions { readonly lines: readonly LineRef[]; readonly followingStations: readonly StationRef[] }
+export type LiveStationResponse = Omit<LiveContextResponse, "context" | "trains"> & {
+  readonly context: StationRef;
+  readonly trains: readonly StationUpcomingTrain[];
+  readonly stationInsights: StationLiveInsights;
+  readonly arrivalFilterOptions: StationArrivalFilterOptions;
+  /** False only when a filtered read cannot run against a pre-filter database. */
+  readonly arrivalFiltersAvailable: boolean;
+};
 
 export interface LandingDelayPoint { readonly at: string; readonly totalDelaySeconds: number | null }
 export interface LandingOverviewResponse {

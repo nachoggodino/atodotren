@@ -4,6 +4,8 @@ import { DelayDistribution } from "@/components/charts/delay-distribution";
 import { StationDelayTrend } from "@/components/charts/station-delay-trend";
 import { LivePageSummary } from "@/components/live/live-page-summary";
 import { StationTrainList } from "@/components/live/station-train-list";
+import { parseStationArrivalFilters, writeStationArrivalFilters } from "@/lib/domain/station-arrival-filters";
+import { ValidationError } from "@/lib/domain/errors";
 import { formatCompactDelay } from "@/lib/domain/format";
 import { delayStatusLevel } from "@/lib/domain/live-status";
 import { humanizeSlug } from "@/lib/domain/slugs";
@@ -24,16 +26,27 @@ export async function generateMetadata({ params }: { readonly params: Promise<{ 
   return localizedPageMetadata({ lang, paths: sharedLocalizedPath(`/live/station/${slug}`), title: `${context} · ${copy.liveNetworkTitle}`, description: contextDescription(copy.liveStationDescription, context) });
 }
 
-export default async function LiveStationPage({ params, searchParams }: { readonly params: Promise<{ lang: string; slug: string }>; readonly searchParams: Promise<{ scenario?: string }> }) {
+export default async function LiveStationPage({ params, searchParams }: { readonly params: Promise<{ lang: string; slug: string }>; readonly searchParams: Promise<{ scenario?: string; lines?: string | string[]; stop?: string | string[] }> }) {
   const [{ lang, slug }, query] = await Promise.all([params, searchParams]);
   if (!isLang(lang)) notFound();
   const messages = getMessages(lang);
-  const [data, lines] = await Promise.all([getLiveStation(slug, query.scenario), getLineCatalog(query.scenario)]);
+  const filterParams = new URLSearchParams();
+  for (const key of ["lines", "stop"] as const) {
+    const value = query[key];
+    for (const item of typeof value === "string" ? [value] : value ?? []) filterParams.append(key, item);
+  }
+  let filters;
+  try { filters = parseStationArrivalFilters(filterParams); }
+  catch (error) { if (error instanceof ValidationError) notFound(); throw error; }
+  const [data, lines] = await Promise.all([getLiveStation(slug, query.scenario, filters), getLineCatalog(query.scenario)]);
   if (data === null || "code" in data.context) notFound();
 
   const canonicalSlug = data.context.slug[lang];
   if (slug !== canonicalSlug) {
-    const suffix = query.scenario === undefined ? "" : `?${new URLSearchParams({ scenario: query.scenario })}`;
+    const params = new URLSearchParams();
+    if (query.scenario !== undefined) params.set("scenario", query.scenario);
+    writeStationArrivalFilters(params, filters);
+    const suffix = params.size === 0 ? "" : `?${params}`;
     redirect(`/${lang}/live/station/${canonicalSlug}${suffix}`);
   }
 
@@ -45,7 +58,7 @@ export default async function LiveStationPage({ params, searchParams }: { readon
       <LivePageSummary favorite={{ kind: "station", id: data.context.id, slug: data.context.slug, label: data.context.name.es }} {...(nextTrain === undefined ? {} : { contextColor: lineSurfaceColor(nextTrain.line.slug) })} backLabel={messages.common.back} context="station" lines={lines} meta={data.meta} stats={data.stats} lang={lang} messages={messages} title={messages.nav.live} subtitle={data.context.name[lang]} />
       <section className="mt-10">
         <h2 className="text-2xl font-black">{messages.live.upcomingTrains}</h2>
-        {data.trains.length === 0 ? <p className="mt-4 border-y border-border py-8 text-muted">{messages.live.noUpcomingTrains}</p> : <StationTrainList generatedAt={data.meta.generatedAt} fixtureClock={getWebServerConfig().mode === "fixture"} lang={lang} messages={messages} trains={data.trains} />}
+        <StationTrainList generatedAt={data.meta.generatedAt} fixtureClock={getWebServerConfig().mode === "fixture"} lang={lang} messages={messages} trains={data.trains} options={data.arrivalFilterOptions} filters={filters} filtersAvailable={data.arrivalFiltersAvailable} />
       </section>
       <section className="mt-10 min-w-0" data-testid="station-mean-added-delay">
         <p className="eyebrow block max-w-full truncate whitespace-nowrap" title={meanAddedDelayLabel}>{meanAddedDelayLabel}</p>

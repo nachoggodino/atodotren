@@ -36,7 +36,7 @@ export function createPostgresAdapter(config: WebServerConfig, clientOverride?: 
     landingStationRankings: (date, now) => stationAddedDelay.rankings(date, now),
     liveNetwork: () => live.network(),
     liveLine: (slug) => live.line(slug),
-    liveStation: (slug, now) => live.station(slug, now),
+    liveStation: (slug, now, filters) => live.station(slug, now, filters),
     journey: (serviceDate, journeyId) => journey.get(serviceDate, journeyId),
     historyNetwork: (filters) => history.network(filters),
     historyLine: (slug, filters) => history.line(slug, filters),

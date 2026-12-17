@@ -334,6 +334,7 @@ function postgresHarness(platformFields?: RawPostgresRow): AdapterHarness {
       const client: PostgresClient = {
         async query(text, values = []) {
           if (text.includes("api.catalog_search")) return [{ entity_kind: "station", stable_id: "atocha", slug_es: "atocha", slug_en: "atocha", public_code: null, name_es: "Atocha", name_en: "Atocha" }];
+          if (text.includes("WITH serving AS")) return [{ line_slug: "c1", station_id: "chamartin", station_slug_es: "chamartin", station_slug_en: "chamartin", station_name_es: "Chamartín", station_name_en: "Chamartín" }];
           if (text.includes("api.schematic_pattern_stop")) return topologyRows();
           if (text.includes("api.live_health")) return scenario === "outage" ? [] : [{ latest_successful_poll_at: capturedAt }];
           if (text.includes("api.upcoming_station_arrivals")) return stationArrivalRows(date, capturedAt, platformFields);

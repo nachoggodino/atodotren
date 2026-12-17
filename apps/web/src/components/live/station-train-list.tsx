@@ -2,11 +2,13 @@
 
 import * as Ariakit from "@ariakit/react";
 import { Clock, MapPin, Radio, TrainFront } from "lucide-react";
-import { useEffect, useState } from "react";
-import type { Lang, StationUpcomingTrain } from "@/lib/domain/contracts";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState, useTransition } from "react";
+import type { Lang, StationArrivalFilterOptions, StationArrivalFilters, StationUpcomingTrain } from "@/lib/domain/contracts";
 import { formatCompactDelay, formatDelay, formatMadridTime } from "@/lib/domain/format";
 import { delayStatusLevel } from "@/lib/domain/live-status";
 import { lineSurfaceColor, MADRID_LINE_TEXT_COLOR } from "@/lib/domain/network";
+import { hasStationArrivalFilters, writeStationArrivalFilters } from "@/lib/domain/station-arrival-filters";
 import { remainingStationMinutes } from "@/lib/domain/station-arrivals";
 import type { Messages } from "@/messages/types";
 
@@ -102,26 +104,63 @@ function StationTrainRow({ train, now, lang, messages }: { readonly train: Stati
   );
 }
 
-type FilterOption = { readonly id: string; readonly label: string };
-
-function FilterSelect({ label, all, options, selected, onChange }: { readonly label: string; readonly all: string; readonly options: readonly FilterOption[]; readonly selected: FilterOption | null; readonly onChange: (selection: FilterOption | null) => void }) {
-  // Retain a selected value during automatic refresh, even if its last train has passed.
-  const choices = selected !== null && !options.some((option) => option.id === selected.id) ? [...options, selected] : options;
+function StationArrivalFilterForm({ options, filters, lang, messages }: { readonly options: StationArrivalFilterOptions; readonly filters: StationArrivalFilters; readonly lang: Lang; readonly messages: Messages }) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const params = useSearchParams();
+  const [pending, startTransition] = useTransition();
+  const [lines, setLines] = useState<readonly string[]>(filters.lineSlugs);
+  const [stop, setStop] = useState(filters.followingStationId ?? "");
+  const selectedLines = options.lines.map((line) => ({ slug: line.slug, code: line.code }));
+  for (const slug of lines) if (!selectedLines.some((line) => line.slug === slug)) selectedLines.push({ slug, code: slug.toUpperCase() });
+  const choices = [...options.followingStations].sort((a, b) => a.name[lang].localeCompare(b.name[lang], lang));
+  const changed = lines.join(",") !== filters.lineSlugs.join(",") || stop !== (filters.followingStationId ?? "");
+  const chipClass = "rounded-full border px-3 py-1.5 text-xs font-black transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2";
   return (
-    <label className="grid min-w-0 gap-1 text-xs font-semibold text-muted">
-      {label}
-      <select value={selected?.id ?? ""} onChange={(event) => onChange(choices.find((option) => option.id === event.target.value) ?? null)} className="w-full min-w-0 rounded-lg border border-border bg-surface-strong px-3 py-2 text-sm text-foreground">
-        <option value="">{all}</option>
-        {choices.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
-      </select>
-    </label>
+    <form className="grid gap-3" onSubmit={(event) => {
+      event.preventDefault();
+      if (!changed || pending) return;
+      const next = new URLSearchParams(params.toString());
+      writeStationArrivalFilters(next, { lineSlugs: lines, followingStationId: stop || null });
+      startTransition(() => router.push(next.size === 0 ? pathname : `${pathname}?${next}`, { scroll: false }));
+    }} aria-busy={pending}>
+      <fieldset className="min-w-0">
+        <legend className="mb-1.5 text-xs font-semibold text-muted">{messages.live.stationFilterLines}</legend>
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" aria-pressed={lines.length === 0} onClick={() => setLines([])} className={`${chipClass} ${lines.length === 0 ? "border-foreground bg-foreground text-background" : "border-border bg-surface-strong text-foreground"}`}>{messages.live.stationAllLines}</button>
+          {selectedLines.map((line) => {
+            const selected = lines.includes(line.slug);
+            const color = lineSurfaceColor(line.slug);
+            return <button key={line.slug} type="button" aria-pressed={selected} className={chipClass} style={{ borderColor: color, backgroundColor: selected ? color : undefined, color: selected ? MADRID_LINE_TEXT_COLOR : undefined }} onClick={() => setLines((current) => current.includes(line.slug) ? current.filter((value) => value !== line.slug) : [...current, line.slug].sort())}>{line.code}</button>;
+          })}
+        </div>
+      </fieldset>
+      <div className="flex min-w-0 items-end gap-2">
+        <label className="grid min-w-0 flex-1 gap-1 text-xs font-semibold text-muted">
+          {messages.live.stationFilterStop}
+          <select value={stop} onChange={(event) => setStop(event.target.value)} className="w-full min-w-0 rounded-lg border border-border bg-surface-strong px-3 py-2 text-sm text-foreground">
+            <option value="">{messages.live.stationAllStops}</option>
+            {stop !== "" && !choices.some((station) => station.id === stop) && <option value={stop}>{stop}</option>}
+            {choices.map((station) => <option key={station.id} value={station.id}>{station.name[lang]}</option>)}
+          </select>
+        </label>
+        <button type="submit" disabled={!changed || pending} className="shrink-0 rounded-lg bg-foreground px-4 py-2 text-sm font-bold text-background disabled:opacity-40">{messages.history.apply}</button>
+      </div>
+    </form>
   );
 }
 
-export function StationTrainList({ trains, generatedAt, fixtureClock, lang, messages }: { readonly trains: readonly StationUpcomingTrain[]; readonly generatedAt: string; readonly fixtureClock: boolean; readonly lang: Lang; readonly messages: Messages }) {
+export function StationTrainList({ trains, generatedAt, fixtureClock, lang, messages, options, filters, filtersAvailable }: {
+  readonly trains: readonly StationUpcomingTrain[];
+  readonly generatedAt: string;
+  readonly fixtureClock: boolean;
+  readonly lang: Lang;
+  readonly messages: Messages;
+  readonly options: StationArrivalFilterOptions;
+  readonly filters: StationArrivalFilters;
+  readonly filtersAvailable: boolean;
+}) {
   const [clock, setClock] = useState(() => Date.parse(generatedAt));
-  const [line, setLine] = useState<FilterOption | null>(null);
-  const [stop, setStop] = useState<FilterOption | null>(null);
   useEffect(() => {
     const offset = fixtureClock ? Date.parse(generatedAt) - Date.now() : 0;
     const update = () => setClock(Date.now() + offset);
@@ -130,17 +169,12 @@ export function StationTrainList({ trains, generatedAt, fixtureClock, lang, mess
     return () => { window.clearInterval(timer); window.clearTimeout(initial); };
   }, [fixtureClock, generatedAt]);
   const now = Math.max(clock, Date.parse(generatedAt));
-  const lines = [...new Map(trains.map((train) => [train.line.slug, { id: train.line.slug, label: train.line.code }])).values()].sort((a, b) => a.label.localeCompare(b.label, lang, { numeric: true }));
-  const stops = [...new Map(trains.flatMap((train) => train.followingStations.map((station) => [station.id, { id: station.id, label: station.name[lang] }] as const))).values()].sort((a, b) => a.label.localeCompare(b.label, lang));
-  const visible = trains.filter((train) => (line === null || line.id === train.line.slug) && (stop === null || train.followingStations.some((station) => station.id === stop.id)));
   return (
     <div className="mt-4 grid gap-3 px-1 sm:px-2">
-      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
-        <FilterSelect label={messages.common.line} all={messages.live.stationAllLines} options={lines} selected={line} onChange={setLine} />
-        <FilterSelect label={messages.live.stationFilterStop} all={messages.live.stationAllStops} options={stops} selected={stop} onChange={setStop} />
-      </div>
-      {visible.length === 0 && <p className="py-4 text-sm text-muted">{messages.live.stationFilterEmpty}</p>}
-      {visible.map((train) => <StationTrainRow key={`${train.serviceDate}-${train.journeyId}-${train.targetStopSequence}`} now={now} lang={lang} messages={messages} train={train} />)}
+      <StationArrivalFilterForm key={JSON.stringify(filters)} filters={filters} options={options} lang={lang} messages={messages} />
+      {!filtersAvailable ? <p role="status" className="py-4 text-sm text-muted">{messages.live.stationFiltersUnavailable}</p>
+        : trains.length === 0 && <p className="py-4 text-sm text-muted">{hasStationArrivalFilters(filters) ? messages.live.stationFilterEmpty : messages.live.noUpcomingTrains}</p>}
+      {trains.map((train) => <StationTrainRow key={`${train.serviceDate}-${train.journeyId}-${train.targetStopSequence}`} now={now} lang={lang} messages={messages} train={train} />)}
     </div>
   );
 }
