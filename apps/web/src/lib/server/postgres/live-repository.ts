@@ -75,10 +75,13 @@ function lastStoppedStationFromRow(row: RawPostgresRow): StationRef | null {
 }
 
 function parseStationArrivalVehicle(row: RawPostgresRow) {
-  const arrivalSource = row.arrival_source;
-  if (arrivalSource !== "reported" && arrivalSource !== "stop-delay" && arrivalSource !== "train-delay" && arrivalSource !== "schedule" && arrivalSource !== "unavailable") throw new Error("Invalid station arrival source");
+  // Accept 0038/0039 during the preview rollout. A target-stop delay comes
+  // from the same Renfe prediction; timetable-only rows have no live ETA.
+  const source = row.arrival_source;
+  const arrivalSource = source === "stop-delay" ? "reported" : source === "schedule" ? "unavailable" : source;
+  if (arrivalSource !== "reported" && arrivalSource !== "observed" && arrivalSource !== "train-delay" && arrivalSource !== "unavailable") throw new Error("Invalid station arrival source");
   const rawExpected = row.station_expected_arrival_at;
-  const expected = rawExpected === null ? null : new Date(rawExpected instanceof Date ? rawExpected.getTime() : requiredString(rawExpected, "station expected arrival"));
+  const expected = arrivalSource === "unavailable" || rawExpected === null ? null : new Date(rawExpected instanceof Date ? rawExpected.getTime() : requiredString(rawExpected, "station expected arrival"));
   if (expected !== null && !Number.isFinite(expected.getTime())) throw new Error("Invalid station expected arrival");
   if (!Array.isArray(row.following_stations)) throw new Error("Invalid following stations");
   const followingStations: StationRef[] = row.following_stations.map((station: unknown) => {
@@ -92,7 +95,6 @@ function parseStationArrivalVehicle(row: RawPostgresRow) {
   });
   // Migration 0038 remains usable in previews until 0039 is applied.
   const reportedPlatform = row.reported_platform_code == null ? null : requiredString(row.reported_platform_code, "reported platform code");
-  const scheduledPlatform = row.platform_code == null ? null : requiredString(row.platform_code, "scheduled platform code");
   return {
     vehicle: parseLiveVehicleRow({
       ...row,
@@ -103,8 +105,7 @@ function parseStationArrivalVehicle(row: RawPostgresRow) {
     expectedArrivalAt: expected?.toISOString() ?? null,
     arrivalSource: arrivalSource as StationArrivalSource,
     targetStopSequence: strictAggregate(row.target_stop_sequence, "target stop sequence"),
-    platformCode: reportedPlatform ?? scheduledPlatform,
-    platformSource: reportedPlatform !== null ? "reported" as const : scheduledPlatform !== null ? "schedule" as const : null,
+    platformCode: reportedPlatform,
     followingStations,
   };
 }
@@ -235,7 +236,7 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
       const aggregates = records.map((record) => record.aggregate);
       const stats = aggregates.length === 0 ? emptySummaryStats() : summaryFromAggregateRows(aggregates);
       const lineMap = new Map(lines.map((line) => [line.slug, line]));
-      const trains: StationUpcomingTrain[] = vehicleRows.map(({ vehicle, lastStoppedStation, expectedArrivalAt, arrivalSource, targetStopSequence, platformCode, platformSource, followingStations }) => {
+      const trains: StationUpcomingTrain[] = vehicleRows.map(({ vehicle, lastStoppedStation, expectedArrivalAt, arrivalSource, targetStopSequence, platformCode, followingStations }) => {
         const train = liveTrainFromRow(vehicle, lineMap.get(vehicle.lineSlug) ?? ({ id: `line-${vehicle.lineSlug}`, slug: vehicle.lineSlug, code: vehicle.publicCode, name: { es: vehicle.lineNameEs, en: vehicle.lineNameEn }, color: fallbackLineColor(vehicle.lineSlug) } satisfies LineRef));
         return {
           ...train,
@@ -244,9 +245,9 @@ export function createLiveRepository(client: PostgresClient, catalog: CatalogRep
             ...train.information,
             probableArrival: arrivalSource === "reported" ? { origin: "reported", confidence: "high" }
               : arrivalSource === "unavailable" ? { origin: "unavailable", confidence: "unavailable" }
-              : { origin: "inferred", confidence: arrivalSource === "schedule" ? "low" : "medium" },
+              : { origin: "inferred", confidence: arrivalSource === "train-delay" ? "low" : "medium" },
           },
-          lastStoppedStation, arrivalSource, targetStopSequence, platformCode, platformSource, followingStations,
+          lastStoppedStation, arrivalSource, targetStopSequence, platformCode, followingStations,
         };
       });
       const stationInsights = { delayTrend: stationDelayTrend(records), ...addedDelay };

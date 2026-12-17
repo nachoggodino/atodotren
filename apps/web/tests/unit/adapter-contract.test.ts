@@ -378,10 +378,21 @@ publicDataAdapterContract("fixture", fixtureHarness);
 publicDataAdapterContract("postgres", postgresHarness());
 
 it.each([
-  { fields: { platform_code: "3", reported_platform_code: "7" }, code: "7", source: "reported" },
-  { fields: { platform_code: "3" }, code: "3", source: "schedule" }, // migration 0038
-  { fields: { platform_code: null, reported_platform_code: null }, code: null, source: null },
-])("maps station platform provenance ($source)", async ({ fields, code, source }) => {
+  { fields: { platform_code: "3", reported_platform_code: "7" }, code: "7" },
+  { fields: { platform_code: "3" }, code: null }, // migration 0038: no announced platform
+  { fields: { platform_code: "3", reported_platform_code: null }, code: null },
+])("only exposes an announced station platform ($code)", async ({ fields, code }) => {
   const station = await postgresHarness(fields).create("healthy").liveStation("atocha");
-  expect(station?.trains[0]).toMatchObject({ platformCode: code, platformSource: source });
+  expect(station?.trains[0]).toMatchObject({ platformCode: code });
+});
+
+it.each([
+  { raw: "reported", source: "reported" }, { raw: "stop-delay", source: "reported" },
+  { raw: "observed", source: "observed" }, { raw: "train-delay", source: "train-delay" },
+  { raw: "schedule", source: "unavailable" },
+])("maps arrival source $raw to $source across migration versions", async ({ raw, source }) => {
+  const station = await postgresHarness({ arrival_source: raw }).create("healthy").liveStation("atocha");
+  expect(station?.trains[0]?.arrivalSource).toBe(source);
+  if (source === "unavailable") expect(station?.trains[0]?.probableArrivalAt).toBeNull();
+  else expect(station?.trains[0]?.probableArrivalAt).not.toBeNull();
 });

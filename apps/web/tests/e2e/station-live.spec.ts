@@ -21,9 +21,27 @@ test("station upcoming train detail opens from the keyboard", async ({ page }) =
   await expect(detail).toContainText("Última parada");
   await expect(detail).toContainText("Próximas paradas");
   await page.keyboard.press("Escape");
-  const filter = page.getByRole("searchbox", { name: "Filtrar próximos trenes" });
-  await filter.fill("zz-no-train");
-  await expect(page.getByTestId("station-train-row")).toHaveCount(0);
-  await filter.fill(lineCode);
-  await expect(page.getByTestId("station-train-row").first()).toBeVisible();
+  const source = page.getByTestId("station-arrival-source").first();
+  await source.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("station-arrival-source-detail").filter({ visible: true })).toContainText("Por retraso anterior");
+  await expect(detail).not.toBeVisible();
+  await page.keyboard.press("Escape");
+});
+
+test("station board filters by line and later stops together", async ({ page }) => {
+  await page.goto("/es/live/station/atocha");
+  const rows = page.getByTestId("station-train-row");
+  const line = page.getByRole("combobox", { name: "Línea", exact: true });
+  const stop = page.getByRole("combobox", { name: "Parada futura" });
+  await expect(rows).toHaveCount(3);
+  await line.selectOption({ label: "C1" });
+  await stop.selectOption("mendez-alvaro");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first()).toContainText("Méndez Álvaro");
+  await stop.selectOption("recoletos");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText("Recoletos");
+  await stop.selectOption("");
+  await expect(rows).toHaveCount(3);
 });

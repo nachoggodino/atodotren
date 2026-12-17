@@ -120,13 +120,12 @@ export interface TrainDetail {
   };
 }
 
-export type StationArrivalSource = "reported" | "stop-delay" | "train-delay" | "schedule" | "unavailable";
+export type StationArrivalSource = "reported" | "observed" | "train-delay" | "unavailable";
 export interface StationUpcomingTrain extends TrainDetail {
   readonly lastStoppedStation: StationRef | null;
   readonly targetStopSequence: number;
   readonly arrivalSource: StationArrivalSource;
   readonly platformCode: string | null;
-  readonly platformSource: "reported" | "schedule" | null;
   readonly followingStations: readonly StationRef[];
 }
 

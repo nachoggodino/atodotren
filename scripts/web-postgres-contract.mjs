@@ -301,12 +301,12 @@ try {
       assert.equal(arrival.vehicle_id, null);
       assert.equal(arrival.arrival_source, "reported");
       assert.equal(arrival.station_expected_arrival_at.toISOString(), new Date(Date.parse(cutoff) + 420_000).toISOString());
-      assert.equal(arrival.platform_code, "3");
+      assert.equal(arrival.platform_code, null, "static platform is not an announced assignment");
       assert.equal(arrival.reported_platform_code, null);
       assert.deepEqual(arrival.following_stations.map((station) => station.id), ["atocha"]);
       await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '4 minutes' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
       assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
-      // A fresh vehicle can supply a bounded timetable or an upstream delay when
+      // A fresh vehicle can supply an observed-stop or upstream-delay estimate when
       // the station-specific prediction is stale; position at/past the target wins.
       await arrivalAdmin.query(`
         INSERT INTO ingest.poll_run (captured_at, idempotency_key, feed_kind, started_at, completed_at, result_class, response_duration_ms)
@@ -328,15 +328,39 @@ try {
       assert.equal(inferred.rows[0].arrival_source, "train-delay");
       assert.equal(inferred.rows[0].reported_platform_code, null, "upstream track is not the target track");
       assert.equal(inferred.rows[0].station_expected_arrival_at.toISOString(), new Date(Date.parse(cutoff) + 360_000).toISOString());
+      const prediction = async () => (await web.query("SELECT arrival_source, station_expected_arrival_at FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rows[0];
       await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '20 minutes' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 1", [cutoff, today.service_date]);
-      const scheduled = await web.query("SELECT arrival_source, station_expected_arrival_at, reported_platform_code FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
-      assert.equal(scheduled.rows[0].arrival_source, "schedule");
-      assert.equal(scheduled.rows[0].station_expected_arrival_at.toISOString(), new Date(Date.parse(cutoff) + 240_000).toISOString());
+      assert.deepEqual(await prediction(), { arrival_source: "unavailable", station_expected_arrival_at: null });
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '1 minute' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 1", [cutoff, today.service_date]);
+      // A newer observed stop wins over a prior delay, but a fresh direct
+      // Renfe forecast for the target wins over both.
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET scheduled_arrival_at = $1::timestamptz - interval '5 minutes',
+          first_stopped_presence_at = $1::timestamptz - interval '2 minutes', evidence_status = 'observed_presence'
+        WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 1
+      `, [cutoff, today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "observed", station_expected_arrival_at: new Date(Date.parse(cutoff) + 420_000) });
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds',
+          renfe_arrival_at = $1::timestamptz + interval '9 minutes', derived_delay_seconds = 300, selected_delay_seconds = 300
+        WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2
+      `, [cutoff, today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "reported", station_expected_arrival_at: new Date(Date.parse(cutoff) + 540_000) });
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET renfe_arrival_at = NULL, derived_delay_seconds = NULL, renfe_arrival_delay_seconds = 240, selected_delay_seconds = 240, selected_delay_source = 'provided_delay'
+        WHERE service_date = $1::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2
+      `, [today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "reported", station_expected_arrival_at: new Date(Date.parse(cutoff) + 480_000) });
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET renfe_arrival_at = $1::timestamptz - interval '1 minute', derived_delay_seconds = -300, selected_delay_seconds = -300, selected_delay_source = 'arrival_time'
+        WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2
+      `, [cutoff, today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "observed", station_expected_arrival_at: new Date(Date.parse(cutoff) + 420_000) });
       await arrivalAdmin.query(`UPDATE ingest.live_vehicle_state v SET current_stop_sequence = 2,
         current_station_id = s.id, current_stop_id = 'middle', current_status = 'INCOMING_AT'
         FROM core.station s WHERE v.state_key = 'station-board-position' AND s.public_id = 'middle'`);
       const approaching = await web.query("SELECT platform_code, reported_platform_code FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
-      assert.deepEqual(approaching.rows, [{ platform_code: "3", reported_platform_code: "7" }]);
+      assert.deepEqual(approaching.rows, [{ platform_code: null, reported_platform_code: "7" }]);
       await arrivalAdmin.query("UPDATE ingest.live_vehicle_state SET reported_platform_captured_at = captured_at - interval '30 seconds' WHERE state_key = 'station-board-position'");
       const oldAssignment = await web.query("SELECT reported_platform_code FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
       assert.deepEqual(oldAssignment.rows, [{ reported_platform_code: null }], "an older snapshot assignment cannot leak into a newer position");
@@ -344,7 +368,7 @@ try {
       assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
       await arrivalAdmin.query("DELETE FROM ingest.live_vehicle_state WHERE state_key = 'station-board-position'");
       await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds', first_stopped_presence_at = $1::timestamptz WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 3", [cutoff, today.service_date]);
-      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds', renfe_arrival_at = $1::timestamptz + interval '7 minutes', derived_delay_seconds = 180, selected_delay_seconds = 180 WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
       assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
     } finally { await arrivalAdmin.end(); }
 

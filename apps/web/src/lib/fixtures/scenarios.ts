@@ -36,10 +36,10 @@ function fixtureStationTrains(scenario: FixtureScenario, stationId: string): rea
       const pattern = c1Patterns("reverse-branch").find((candidate) => candidate.id === train.patternId);
       const targetIndex = pattern?.stops.findIndex((stop) => stop.station.id === stationId) ?? -1;
       const followingStations = pattern?.stops.slice(targetIndex + 1).map((stop) => stop.station) ?? [];
-      return [{ ...train, scheduledArrivalAt, probableArrivalAt: probableArrivalAt ?? scheduledArrivalAt,
+      return [{ ...train, scheduledArrivalAt, probableArrivalAt,
         renfeReportedArrivalAt: null, lastStoppedStation, targetStopSequence: targetIndex + 1,
-        arrivalSource: train.delaySeconds === null ? "schedule" as const : "train-delay" as const,
-        platformCode: null, platformSource: null, followingStations }];
+        arrivalSource: train.delaySeconds === null ? "unavailable" as const : "train-delay" as const,
+        platformCode: null, followingStations }];
     })
     .sort((left, right) => Date.parse(left.probableArrivalAt ?? left.scheduledArrivalAt ?? FIXTURE_NOW) - Date.parse(right.probableArrivalAt ?? right.scheduledArrivalAt ?? FIXTURE_NOW))
     .slice(0, STATION_ARRIVAL_LIMIT);
