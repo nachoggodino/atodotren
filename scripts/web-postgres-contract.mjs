@@ -52,9 +52,8 @@ async function seedStationAddedDelay(client, serviceDate, cutoff) {
     [upstream, { ...target(180), futureCapture: true }],
   ];
 
-  for (const [index, stops] of trips.entries()) {
-    const trip = `station-contract-${index}`;
-    await client.query("INSERT INTO gtfs_static.trip (feed_version_id, trip_id, route_id, service_id, direction_id) VALUES ($1,$2,'station-contract','station-contract',0)", [feed.id, trip]);
+  async function seedTrip(trip, stops, { line, branch, pattern, routeId = "station-contract" }, capturedAt) {
+    await client.query("INSERT INTO gtfs_static.trip (feed_version_id, trip_id, route_id, service_id, direction_id) VALUES ($1,$2,$3,'station-contract',0)", [feed.id, trip, routeId]);
     const start = stops[0].seconds;
     const end = stops.at(-1).seconds;
     const { rows: [journey] } = await client.query(`
@@ -68,7 +67,7 @@ async function seedStationAddedDelay(client, serviceDate, cutoff) {
         core.service_instant($1::date,$8,'Europe/Madrid'),core.service_instant($1::date,$9,'Europe/Madrid'),
         'SCHEDULED','active-exact-trip','test',1,'test',$10::timestamptz - interval '1 hour',$10::timestamptz)
       RETURNING id`,
-      [serviceDate, network.id, feed.id, trip, line.id, branch.id, pattern.id, start, end, cutoff]);
+      [serviceDate, network.id, feed.id, trip, line.id, branch.id, pattern.id, start, end, capturedAt]);
     for (const [sequence, stop] of stops.entries()) {
       await client.query(`
         INSERT INTO gtfs_static.stop_time (feed_version_id, trip_id, stop_sequence, stop_id, arrival_seconds)
@@ -85,9 +84,38 @@ async function seedStationAddedDelay(client, serviceDate, cutoff) {
             ELSE $11::timestamptz - interval '1 minute' END,
           'active-exact-trip','test','test')`,
         [serviceDate, journey.id, sequence + 1, stationIds.get(stop.station), feed.id, trip, stop.station,
-          stop.seconds, stop.delay, stop.status, cutoff, stop.futureCapture === true]);
+          stop.seconds, stop.delay, stop.status, capturedAt, stop.futureCapture === true]);
     }
   }
+  for (const [index, stops] of trips.entries()) await seedTrip(`station-contract-${index}`, stops, { line, branch, pattern }, cutoff);
+
+  // Later independent time window: ten earlier trains terminate at Middle,
+  // then two lines serve Atocha and a further C2 skips Atocha.
+  const filterCutoff = new Date(Date.parse(cutoff) + 30 * 60_000).toISOString();
+  const { rows: [{ seconds }] } = await client.query("SELECT extract(epoch FROM ($1::timestamptz AT TIME ZONE 'Europe/Madrid')::time)::integer AS seconds", [filterCutoff]);
+  const upcoming = (minute, futureStatus = null) => [
+    { station: "upstream", seconds: seconds - 60, delay: null, status: "pending" },
+    reported("middle", seconds + minute * 60, 0),
+    ...(futureStatus === null ? [] : [{ station: "atocha", seconds: seconds + (minute + 3) * 60, delay: null, status: futureStatus }]),
+  ];
+  for (let index = 0; index < 10; index++) await seedTrip(`filter-c1-${index}`, upcoming(index + 1), { line, branch, pattern }, filterCutoff);
+  for (const [index, slug] of ["c2", "c7"].entries()) {
+    const { rows: [extraLine] } = await client.query(`
+      INSERT INTO core.line (network_id, slug, public_code, name_es, name_en, color, text_color, display_order)
+      VALUES ($1,$2,upper($2),upper($2),upper($2),'445566','FFFFFF',$3) RETURNING id`, [network.id, slug, index + 2]);
+    const routeId = "filter-" + slug;
+    await client.query("INSERT INTO gtfs_static.route (feed_version_id, route_id, route_short_name, route_type) VALUES ($1,$2,upper($3),2)", [feed.id, routeId, slug]);
+    const { rows: [extraBranch] } = await client.query(`
+      INSERT INTO core.branch (line_id, slug, name_es, name_en, origin_station_id, destination_station_id)
+      VALUES ($1,$2,$2,$2,$3,$4) RETURNING id`, [extraLine.id, routeId, stationIds.get("upstream"), stationIds.get("atocha")]);
+    const { rows: [extraPattern] } = await client.query(`
+      INSERT INTO core.service_pattern (branch_id, public_id, direction, pattern_hash, name_es, name_en)
+      VALUES ($1,$2,0,repeat($3,64),$2,$2) RETURNING id`, [extraBranch.id, routeId, String(index + 2)]);
+    const context = { line: extraLine, branch: extraBranch, pattern: extraPattern, routeId };
+    await seedTrip(routeId, upcoming(11 + index, "pending"), context, filterCutoff);
+    if (slug === "c2") await seedTrip("filter-c2-skipped", upcoming(13, "skipped"), context, filterCutoff);
+  }
+  return filterCutoff;
 }
 
 const databaseName = `atodotren_web_contract_${process.pid}_${Date.now()}`;
@@ -271,10 +299,11 @@ try {
 
     const { rows: [today] } = await web.query("SELECT ((CURRENT_TIMESTAMP AT TIME ZONE 'Europe/Madrid')::date)::text AS service_date");
     const cutoff = `${today.service_date}T12:00:00Z`;
+    let filterCutoff;
     const fixtureAdmin = new Client({ connectionString: adminDb });
     await fixtureAdmin.connect();
     try {
-      await seedStationAddedDelay(fixtureAdmin, today.service_date, cutoff);
+      filterCutoff = await seedStationAddedDelay(fixtureAdmin, today.service_date, cutoff);
     } finally {
       await fixtureAdmin.end();
     }
@@ -282,6 +311,108 @@ try {
     assert.deepEqual(pairedDelays.rows.map(({ station_id, sample, delay_sum, mean_seconds }) => ({ station_id, sample, delay_sum, mean_seconds: Number(mean_seconds) })), [
       { station_id: "atocha", sample: "6", delay_sum: "180", mean_seconds: 30 },
     ]);
+
+    // Use the existing canonical fixture to isolate the arrival-board contract.
+    const arrivalAdmin = new Client({ connectionString: adminDb });
+    await arrivalAdmin.connect();
+    try {
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET scheduled_arrival_at = $1::timestamptz + interval '4 minutes',
+          renfe_arrival_at = $1::timestamptz + interval '7 minutes',
+          derived_delay_seconds = 180, selected_delay_seconds = 180, selected_delay_source = 'arrival_time',
+          evidence_status = 'reported_only', evidence_selected_captured_at = $1::timestamptz - interval '30 seconds'
+        WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2
+      `, [cutoff, today.service_date]);
+      await arrivalAdmin.query("UPDATE gtfs_static.stop SET platform_code = '3' WHERE stop_id = 'middle'");
+      const arrivals = await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
+      assert.equal(arrivals.rowCount, 1);
+      const [arrival] = arrivals.rows;
+      assert.equal(arrival.vehicle_id, null);
+      assert.equal(arrival.arrival_source, "reported");
+      assert.equal(arrival.station_expected_arrival_at.toISOString(), new Date(Date.parse(cutoff) + 420_000).toISOString());
+      assert.equal(arrival.platform_code, null, "static platform is not an announced assignment");
+      assert.equal(arrival.reported_platform_code, null);
+      assert.deepEqual(arrival.following_stations.map((station) => station.id), ["atocha"]);
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '4 minutes' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
+      assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
+      // A fresh vehicle can supply an observed-stop or upstream-delay estimate when
+      // the station-specific prediction is stale; position at/past the target wins.
+      await arrivalAdmin.query(`
+        INSERT INTO ingest.poll_run (captured_at, idempotency_key, feed_kind, started_at, completed_at, result_class, response_duration_ms)
+        VALUES ($1::timestamptz - interval '15 seconds', repeat('c',64), 'vehicle_positions',
+          $1::timestamptz - interval '16 seconds', $1::timestamptz - interval '15 seconds', 'success', 1)
+      `, [cutoff]);
+      await arrivalAdmin.query(`
+        INSERT INTO ingest.live_vehicle_state (state_key, feed_version_id, source_trip_id, service_date, start_time,
+          line_id, branch_id, service_pattern_id, vehicle_id, entity_id, current_stop_sequence, current_stop_id,
+          current_station_id, current_status, feed_header_timestamp, captured_at, content_checksum, reported_platform_code, reported_platform_captured_at)
+        SELECT 'station-board-position', j.feed_version_id, j.source_trip_id, j.service_date, j.start_time,
+          j.line_id, j.branch_id, j.service_pattern_id, 'board-train', 'board-train', 1, s.source_stop_id,
+          s.station_id, 'STOPPED_AT', extract(epoch FROM $1::timestamptz - interval '15 seconds')::bigint,
+          $1::timestamptz - interval '15 seconds', repeat('d',64), '7', $1::timestamptz - interval '15 seconds'
+        FROM core.journey j JOIN core.journey_stop s ON s.service_date = j.service_date AND s.journey_id = j.id
+        WHERE j.service_date = $2::date AND j.source_trip_id = 'station-contract-7' AND s.stop_sequence = 1
+      `, [cutoff, today.service_date]);
+      const inferred = await web.query("SELECT arrival_source, station_expected_arrival_at, reported_platform_code FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
+      assert.equal(inferred.rows[0].arrival_source, "train-delay");
+      assert.equal(inferred.rows[0].reported_platform_code, null, "upstream track is not the target track");
+      assert.equal(inferred.rows[0].station_expected_arrival_at.toISOString(), new Date(Date.parse(cutoff) + 360_000).toISOString());
+      const prediction = async () => (await web.query("SELECT arrival_source, station_expected_arrival_at FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rows[0];
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '20 minutes' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 1", [cutoff, today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "unavailable", station_expected_arrival_at: null });
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '1 minute' WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 1", [cutoff, today.service_date]);
+      // A newer observed stop wins over a prior delay, but a fresh direct
+      // Renfe forecast for the target wins over both.
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET scheduled_arrival_at = $1::timestamptz - interval '5 minutes',
+          first_stopped_presence_at = $1::timestamptz - interval '2 minutes', evidence_status = 'observed_presence'
+        WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 1
+      `, [cutoff, today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "observed", station_expected_arrival_at: new Date(Date.parse(cutoff) + 420_000) });
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds',
+          renfe_arrival_at = $1::timestamptz + interval '9 minutes', derived_delay_seconds = 300, selected_delay_seconds = 300
+        WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2
+      `, [cutoff, today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "reported", station_expected_arrival_at: new Date(Date.parse(cutoff) + 540_000) });
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET renfe_arrival_at = NULL, derived_delay_seconds = NULL, renfe_arrival_delay_seconds = 240, selected_delay_seconds = 240, selected_delay_source = 'provided_delay'
+        WHERE service_date = $1::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2
+      `, [today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "reported", station_expected_arrival_at: new Date(Date.parse(cutoff) + 480_000) });
+      await arrivalAdmin.query(`
+        UPDATE core.journey_stop SET renfe_arrival_at = $1::timestamptz - interval '1 minute', derived_delay_seconds = -300, selected_delay_seconds = -300, selected_delay_source = 'arrival_time'
+        WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2
+      `, [cutoff, today.service_date]);
+      assert.deepEqual(await prediction(), { arrival_source: "observed", station_expected_arrival_at: new Date(Date.parse(cutoff) + 420_000) });
+      await arrivalAdmin.query(`UPDATE ingest.live_vehicle_state v SET current_stop_sequence = 2,
+        current_station_id = s.id, current_stop_id = 'middle', current_status = 'INCOMING_AT'
+        FROM core.station s WHERE v.state_key = 'station-board-position' AND s.public_id = 'middle'`);
+      const approaching = await web.query("SELECT platform_code, reported_platform_code FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
+      assert.deepEqual(approaching.rows, [{ platform_code: null, reported_platform_code: "7" }]);
+      await arrivalAdmin.query("UPDATE ingest.live_vehicle_state SET reported_platform_captured_at = captured_at - interval '30 seconds' WHERE state_key = 'station-board-position'");
+      const oldAssignment = await web.query("SELECT reported_platform_code FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff]);
+      assert.deepEqual(oldAssignment.rows, [{ reported_platform_code: null }], "an older snapshot assignment cannot leak into a newer position");
+      await arrivalAdmin.query("UPDATE ingest.live_vehicle_state SET current_status = 'STOPPED_AT' WHERE state_key = 'station-board-position'");
+      assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
+      await arrivalAdmin.query("DELETE FROM ingest.live_vehicle_state WHERE state_key = 'station-board-position'");
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds', first_stopped_presence_at = $1::timestamptz WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 3", [cutoff, today.service_date]);
+      await arrivalAdmin.query("UPDATE core.journey_stop SET evidence_selected_captured_at = $1::timestamptz - interval '30 seconds', renfe_arrival_at = $1::timestamptz + interval '7 minutes', derived_delay_seconds = 180, selected_delay_seconds = 180 WHERE service_date = $2::date AND source_trip_id = 'station-contract-7' AND stop_sequence = 2", [cutoff, today.service_date]);
+      assert.equal((await web.query("SELECT * FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [cutoff])).rowCount, 0);
+    } finally { await arrivalAdmin.end(); }
+
+    // Compare the legacy wrapper and true pre-limit filtering through the web login.
+    const all = await web.query("SELECT line_slug FROM api.upcoming_station_arrivals('madrid','middle',10,$1::timestamptz)", [filterCutoff]);
+    assert.deepEqual(all.rows.map((row) => row.line_slug), Array(10).fill("c1"));
+    const filtered = (lines, stop) => web.query("SELECT line_slug, source_trip_id FROM api.upcoming_station_arrivals_filtered('madrid','middle',10,$1::timestamptz,$2::text[],$3::text)", [filterCutoff, lines, stop]);
+    assert.deepEqual((await filtered(["c2", "c7"], "atocha")).rows, [
+      { line_slug: "c2", source_trip_id: "filter-c2" },
+      { line_slug: "c7", source_trip_id: "filter-c7" },
+    ]);
+    assert.deepEqual((await filtered(["c2"], null)).rows.map((row) => row.source_trip_id), ["filter-c2", "filter-c2-skipped"]);
+    assert.equal((await filtered(["c1"], "atocha")).rowCount, 0);
+    assert.equal((await filtered([], "upstream")).rowCount, 0);
+    assert.equal((await filtered([], "atocha")).rowCount, 2);
 
     const started = performance.now();
     for (let index = 0; index < 25; index += 1) await web.query("SELECT * FROM api.catalog_search('C1', 12)");

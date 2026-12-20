@@ -115,7 +115,12 @@ fn vehicle_entity(feed:&Value,e:&Value,captured:&str,at:i64,idx:&Index<'_>,candi
  let projection=if e.get("latitude").is_some(){"raw_position"}else if e.get("currentStopSequence").is_some(){"stop_sequence"}else if e.get("stopId").is_some(){"stop_id"}else{"none"};
  let mut sem=json!({"stateKey":state_key,"currentStatus":e["currentStatus"],"feedHeaderTimestamp":feed["headerTimestamp"]});
  for k in ["latitude","longitude","bearing","speed"]{copy(&mut sem,k,e,k);}
- if let Some(stop)=stop{copy(&mut sem,"currentStopSequence",stop,"stopSequence");copy(&mut sem,"currentStopId",stop,"stopId");}
+ if let Some(stop)=stop{
+  copy(&mut sem,"currentStopSequence",stop,"stopSequence");copy(&mut sem,"currentStopId",stop,"stopId");
+  // The label belongs only to the uniquely matched current/approaching stop.
+  // Missing assignments must clear the prior value; never propagate to other stops.
+  copy(&mut sem,"reportedPlatformCode",e,"reportedPlatformCode");
+ }
  else{copy(&mut sem,"currentStopSequence",e,"currentStopSequence");copy(&mut sem,"currentStopId",e,"stopId");}
  copy(&mut sem,"vehicleTimestamp",e,"timestamp");
  let canonical_sem=semantic(&sem,&["latitude","longitude","bearing","speed","currentStopSequence","currentStopId","vehicleTimestamp"]);

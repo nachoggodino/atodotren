@@ -59,7 +59,7 @@ struct Position{
  #[prost(float,optional,tag="5")]speed:Option<f32>,
 }
 #[derive(Clone,PartialEq,Message)]
-struct VehicleId{#[prost(string,optional,tag="1")]id:Option<String>}
+struct VehicleId{#[prost(string,optional,tag="1")]id:Option<String>,#[prost(string,optional,tag="2")]label:Option<String>}
 #[derive(Clone,PartialEq,Message)]
 struct Alert{
  #[prost(message,repeated,tag="1")]periods:Vec<Period>,
@@ -117,11 +117,22 @@ fn decode_trip(id:&str,u:&TripUpdate)->Result<Value,Value>{
  }
  let mut v=json!({"kind":"trip_update","entityId":id,"trip":descriptor(t),"stopUpdates":stops});put(&mut v,"timestamp",safe(u.timestamp));Ok(v)
 }
+// Renfe documents the assigned platform as the final -PLATF.(...) in
+// VehicleDescriptor.label. Only accept a single bounded, unambiguous code.
+fn renfe_platform(label:&str)->Option<&str>{
+ let (prefix,suffix)=label.rsplit_once("-PLATF.(")?;
+ if prefix.is_empty()||prefix.contains("-PLATF.("){return None}
+ let code=suffix.strip_suffix(')')?;
+ let digits=code.bytes().take_while(u8::is_ascii_digit).count();
+ let remainder=&code.as_bytes()[digits..];
+ (digits>0&&digits<=3&&(remainder.is_empty()||(remainder.len()==1&&remainder[0].is_ascii_alphabetic()))).then_some(code)
+}
 fn decode_vehicle(id:&str,u:&Vehicle)->Result<Value,Value>{
  let t=u.trip.as_ref().ok_or_else(||invalid(Some(id),"entity.trip_descriptor_missing",json!({})))?;
  if let Some(v)=insufficient(id,t){return Err(v)}
  let mut v=json!({"kind":"vehicle_position","entityId":id,"trip":descriptor(t),"currentStatus":name(u.status,&["INCOMING_AT","STOPPED_AT","IN_TRANSIT_TO"],"IN_TRANSIT_TO")});
  put(&mut v,"vehicleId",u.vehicle.as_ref().and_then(|x|valid(&x.id)));put(&mut v,"timestamp",safe(u.timestamp));
+ put(&mut v,"reportedPlatformCode",u.vehicle.as_ref().and_then(|x|valid(&x.label)).and_then(renfe_platform));
  if let Some(p)=&u.position{
   if p.latitude.is_some()!=p.longitude.is_some(){
    let mut e=invalid(Some(id),"entity.position_incomplete",json!({}));put(&mut e,"tripId",valid(&t.id));return Err(e)
@@ -188,4 +199,15 @@ pub fn run(f:&Value,path:&str)->Result<Value,Box<dyn std::error::Error>>{
   out.push(match decode(&bytes,kind){Ok(v)=>json!({"ok":v}),Err(code)=>json!({"error":code})});
  }
  Ok(json!(out))
+}
+
+#[cfg(test)]
+mod platform_tests {
+ use super::renfe_platform;
+ #[test]
+ fn accepts_only_unambiguous_renfe_platform_labels(){
+  for (label,code) in [("C1-23537-PLATF.(3)",Some("3")),("C8b-20600-PLATF.(12A)",Some("12A")),("C2-75530",None),("C1-PLATF.()",None),("C1-PLATF.(1/2)",None),("C1-PLATF.(2)-PLATF.(3)",None),("C1-PLATF.(1)extra",None),("C1-PLATF.(1234)",None),("C1-PLATF.(é)",None)]{
+   assert_eq!(renfe_platform(label),code,"{label}");
+  }
+ }
 }
