@@ -53,3 +53,20 @@ test("browser back does not restore a previously open navigation drawer", async 
   await expect(page).toHaveURL(/\/es\/live\/line\/c1$/);
   await expect(menuToggle).toHaveAttribute("aria-expanded", "false");
 });
+
+test("support opens from both controls and preserves the current route", async ({ page }) => {
+  await page.route("**/api/support", route => route.fulfill({ json: { cents: 1850 } }));
+  await page.goto("/es?apoyar&source=shared");
+  const modal = page.getByRole("dialog", { name: "Apoya Andén Infinito" });
+  await expect(modal).toBeVisible();
+  await expect(modal.getByRole("status")).toContainText("18,50");
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/es\?source=shared$/);
+  for (const region of ["banner", "contentinfo"] as const) {
+    const button = page.getByRole(region).getByRole("button", { name: "Apoyar" });
+    await button.click();
+    await expect(modal).toBeVisible();
+    await modal.getByRole("button", { name: "Cerrar" }).click();
+    await expect(button).toBeFocused();
+  }
+});

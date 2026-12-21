@@ -24,6 +24,7 @@ export default defineConfig({
       WEB_ALLOW_FIXTURE_PRODUCTION: "true",
       WEB_ENABLE_FIXTURE_SCENARIOS: "true",
       WEB_FIXTURE_SCENARIO: "healthy",
+      KOFI_URL: "https://ko-fi.com/example",
     },
   },
   projects: [
