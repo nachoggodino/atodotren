@@ -97,7 +97,7 @@ export function AppHeader({ lang, messages }: { readonly lang: Lang; readonly me
       <header className={`sticky top-0 z-50 transition-transform duration-200 ${hidden ? "-translate-y-[120%]" : "translate-y-0"}`}>
         <div className="page-shell pt-3 sm:pt-4">
           <div className="overflow-hidden rounded-2xl border border-border bg-surface shadow-[var(--shadow-float)] backdrop-blur-xl">
-            <div className="relative flex min-h-16 items-center gap-0 px-1 sm:gap-3 sm:px-4">
+            <div className="relative flex min-h-16 items-center gap-3 px-4">
               <NavigationLink
                 aria-label={messages.nav.home}
                 data-testid="home-symbol"
@@ -120,12 +120,11 @@ export function AppHeader({ lang, messages }: { readonly lang: Lang; readonly me
               >
                 <BrandWordmark />
               </NavigationLink>
-              <SupportButton lang={lang} compact onOpen={closeForNavigation} />
               <Ariakit.Disclosure
                 ref={menuButtonRef}
                 data-testid="menu-toggle"
                 aria-label={open ? messages.nav.close : messages.nav.menu}
-                className={HEADER_EDGE_CONTROL_CLASS}
+                className={`${HEADER_EDGE_CONTROL_CLASS} ml-auto`}
               >
                 <span className="relative block h-4 w-5" aria-hidden="true">
                   <span className={`absolute left-0 top-0 h-0.5 w-5 bg-current transition-transform ${open ? "translate-y-[7px] rotate-45" : ""}`} />
@@ -156,6 +155,10 @@ export function AppHeader({ lang, messages }: { readonly lang: Lang; readonly me
                         {label}
                       </NavigationLink>
                     ))}
+                    <SupportButton lang={lang} onOpen={() => {
+                      menuButtonRef.current?.focus();
+                      setOpen(false);
+                    }} />
                   </nav>
                   <AppHeaderControls lang={lang} messages={messages} pathname={pathname} search={searchParams.toString()} onNavigate={closeForNavigation} />
                 </div>

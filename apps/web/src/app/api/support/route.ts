@@ -3,6 +3,7 @@ import { monthlyCents, parseContribution, recordContribution } from "@/lib/serve
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  if (!process.env.KOFI_DATABASE_URL) return Response.json({ cents: null });
   try {
     return Response.json({ cents: await monthlyCents() }, {
       headers: { "Cache-Control": "public, max-age=0, s-maxage=60" },

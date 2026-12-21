@@ -1,6 +1,6 @@
 # Voluntary support
 
-Set server variable `KOFI_URL` to the public HTTPS profile (https://ko-fi.com/USERNAME) and choose EUR in Ko-fi. Connect PayPal or Stripe there. Without a profile the dialog shows a coming-soon message. Share `/es?apoyar` or `/en?apoyar`. Edit the two estimated monthly costs together in the support component. The goal is their sum.
+The public profile defaults to https://ko-fi.com/andeninfinito. Set `KOFI_URL` to override it or an empty string to disable the link. Choose EUR in Ko-fi. Connect PayPal or Stripe there. Without a profile the dialog shows a coming-soon message. Share `/es?apoyar` or `/en?apoyar`. Keep the monthly goal and bilingual cost estimates in the support component in sync.
 
 ## Optional automatic progress
 
