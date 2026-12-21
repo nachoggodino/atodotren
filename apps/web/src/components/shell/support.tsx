@@ -13,9 +13,9 @@ export function SupportButton({ lang, onOpen }: { lang: Lang; onOpen?: () => voi
   const es = lang === "es";
   return (
     <button type="button" aria-haspopup="dialog"
-      className={`flex items-center gap-3 rounded-lg px-3 py-3 text-sm font-bold hover:bg-muted-soft active:scale-[.97] ${onOpen ? "text-left sm:col-span-2" : "border border-border bg-surface text-primary"}`}
+      className={`flex items-center rounded-lg font-bold hover:bg-muted-soft active:scale-[.97] ${onOpen ? "gap-3 px-3 py-3 text-left text-sm sm:col-span-2" : "h-11 gap-1 border border-border bg-surface px-1.5 text-xs text-primary min-[360px]:gap-2 min-[360px]:px-3 sm:text-sm"}`}
       onClick={() => { onOpen?.(); show(); }}>
-      <Coffee aria-hidden className="size-5 shrink-0 text-[var(--landing-highlight)]" />
+      <Coffee aria-hidden className="size-5 shrink-0 text-danger" />
       {es ? "Invítame a un café" : "Buy me a coffee"}
     </button>
   );
@@ -110,7 +110,7 @@ export function SupportProvider({ lang, profile, children }: { lang: Lang; profi
         onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
         <div className="grid gap-4 p-5 text-sm leading-relaxed sm:p-6">
           <div className="flex items-center gap-2">
-            <Coffee aria-hidden className="size-5 shrink-0 text-primary" />
+            <Coffee aria-hidden className="size-5 shrink-0 text-danger" />
             <h2 id="support-title" className="text-lg font-bold">{es ? "Apoya Andén Infinito" : "Support Andén Infinito"}</h2>
             <button type="button" aria-label={es ? "Cerrar" : "Close"} className="ml-auto grid size-11 shrink-0 place-items-center rounded-full hover:bg-muted-soft" onClick={() => dialog.current?.close()}><X aria-hidden className="size-5" /></button>
           </div>

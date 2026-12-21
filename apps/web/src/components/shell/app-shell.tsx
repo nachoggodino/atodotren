@@ -4,6 +4,7 @@ import { OfflineStatus } from "@/components/feedback/offline-status";
 import type { Lang } from "@/lib/domain/contracts";
 import { getMessages } from "@/lib/i18n";
 import { AppHeader } from "./app-header";
+import { CreatorCredit } from "./creator-credit";
 import { NavigationFeedback } from "./navigation-feedback";
 import { RouteScrollManager } from "./route-scroll-manager";
 
@@ -18,7 +19,8 @@ export function AppShell({ lang, children }: { readonly lang: Lang; readonly chi
         <NavigationFeedback lang={lang} header={<AppHeader lang={lang} messages={messages} />}>
           {children}
         </NavigationFeedback>
-        <footer className="page-shell flex justify-center py-6">
+        <footer className="page-shell flex items-center justify-center gap-2 py-6 sm:gap-3">
+          <CreatorCredit />
           <SupportButton lang={lang} />
         </footer>
       </SupportProvider>
