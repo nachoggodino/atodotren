@@ -1,3 +1,4 @@
+import { monthlyGoalCents } from "@/lib/domain/support-goal";
 import { monthlyCents, parseContribution, recordContribution } from "@/lib/server/support";
 
 export const dynamic = "force-dynamic";
@@ -5,7 +6,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   if (!process.env.KOFI_DATABASE_URL) return Response.json({ cents: null });
   try {
-    return Response.json({ cents: await monthlyCents() }, {
+    return Response.json({ cents: Math.min(await monthlyCents(), monthlyGoalCents) }, {
       headers: { "Cache-Control": "public, max-age=0, s-maxage=60" },
     });
   } catch {

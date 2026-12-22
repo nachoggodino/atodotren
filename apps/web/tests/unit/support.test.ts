@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { POST } from "@/app/api/support/route";
-import { parseContribution } from "@/lib/server/support";
+import { GET, POST } from "@/app/api/support/route";
+import * as support from "@/lib/server/support";
 
 const payment = {
   verification_token: "test-token", type: "Donation", currency: "EUR", amount: "3.05",
@@ -8,19 +8,28 @@ const payment = {
 };
 
 describe("Ko-fi notifications", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  it.each([[2999, 2999], [3000, 3000], [25000, 3000]])("caps public progress for %i cents", async (amount, expected) => {
+    vi.stubEnv("KOFI_DATABASE_URL", "mock");
+    vi.spyOn(support, "monthlyCents").mockResolvedValue(amount);
+    expect(await (await GET()).json()).toEqual({ cents: expected });
+  });
 
   it("only keeps payment data and identifies retries independently of the message", () => {
-    const parsed = parseContribution({ ...payment, email: "private@example.org" }, "test-token");
+    const parsed = support.parseContribution({ ...payment, email: "private@example.org" }, "test-token");
     expect(parsed).toEqual({ paymentHash: expect.any(Buffer), timestamp: new Date(payment.timestamp), cents: 305 });
-    expect(parseContribution({ ...payment, message_id: "retry" }, "test-token")).toEqual(parsed);
+    expect(support.parseContribution({ ...payment, message_id: "retry" }, "test-token")).toEqual(parsed);
   });
 
   it("rejects malformed or non-euro amounts and ignores sales", () => {
     for (const change of [{ amount: "0" }, { amount: "3.005" }, { currency: "USD" }, { timestamp: "" }, { kofi_transaction_id: "" }]) {
-      expect(parseContribution({ ...payment, ...change }, "test-token")).toBe("invalid");
+      expect(support.parseContribution({ ...payment, ...change }, "test-token")).toBe("invalid");
     }
-    expect(parseContribution({ ...payment, type: "Shop Order" }, "test-token")).toBe("ignored");
+    expect(support.parseContribution({ ...payment, type: "Shop Order" }, "test-token")).toBe("ignored");
   });
 
   it("acknowledges the Ko-fi test transaction only after verification, without storage", async () => {
