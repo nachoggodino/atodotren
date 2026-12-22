@@ -23,6 +23,21 @@ describe("Ko-fi notifications", () => {
     expect(parseContribution({ ...payment, type: "Shop Order" }, "test-token")).toBe("ignored");
   });
 
+  it("acknowledges the Ko-fi test transaction only after verification, without storage", async () => {
+    const sample = {
+      ...payment, currency: "USD", amount: "3.00", timestamp: "2026-12-22T07:34:08Z",
+      kofi_transaction_id: "00000000-1111-2222-3333-444444444444",
+    };
+    vi.stubEnv("KOFI_VERIFICATION_TOKEN", payment.verification_token);
+    vi.stubEnv("KOFI_DATABASE_URL", "");
+    const post = (data: typeof sample) => POST(new Request("https://example.org/api/support", {
+      method: "POST", body: new URLSearchParams({ data: JSON.stringify(data) }),
+    }));
+    expect((await post(sample)).status).toBe(200);
+    expect((await post({ ...sample, currency: "EUR" })).status).toBe(200);
+    expect((await post({ ...sample, verification_token: "wrong" })).status).toBe(403);
+  });
+
   it("fails closed before storage if the endpoint is disabled or verification fails", async () => {
     const post = () => POST(new Request("https://example.org/api/support", {
       method: "POST", body: new URLSearchParams({ data: JSON.stringify(payment) }),

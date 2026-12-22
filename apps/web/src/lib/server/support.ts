@@ -2,6 +2,9 @@ import "server-only";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { Pool } from "pg";
 
+// Ko-fi's sample notification uses this placeholder even when the profile accepts EUR.
+const KOFI_TEST_TRANSACTION_ID = "00000000-1111-2222-3333-444444444444";
+
 let pool: Pool | undefined;
 
 function database() {
@@ -29,6 +32,7 @@ export function parseContribution(data: Record<string, unknown>, token: string) 
       !timingSafeEqual(hash(data.verification_token), hash(token))) return "unauthorized";
   if (data.type !== "Donation" && data.type !== "Subscription") return "ignored";
   const { amount, timestamp, kofi_transaction_id: id } = data;
+  if (id === KOFI_TEST_TRANSACTION_ID) return "ignored";
   if (data.currency !== "EUR" || typeof id !== "string" || !id.trim() ||
       typeof amount !== "string" || !/^\d{1,7}(\.\d{1,2})?$/.test(amount) ||
       typeof timestamp !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(timestamp) ||
