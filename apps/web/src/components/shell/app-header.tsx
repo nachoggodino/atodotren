@@ -7,6 +7,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import type { Lang } from "@/lib/domain/contracts";
 import type { Messages } from "@/messages/types";
+import { SupportButton } from "./support";
 import { AppHeaderControls } from "./app-header-controls";
 import { BrandSymbol, BrandWordmark } from "./brand-mark";
 
@@ -154,6 +155,10 @@ export function AppHeader({ lang, messages }: { readonly lang: Lang; readonly me
                         {label}
                       </NavigationLink>
                     ))}
+                    <SupportButton lang={lang} onOpen={() => {
+                      menuButtonRef.current?.focus();
+                      setOpen(false);
+                    }} />
                   </nav>
                   <AppHeaderControls lang={lang} messages={messages} pathname={pathname} search={searchParams.toString()} onNavigate={closeForNavigation} />
                 </div>
