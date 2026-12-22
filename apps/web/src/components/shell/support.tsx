@@ -78,7 +78,6 @@ function MonthlyProgress({ lang }: { lang: Lang }) {
         className="h-2.5 overflow-hidden rounded-full bg-surface">
         {total !== null && <div className="h-full rounded-full bg-primary" style={{ width: Math.min(100, total / goal * 100) + "%" }} />}
       </div>
-      {total !== null && <span className="text-center text-muted">{es ? "Antes de comisiones" : "Before fees"}</span>}
       {total !== null && total >= goal && <strong>{es ? "¡Objetivo alcanzado! Gracias por ayudarnos." : "Goal reached! Thanks for your support."}</strong>}
     </div>
   );
