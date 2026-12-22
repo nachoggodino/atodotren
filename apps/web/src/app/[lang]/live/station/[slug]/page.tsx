@@ -56,13 +56,13 @@ export default async function LiveStationPage({ params, searchParams }: { readon
   return (
     <div className="page-shell pb-20 pt-7 sm:pt-9">
       <LivePageSummary favorite={{ kind: "station", id: data.context.id, slug: data.context.slug, label: data.context.name.es }} {...(nextTrain === undefined ? {} : { contextColor: lineSurfaceColor(nextTrain.line.slug) })} backLabel={messages.common.back} context="station" lines={lines} meta={data.meta} stats={data.stats} lang={lang} messages={messages} title={messages.nav.live} subtitle={data.context.name[lang]} />
-      <section className="mt-10">
-        <h2 className="text-2xl font-black">{messages.live.upcomingTrains}</h2>
-        <StationTrainList generatedAt={data.meta.generatedAt} fixtureClock={getWebServerConfig().mode === "fixture"} lang={lang} messages={messages} trains={data.trains} options={data.arrivalFilterOptions} filters={filters} filtersAvailable={data.arrivalFiltersAvailable} />
-      </section>
       <section className="mt-10 min-w-0" data-testid="station-mean-added-delay">
         <p className="eyebrow block max-w-full truncate whitespace-nowrap" title={meanAddedDelayLabel}>{meanAddedDelayLabel}</p>
         <p className="live-tone live-tone-text metric-value mt-3 text-5xl font-black" data-tone={meanAddedDelayTone}>{formatCompactDelay(data.stationInsights.meanAddedDelaySeconds, lang)}</p>
+      </section>
+      <section className="mt-10">
+        <h2 className="text-2xl font-black">{messages.live.upcomingTrains}</h2>
+        <StationTrainList generatedAt={data.meta.generatedAt} fixtureClock={getWebServerConfig().mode === "fixture"} lang={lang} messages={messages} trains={data.trains} options={data.arrivalFilterOptions} filters={filters} filtersAvailable={data.arrivalFiltersAvailable} />
       </section>
       <section className="mt-12 grid gap-10 border-t border-border pt-8 lg:grid-cols-[1.15fr_.85fr]">
         <div><h2 className="text-2xl font-black">{messages.live.stationDelayTrend}</h2><div className="mt-4"><StationDelayTrend messages={messages} points={data.stationInsights.delayTrend} /></div></div>

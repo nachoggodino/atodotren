@@ -4,9 +4,10 @@ import { ArrowUpRight, Coffee, Info, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Lang } from "@/lib/domain/contracts";
+import { monthlyGoalCents } from "@/lib/domain/support-goal";
 
 const ShowSupport = createContext<() => void>(() => {});
-const goal = 30;
+const goal = monthlyGoalCents / 100;
 
 export function SupportButton({ lang, onOpen }: { lang: Lang; onOpen?: () => void }) {
   const show = useContext(ShowSupport);
@@ -64,12 +65,14 @@ function MonthlyProgress({ lang }: { lang: Lang }) {
     return () => controller.abort();
   }, []);
   const es = lang === "es";
+  const reached = total !== null && total >= goal;
   const formatted = total?.toLocaleString(lang, { style: "currency", currency: "EUR" });
   return (
     <div className="grid gap-1.5 text-xs">
       <div className="flex items-center justify-between gap-1 font-bold tabular-nums">
         <span>0 €</span>
         <span role="status">{total === null ? (es ? "Objetivo mensual" : "Monthly goal")
+          : reached ? (es ? "¡Objetivo alcanzado!" : "Goal reached!")
           : es ? `${formatted} este mes` : `${formatted} this month`}</span>
         <span>{goal} €</span>
       </div>
@@ -78,7 +81,9 @@ function MonthlyProgress({ lang }: { lang: Lang }) {
         className="h-2.5 overflow-hidden rounded-full bg-surface">
         {total !== null && <div className="h-full rounded-full bg-primary" style={{ width: Math.min(100, total / goal * 100) + "%" }} />}
       </div>
-      {total !== null && total >= goal && <strong>{es ? "¡Objetivo alcanzado! Gracias por ayudarnos." : "Goal reached! Thanks for your support."}</strong>}
+      {reached && <p className="mt-1 leading-relaxed">{es
+        ? "Ya hemos cubierto los gastos de este mes. Si decides donar, tu aportación nos ayudará a cubrir los de los próximos meses. ¡Muchas gracias!"
+        : "This month’s costs are covered. If you choose to donate, your contribution will help cover costs in the coming months. Thank you!"}</p>}
     </div>
   );
 }
