@@ -86,8 +86,11 @@ fn arrival_issue(
     // Long notice alone is legitimate. Reject the two-clock day wrap
     // (captured far before schedule and ETA almost a day beyond capture),
     // or an arrival far earlier than the scheduled call itself.
-    let wrapped = scheduled - captured > HALF_DAY && (lead - 86400).abs() <= 3600 && derived != 0;
-    if derived < -HALF_DAY || wrapped || (lead > FAR_FUTURE && derived > FAR_FUTURE) {
+    // A delay alone supplies no independent calendar date. A consistent
+    // time/delay pair also supports a genuine advance notice.
+    let wrapped = update["arrivalTime"].is_number() && delay != Some(derived)
+        && scheduled - captured > HALF_DAY && (lead - 86400).abs() <= 3600 && derived != 0;
+    if derived < -HALF_DAY || wrapped || (update["arrivalTime"].is_number() && lead > FAR_FUTURE && derived > FAR_FUTURE) {
         return Some(("quality.arrival_day_mismatch", json!({
             "scheduledAt": scheduled, "arrivalTime": arrival, "arrivalLeadSeconds": lead,
             "derivedDelaySeconds": derived, "providedDelaySeconds": delay
@@ -361,6 +364,9 @@ mod tests {
             assert!(arrival_issue(&update, scheduled + delay, scheduled).is_none());
         }
         assert!(arrival_issue(&json!({"arrivalTime":scheduled}), scheduled-86400, scheduled).is_none());
+        let prior_capture = scheduled - 86400;
+        assert!(arrival_issue(&json!({"arrivalDelay":30}), prior_capture, scheduled).is_none());
+        assert!(arrival_issue(&json!({"arrivalTime":scheduled+30,"arrivalDelay":30}), prior_capture, scheduled).is_none());
         assert!(arrival_issue(&json!({"arrivalDelay":-86400}), scheduled, scheduled).is_some());
     }
 }
