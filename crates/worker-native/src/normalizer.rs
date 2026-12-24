@@ -193,7 +193,10 @@ fn vehicle_entity(feed:&Value,e:&Value,captured:&str,at:i64,idx:&Index<'_>,candi
   if let (Some(day),Some(stop),Some(observed)) = (&date,stop,e["timestamp"].as_i64()) {
    if let Some(seconds) = stop["arrivalSeconds"].as_i64() {
     let scheduled = matching::service_instant(day, seconds, cache)?;
-    if scheduled - observed > HALF_DAY || observed - at > HALF_DAY {
+    // A replay can be captured on a different day from the source feed.
+    // Require both clocks to contradict a future vehicle timestamp.
+    let published = feed["headerTimestamp"].as_i64().unwrap_or(at);
+    if scheduled - observed > HALF_DAY || observed - at.max(published) > HALF_DAY {
      let issue = quality_record(feed,captured,e,c,stop,"quality.presence_day_mismatch",
         json!({"scheduledAt":scheduled,"observedAt":observed,"stopSequence":stop["stopSequence"]}));
      return Ok(Normalized{ops:vec![issue],filtered:Some(filtered),disposition:method,invalid:false});
@@ -313,13 +316,17 @@ mod tests {
     }
 
     fn normalize(kind: &str, entity: Value, capture: &str) -> Value {
+        normalize_published(kind, entity, capture, at(capture))
+    }
+
+    fn normalize_published(kind: &str, entity: Value, capture: &str, published: i64) -> Value {
         let index = json!({"candidates":[{
             "fixtureId":"c7","versionPosition":"active","tripId":TRIP,"routeId":"10C7",
             "firstTimeSeconds":65340,"serviceDates":["2026-12-22"],"feedVersionId":"1",
             "stops":[{"stopSequence":27,"stationId":"1","stopId":"A","arrivalSeconds":71820},
                      {"stopSequence":28,"stationId":"2","stopId":"70200","arrivalSeconds":72420}]
         }]});
-        let feed = json!({"feedKind":kind,"headerTimestamp":at(capture),"entities":[entity]});
+        let feed = json!({"feedKind":kind,"headerTimestamp":published,"entities":[entity]});
         normalize_one(&feed, capture, &index).unwrap()
     }
 
@@ -344,7 +351,7 @@ mod tests {
 
     #[test]
     fn premature_terminal_presence_cannot_move_live_state_or_set_first_presence() {
-        let vehicle = |time| json!({"kind":"vehicle_position","entityId":"vp","trip":{"tripId":TRIP},
+        let vehicle = |time: i64| json!({"kind":"vehicle_position","entityId":"vp","trip":{"tripId":TRIP},
             "currentStatus":"STOPPED_AT","currentStopSequence":28,"timestamp":time});
         let early = normalize("vehicle_positions", vehicle(at(CAPTURE)-1), CAPTURE);
         assert_eq!(early["operations"].as_array().unwrap().len(), 1);
@@ -354,6 +361,17 @@ mod tests {
         let valid = normalize("vehicle_positions", vehicle(at(later)), later);
         assert_eq!(valid["operations"][0]["kind"], "vehicle_state");
         assert_eq!(valid["operations"][1]["classification"], "observed_presence");
+    }
+
+    #[test]
+    fn vehicle_timestamp_must_be_future_relative_to_both_clocks() {
+        let observed = at("2026-12-22T19:11:00Z");
+        let vehicle = json!({"kind":"vehicle_position","entityId":"vp","trip":{"tripId":TRIP},
+            "currentStatus":"STOPPED_AT","currentStopSequence":28,"timestamp":observed});
+        let future = normalize("vehicle_positions", vehicle.clone(), CAPTURE);
+        assert_eq!(future["operations"][0]["reasonCode"], "quality.presence_day_mismatch");
+        let replay = normalize_published("vehicle_positions", vehicle, CAPTURE, observed);
+        assert_eq!(replay["operations"][1]["classification"], "observed_presence");
     }
 
     #[test]
