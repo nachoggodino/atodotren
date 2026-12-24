@@ -15,6 +15,49 @@ const HEALTH:&str="UPDATE operations.ingest_health SET
  spool_dropped_count=$7::text::bigint,updated_at=clock_timestamp() WHERE singleton";
 fn now()->String{Utc::now().to_rfc3339_opts(SecondsFormat::Millis,true)}
 fn inc(v:&mut Value,k:&str,n:u64){v[k]=json!(v[k].as_u64().unwrap_or(0)+n)}
+#[derive(Default)]
+struct FeedQuality {
+    // Last non-empty Madrid prediction batch. An overnight gap is not a schema change.
+    fields: Option<(bool, bool)>,
+}
+
+impl FeedQuality {
+    fn observe(&mut self, batch: &Value) -> Option<Value> {
+        let mut rejected = 0;
+        for op in batch["operations"].as_array()? {
+            if op["reasonCode"].as_str().is_some_and(|code| code.starts_with("quality.")) {
+                rejected += 1;
+            }
+        }
+        let mut change = false;
+        let mut initial = false;
+        let (mut times, mut delays, mut updates) = (0, 0, 0);
+        if batch["feedKind"] == "trip_updates" {
+            for entity in batch["filteredEntities"].as_array()? {
+                if entity["trip"]["scheduleRelationship"] == "CANCELED" { continue; }
+                for update in entity["stopUpdates"].as_array().into_iter().flatten() {
+                    if update["relationship"] != "SCHEDULED" { continue; }
+                    updates += 1;
+                    if update["arrivalTime"].is_number() { times += 1; }
+                    if update["arrivalDelay"].is_number() { delays += 1; }
+                }
+            }
+            if updates > 0 {
+                let current = (times > 0, delays > 0);
+                initial = self.fields.is_none();
+                change = self.fields.is_some_and(|old| old != current);
+                self.fields = Some(current);
+            }
+        }
+        (initial || change || rejected > 0).then(|| json!({
+            "event": "ingest.evidence_quality", "feedKind": batch["feedKind"],
+            "capturedAt": batch["capturedAt"], "quarantined": rejected,
+            "scheduledUpdates": updates, "withArrivalTime": times, "withArrivalDelay": delays,
+            "initial": initial, "fieldsChanged": change
+        }))
+    }
+}
+
 fn ensure(pg:&mut Option<Client>,connect:&impl Fn()->Result<Client>){
  if pg.as_ref().is_some_and(Client::is_closed){*pg=None;}
  if pg.is_none(){*pg=connect().ok();}
@@ -93,6 +136,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
  let spool_warning=f["spoolWarningRatio"].as_f64().unwrap_or(0.75);
  let stale=Duration::from_millis(f["staleAfterMs"].as_u64().unwrap_or(120000));
  if !(1..=100).contains(&threshold)||!(1..=100).contains(&recovery_threshold)||minimum>=recovery_minimum||[minimum,recovery_minimum,malformed_maximum,spool_warning].iter().any(|r|!(0.0..=1.0).contains(r)){return Err("invalid incident configuration".into())}
+ let mut quality = FeedQuality::default();
  for cycle in 0u64..{
   if cycles.is_some_and(|n|cycle>=n){break}
   if shutdown::requested(&stop){break}
@@ -147,6 +191,9 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
         Err(_)=>{static_mismatch=true;fail(&mut poll,"persistence_error","static.index_unavailable")},
         Ok((index,_))=>{
          let normalized=normalize_one(&feed,&captured,&index)?;
+         if let Some(event) = quality.observe(&normalized) {
+          eprintln!("{event}");
+         }
          poll["feedHeaderTimestamp"]=feed["headerTimestamp"].clone();poll["entityTotal"]=feed["entityTotal"].clone();
          for k in ["matchedMadrid","nonMadrid","unmatched","invalid"]{
           let field=format!("{k}Count");poll[&field]=normalized[&field].clone();inc(&mut report,k,normalized[&field].as_u64().unwrap_or(0));
@@ -273,4 +320,25 @@ pub fn serve(once:bool,check_only:bool)->Result<Value>{
  if config["matchingRateMinimum"].as_f64().unwrap()>=config["matchingRateRecoveryMinimum"].as_f64().unwrap(){return Err("invalid matching recovery minimum".into())}
  if check_only{return Ok(json!({"ok":true,"profile":profile.name(),"service":"worker","enabledFeeds":endpoints.len(),"smtpConfigured":smtp.is_some(),"heartbeatConfigured":config["heartbeatUrl"].is_string(),"archiveConfigured":archive.is_some()}))}
  run_mode(&config,Path::new(&path),cycles,||db.connect(),true,smtp.as_ref(),profile,archive)
+}
+
+#[cfg(test)]
+mod quality_tests {
+    use super::*;
+
+    #[test]
+    fn missing_optional_delay_is_a_transition_not_a_repeated_error() {
+        let mut quality = FeedQuality::default();
+        let mut batch = json!({"feedKind":"trip_updates","operations":[],"filteredEntities":[
+            {"stopUpdates":[{"relationship":"SCHEDULED","arrivalTime":100,"arrivalDelay":0}]}
+        ]});
+        assert_eq!(quality.observe(&batch).unwrap()["initial"], true);
+        let empty = json!({"feedKind":"trip_updates","operations":[],"filteredEntities":[]});
+        assert!(quality.observe(&empty).is_none());
+        batch["filteredEntities"][0]["stopUpdates"][0].as_object_mut().unwrap().remove("arrivalDelay");
+        let event = quality.observe(&batch).unwrap();
+        assert_eq!(event["fieldsChanged"], true);
+        assert_eq!(event["withArrivalDelay"], 0);
+        assert!(quality.observe(&batch).is_none());
+    }
 }

@@ -58,7 +58,71 @@ fn base(c:&Value,e:&Value,d:&Option<String>)->String{format!("{}:{}:{}:{}",s(&c[
 struct Normalized{ops:Vec<Value>,filtered:Option<Value>,disposition:&'static str,invalid:bool}
 fn none(disposition:&'static str)->Normalized{Normalized{ops:vec![],filtered:None,disposition,invalid:false}}
 fn ambiguous(feed:&Value,e:&Value,captured:&str)->Normalized{Normalized{ops:vec![q(feed,captured,invalid_entity(e,"matching.ambiguous",json!({}),true))],filtered:None,disposition:"ambiguous",invalid:true}}
-fn trip_entity(feed:&Value,e:&Value,captured:&str,at:i64,idx:&Index<'_>,candidates:&HashMap<&str,&Value>,cache:&mut Cache)->Result<Normalized>{
+// Quality checks operate on absolute instants, including Madrid service times
+// beyond 24:00. Never shift a prediction by a day or replace it with a guess.
+const HALF_DAY: i64 = 12 * 3600;
+const FAR_FUTURE: i64 = 20 * 3600;
+
+fn arrival_issue(
+    update: &Value, captured: i64, scheduled: i64,
+) -> Option<(&'static str, Value)> {
+    let delay = update["arrivalDelay"].as_i64();
+    let arrival = update["arrivalTime"].as_i64().or_else(|| delay.map(|d| scheduled + d))?;
+    let lead = arrival - captured;
+    let derived = arrival - scheduled;
+
+    if lead > FAR_FUTURE {
+        if let Some(provided) = delay {
+            let discrepancy = provided - derived;
+            if discrepancy.abs() > FAR_FUTURE {
+                return Some(("quality.arrival_time_far_future", json!({
+                    "arrivalLeadSeconds": lead, "derivedDelaySeconds": derived,
+                    "providedDelaySeconds": provided, "discrepancySeconds": discrepancy
+                })));
+            }
+        }
+    }
+
+    // Long notice alone is legitimate. Reject the two-clock day wrap
+    // (captured far before schedule and ETA almost a day beyond capture),
+    // or an arrival far earlier than the scheduled call itself.
+    let wrapped = scheduled - captured > HALF_DAY && (lead - 86400).abs() <= 3600 && derived != 0;
+    if derived < -HALF_DAY || wrapped || (lead > FAR_FUTURE && derived > FAR_FUTURE) {
+        return Some(("quality.arrival_day_mismatch", json!({
+            "scheduledAt": scheduled, "arrivalTime": arrival, "arrivalLeadSeconds": lead,
+            "derivedDelaySeconds": derived, "providedDelaySeconds": delay
+        })));
+    }
+    None
+}
+
+fn quality_record(feed: &Value, captured: &str, e: &Value, c: &Value, stop: &Value,
+                  reason: &str, fields: Value) -> Value {
+    let mut invalid = invalid_entity(e, reason, fields, true);
+    invalid["tripId"] = c["tripId"].clone();
+    invalid["stopId"] = stop["stopId"].clone();
+    q(feed, captured, invalid)
+}
+
+#[derive(Default)]
+struct Admission {
+    rejected: BTreeSet<String>,
+}
+
+impl Admission {
+    // The raw normalization contract includes every matched candidate. Only
+    // admitted operations go to the spool, live state and evidence ledger.
+    fn apply(self, mut batch: Value) -> Value {
+        if !self.rejected.is_empty() {
+            batch["operations"].as_array_mut().expect("normalized operations").retain(|op| {
+                !op["idempotencyKey"].as_str().is_some_and(|id| self.rejected.contains(id))
+            });
+        }
+        batch
+    }
+}
+
+fn trip_entity(admission:&mut Admission,feed:&Value,e:&Value,captured:&str,at:i64,idx:&Index<'_>,candidates:&HashMap<&str,&Value>,cache:&mut Cache)->Result<Normalized>{
  let (method,cid,inferred)=idx.match_json(&e["trip"],arr(&e["stopUpdates"]),Some(e["timestamp"].as_i64().unwrap_or(at)),cache)?;
  let Some(cid)=cid else{return Ok(if method=="ambiguous"{ambiguous(feed,e,captured)}else{none(method)})};
  let c=candidates[cid];let explicit=provided(&e["trip"]);
@@ -80,10 +144,14 @@ fn trip_entity(feed:&Value,e:&Value,captured:&str,at:i64,idx:&Index<'_>,candidat
   };
   let skipped=update["relationship"]=="SKIPPED";
   if !skipped&&update.get("arrivalTime").is_none()&&update.get("arrivalDelay").is_none(){continue}
-  if let(Some(d),Some(scheduled),Some(arrival),Some(delay))=(&date,stop["arrivalSeconds"].as_i64(),update["arrivalTime"].as_i64(),update["arrivalDelay"].as_i64()){
-   let derived=arrival-matching::service_instant(d,scheduled,cache)?;let lead=arrival-at;let discrepancy=delay-derived;
-   if lead>72000&&discrepancy.abs()>72000{
-    let mut i=invalid_entity(e,"quality.arrival_time_far_future",json!({"arrivalLeadSeconds":lead,"derivedDelaySeconds":derived,"providedDelaySeconds":delay,"discrepancySeconds":discrepancy}),true);i["tripId"]=c["tripId"].clone();i["stopId"]=stop["stopId"].clone();ops.push(q(feed,captured,i));
+  let mut reject = false;
+  if !skipped {
+   if let (Some(day), Some(seconds)) = (&date, stop["arrivalSeconds"].as_i64()) {
+    let scheduled = matching::service_instant(day, seconds, cache)?;
+    if let Some((reason, fields)) = arrival_issue(update, at, scheduled) {
+     ops.push(quality_record(feed, captured, e, c, stop, reason, fields));
+     reject = true;
+    }
    }
   }
   let class=if skipped{"stop_skipped"}else{"reported_prediction"};
@@ -91,7 +159,12 @@ fn trip_entity(feed:&Value,e:&Value,captured:&str,at:i64,idx:&Index<'_>,candidat
   v["evidenceKey"]=json!(format!("{b}:stop:{}:{class}",stop["stopSequence"]));
   for k in ["stopId","stopSequence","stationId"]{copy(&mut v,k,stop,k);}
   for k in ["arrivalDelay","arrivalTime"]{copy(&mut v,k,update,k);}
-  v["stopRelationship"]=update["relationship"].clone();v["classification"]=json!(class);ops.push(evidence(v));
+  v["stopRelationship"]=update["relationship"].clone();v["classification"]=json!(class);
+  let candidate = evidence(v);
+  if reject {
+   admission.rejected.insert(s(&candidate["idempotencyKey"]).to_owned());
+  }
+  ops.push(candidate);
  }
  let mut filtered=json!({"entityId":e["entityId"],"trip":e["trip"],"stopUpdates":e["stopUpdates"]});copy(&mut filtered,"timestamp",e,"timestamp");
  Ok(Normalized{ops,filtered:Some(filtered),disposition:method,invalid:bad})
@@ -111,6 +184,20 @@ fn vehicle_entity(feed:&Value,e:&Value,captured:&str,at:i64,idx:&Index<'_>,candi
  // it is the same existing TS match contract.
  let source=if explicit.is_some(){"provided"}else if inferred.is_some(){"inferred"}else{"missing"};
  let date=explicit.or_else(||inferred.map(str::to_owned));let b=base(c,e,&date);
+ let mut filtered=json!({"entityId":e["entityId"],"trip":e["trip"],"currentStatus":e["currentStatus"]});
+ for k in ["vehicleId","timestamp","latitude","longitude","currentStopSequence","stopId"]{copy(&mut filtered,k,e,k);}
+ if e["currentStatus"]=="STOPPED_AT" {
+  if let (Some(day),Some(stop),Some(observed)) = (&date,stop,e["timestamp"].as_i64()) {
+   if let Some(seconds) = stop["arrivalSeconds"].as_i64() {
+    let scheduled = matching::service_instant(day, seconds, cache)?;
+    if scheduled - observed > HALF_DAY || observed - at > HALF_DAY {
+     let issue = quality_record(feed,captured,e,c,stop,"quality.presence_day_mismatch",
+        json!({"scheduledAt":scheduled,"observedAt":observed,"stopSequence":stop["stopSequence"]}));
+     return Ok(Normalized{ops:vec![issue],filtered:Some(filtered),disposition:method,invalid:false});
+    }
+   }
+  }
+ }
  let state_key=format!("{b}:vehicle:{}",e["vehicleId"].as_str().unwrap_or(s(&e["entityId"])));
  let projection=if e.get("latitude").is_some(){"raw_position"}else if e.get("currentStopSequence").is_some(){"stop_sequence"}else if e.get("stopId").is_some(){"stop_id"}else{"none"};
  let mut sem=json!({"stateKey":state_key,"currentStatus":e["currentStatus"],"feedHeaderTimestamp":feed["headerTimestamp"]});
@@ -141,9 +228,7 @@ fn vehicle_entity(feed:&Value,e:&Value,captured:&str,at:i64,idx:&Index<'_>,candi
    v["stopRelationship"]=json!("STOPPED_AT");v["classification"]=json!("observed_presence");ops.push(evidence(v));
   }
  }
- let mut filtered=json!({"entityId":e["entityId"],"trip":e["trip"],"currentStatus":e["currentStatus"]});
- for k in ["vehicleId","timestamp","latitude","longitude","currentStopSequence","stopId"]{copy(&mut filtered,k,e,k);}
- Ok(Normalized{ops,filtered:Some(filtered),disposition:method,invalid:false})
+  Ok(Normalized{ops,filtered:Some(filtered),disposition:method,invalid:false})
 }
 fn alert_entity(feed:&Value,e:&Value,captured:&str,idx:&Index<'_>,candidates:&HashMap<&str,&Value>,f:&Value,cache:&mut Cache)->Result<Normalized>{
  let mut targets=Vec::new();
@@ -181,13 +266,14 @@ fn run_mode(f:&Value,path:&str,stream:bool)->Result<Value>{
   let kind=s(&spec["kind"]);let captured=s(&spec["capturedAt"]);let at=chrono::DateTime::parse_from_rfc3339(captured)?.timestamp();
   let bytes=fs::read(dir.join(s(&spec["file"])))?;
   let feed=match decoder::decode(&bytes,kind){Ok(v)=>v,Err(code)=>{push_result(&mut out,json!({"error":code}),stream);continue}};
-  let batch=normalize_decoded(&feed,captured,at,&idx,&candidates,f)?;
+  // The decoder benchmark snapshots raw matches, including quarantined candidates.
+  let batch=normalize_decoded(&mut Admission::default(),&feed,captured,at,&idx,&candidates,f)?;
   push_result(&mut out,json!({"ok":batch}),stream);
  }
  Ok(json!(out))
 }
 
-fn normalize_decoded(feed:&Value,captured:&str,at:i64,idx:&Index<'_>,candidates:&HashMap<&str,&Value>,f:&Value)->Result<Value>{
+fn normalize_decoded(admission:&mut Admission,feed:&Value,captured:&str,at:i64,idx:&Index<'_>,candidates:&HashMap<&str,&Value>,f:&Value)->Result<Value>{
  let kind=s(&feed["feedKind"]);
   let(mut matched,mut non,mut unmatched,mut invalid)=(0,0,0,0);let(mut ops,mut filtered)=(Vec::new(),Vec::new());let mut cache=Cache::new();
   for e in arr(&feed["invalidEntities"]){
@@ -195,7 +281,7 @@ fn normalize_decoded(feed:&Value,captured:&str,at:i64,idx:&Index<'_>,candidates:
   }
   for e in arr(&feed["entities"]){
    let r=match s(&e["kind"]){
-    "trip_update"=>trip_entity(feed,e,captured,at,idx,candidates,&mut cache)?,
+    "trip_update"=>trip_entity(admission,feed,e,captured,at,idx,candidates,&mut cache)?,
     "vehicle_position"=>vehicle_entity(feed,e,captured,at,idx,candidates,&mut cache)?,
     "alert"=>alert_entity(feed,e,captured,idx,candidates,f,&mut cache)?,
     _=>return Err("unknown decoded entity".into())
@@ -208,5 +294,73 @@ fn normalize_decoded(feed:&Value,captured:&str,at:i64,idx:&Index<'_>,candidates:
 pub fn normalize_one(feed:&Value,captured:&str,index:&Value)->Result<Value>{
  let fixture:Fixture=serde_json::from_value(index.clone())?;let idx=Index::new(&fixture);
  let candidates:HashMap<&str,&Value>=arr(&index["candidates"]).iter().map(|c|(s(&c["fixtureId"]),c)).collect();
- normalize_decoded(feed,captured,chrono::DateTime::parse_from_rfc3339(captured)?.timestamp(),&idx,&candidates,index)
+ let mut admission = Admission::default();
+ let batch = normalize_decoded(&mut admission,feed,captured,chrono::DateTime::parse_from_rfc3339(captured)?.timestamp(),&idx,&candidates,index)?;
+ Ok(admission.apply(batch))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAPTURE: &str = "2026-12-22T03:08:40Z";
+    const TRIP: &str = "1055M76852C7";
+    fn at(value: &str) -> i64 {
+        chrono::DateTime::parse_from_rfc3339(value).unwrap().timestamp()
+    }
+
+    fn normalize(kind: &str, entity: Value, capture: &str) -> Value {
+        let index = json!({"candidates":[{
+            "fixtureId":"c7","versionPosition":"active","tripId":TRIP,"routeId":"10C7",
+            "firstTimeSeconds":65340,"serviceDates":["2026-12-22"],"feedVersionId":"1",
+            "stops":[{"stopSequence":27,"stationId":"1","stopId":"A","arrivalSeconds":71820},
+                     {"stopSequence":28,"stationId":"2","stopId":"70200","arrivalSeconds":72420}]
+        }]});
+        let feed = json!({"feedKind":kind,"headerTimestamp":at(capture),"entities":[entity]});
+        normalize_one(&feed, capture, &index).unwrap()
+    }
+
+    #[test]
+    fn day_wrap_without_delay_is_archived_but_cannot_replace_a_prediction() {
+        let eta = at("2026-12-23T03:09:00Z");
+        let batch = normalize("trip_updates", json!({
+            "kind":"trip_update","entityId":"tu","trip":{"tripId":TRIP,"scheduleRelationship":"SCHEDULED"},
+            "stopUpdates":[
+                {"stopSequence":27,"relationship":"SCHEDULED","arrivalTime":at("2026-12-22T18:59:00Z")},
+                {"stopSequence":28,"relationship":"SCHEDULED","arrivalTime":eta}
+            ]
+        }), CAPTURE);
+        assert_eq!(batch["filteredEntities"][0]["stopUpdates"][1]["arrivalTime"], eta);
+        let ops = batch["operations"].as_array().unwrap();
+        assert_eq!(ops.len(), 2);
+        assert_eq!(ops[0]["classification"], "reported_prediction");
+        assert_eq!(ops[0]["stopSequence"], 27);
+        assert_eq!(ops[1]["reasonCode"], "quality.arrival_day_mismatch");
+        assert_eq!(ops[1]["diagnosticFields"]["derivedDelaySeconds"], 28920);
+    }
+
+    #[test]
+    fn premature_terminal_presence_cannot_move_live_state_or_set_first_presence() {
+        let vehicle = |time| json!({"kind":"vehicle_position","entityId":"vp","trip":{"tripId":TRIP},
+            "currentStatus":"STOPPED_AT","currentStopSequence":28,"timestamp":time});
+        let early = normalize("vehicle_positions", vehicle(at(CAPTURE)-1), CAPTURE);
+        assert_eq!(early["operations"].as_array().unwrap().len(), 1);
+        assert_eq!(early["operations"][0]["reasonCode"], "quality.presence_day_mismatch");
+        assert_eq!(early["filteredEntities"][0]["timestamp"], at(CAPTURE)-1);
+        let later = "2026-12-22T19:11:00Z";
+        let valid = normalize("vehicle_positions", vehicle(at(later)), later);
+        assert_eq!(valid["operations"][0]["kind"], "vehicle_state");
+        assert_eq!(valid["operations"][1]["classification"], "observed_presence");
+    }
+
+    #[test]
+    fn real_delays_early_trains_and_advance_notices_are_not_day_wraps() {
+        let scheduled = at("2026-12-22T19:07:00Z");
+        for delay in [-360, 0, 7680] {
+            let update = json!({"arrivalTime":scheduled + delay});
+            assert!(arrival_issue(&update, scheduled + delay, scheduled).is_none());
+        }
+        assert!(arrival_issue(&json!({"arrivalTime":scheduled}), scheduled-86400, scheduled).is_none());
+        assert!(arrival_issue(&json!({"arrivalDelay":-86400}), scheduled, scheduled).is_some());
+    }
 }
