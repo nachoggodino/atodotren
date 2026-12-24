@@ -141,6 +141,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
   if cycles.is_some_and(|n|cycle>=n){break}
   if shutdown::requested(&stop){break}
   let cycle_start=Instant::now();let mut successful=true;let mut polls=0;
+  let mut quality_events = Vec::new();
   let capture_clock=||fixture_start.as_ref().map_or_else(now,|t|
    (*t+chrono::Duration::milliseconds((cycle*interval) as i64)).to_rfc3339_opts(SecondsFormat::Millis,true));
   let(mut matched,mut matchable,mut invalid,mut entities)=(0u64,0u64,0u64,0u64);let mut static_mismatch=false;
@@ -192,7 +193,7 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
         Ok((index,_))=>{
          let normalized=normalize_one(&feed,&captured,&index)?;
          if let Some(event) = quality.observe(&normalized) {
-          eprintln!("{event}");
+          quality_events.push(event);
          }
          poll["feedHeaderTimestamp"]=feed["headerTimestamp"].clone();poll["entityTotal"]=feed["entityTotal"].clone();
          for k in ["matchedMadrid","nonMadrid","unmatched","invalid"]{
@@ -252,7 +253,15 @@ fn run_mode(f:&Value,path:&Path,cycles:Option<u64>,connect:impl Fn()->Result<Cli
    if db.execute(HEALTH,&[&durable,&postgres,&args[0],&code,&args[1],&args[2],&args[3],&heartbeat_at]).is_err(){pg=None;}
   }
   if successful&&polls>0{if let Some(progress)=&progress{progress.mark();}}
-  if service||fixture_start.is_some(){eprintln!("{}",json!({"event":"ingest.cycle","report":report,"spoolPending":stats.pending_count,"heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed}));}
+  if service || fixture_start.is_some() {
+   // Consumers acknowledge exactly one record per completed cycle.
+   let mut record = json!({"event":"ingest.cycle","report":report,"spoolPending":stats.pending_count,
+                          "heartbeatDelivered":heartbeat_delivered,"heartbeatFailed":heartbeat_failed});
+   if !quality_events.is_empty() {
+    record["evidenceQuality"] = Value::Array(quality_events);
+   }
+   eprintln!("{record}");
+  }
   if fixture_start.is_some(){
    // Handshake isolates the protocol sample for this cycle before any
    // following cycle can send PostgreSQL traffic.
