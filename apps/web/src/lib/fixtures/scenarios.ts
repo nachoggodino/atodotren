@@ -139,6 +139,7 @@ export function createFixtureAdapter(rawScenario: string): PublicDataAdapter {
   const scenario: FixtureScenario = isFixtureScenario(rawScenario) ? rawScenario : "healthy";
   return {
     async lineCatalog() { return fixtureLines; },
+    async stationCatalog() { return fixtureStations; },
     async search(query) {
       failSource(scenario);
       if (scenario === "empty-search") return [];
