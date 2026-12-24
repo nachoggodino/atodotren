@@ -37,7 +37,7 @@ export async function generateMetadata({ params }: { readonly params: Promise<{ 
       icon: [{ url: "/favicon.svg", type: "image/svg+xml" }],
       apple: [{ url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
     },
-    ...(base === null ? {} : { metadataBase: base }),
+    metadataBase: base,
   };
 }
 

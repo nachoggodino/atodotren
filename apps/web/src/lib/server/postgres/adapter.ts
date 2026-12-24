@@ -31,6 +31,7 @@ export function createPostgresAdapter(config: WebServerConfig, clientOverride?: 
 
   return {
     lineCatalog: () => catalog.lines(),
+    stationCatalog: () => catalog.stations(),
     search: (query) => catalog.search(query),
     landingOverview: () => landing.overview(),
     landingStationRankings: (date, now) => stationAddedDelay.rankings(date, now),

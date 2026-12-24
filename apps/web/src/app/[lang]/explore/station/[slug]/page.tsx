@@ -4,10 +4,9 @@ import { HistoryFiltersForm } from "@/components/history/history-filters";
 import { HistoryLayout } from "@/components/history/history-layout";
 import { InvalidHistoryFilters } from "@/components/history/invalid-filters";
 import { historyFiltersToSearchParams, tryHistoryFiltersFromPage, type PageSearchParams } from "@/lib/domain/page-params";
-import { humanizeSlug } from "@/lib/domain/slugs";
 import { getMessages, isLang } from "@/lib/i18n";
-import { localizedPageMetadata, sharedLocalizedPath } from "@/lib/seo";
-import { getLineCatalog, getHistoryStation, getHistoryTrend } from "@/lib/server/services";
+import { localizedPageMetadata, stationPaths } from "@/lib/seo";
+import { getStationCatalog, getLineCatalog, getHistoryStation, getHistoryTrend } from "@/lib/server/services";
 import { contextDescription, metadataCopy } from "@/messages/metadata";
 
 export const dynamic = "force-dynamic";
@@ -16,8 +15,10 @@ export async function generateMetadata({ params }: { readonly params: Promise<{ 
   const { lang, slug } = await params;
   if (!isLang(lang)) return {};
   const copy = metadataCopy[lang];
-  const context = humanizeSlug(slug);
-  return localizedPageMetadata({ lang, paths: sharedLocalizedPath(`/explore/station/${slug}`), title: `${context} · ${copy.historyNetworkTitle}`, description: contextDescription(copy.historyStationDescription, context) });
+  const station = (await getStationCatalog()).find((item) => item.slug[lang] === slug);
+  if (!station) return {};
+  const context = station.name[lang];
+  return localizedPageMetadata({ lang, paths: stationPaths("explore", station.slug), title: `${context} · ${copy.historyNetworkTitle}`, description: contextDescription(copy.historyStationDescription, context) });
 }
 
 export default async function ExploreStationPage({ params, searchParams }: { readonly params: Promise<{ lang: string; slug: string }>; readonly searchParams: Promise<PageSearchParams> }) {

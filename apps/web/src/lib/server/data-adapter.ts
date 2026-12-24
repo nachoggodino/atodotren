@@ -1,8 +1,9 @@
-import type { DirectionDescriptor, HistoryFilters, HistoryResponse, LandingOverviewResponse, LineRef, LiveContextResponse, LiveNetworkResponse, LiveStationResponse, MatrixResult, RankingItem, SearchResult, StationArrivalFilters, TrainDetail } from "@/lib/domain/contracts";
+import type { DirectionDescriptor, HistoryFilters, HistoryResponse, LandingOverviewResponse, LineRef, LiveContextResponse, LiveNetworkResponse, LiveStationResponse, MatrixResult, RankingItem, SearchResult, StationRef, StationArrivalFilters, TrainDetail } from "@/lib/domain/contracts";
 import type { HistoryAnalysisContext, HistoryHeatmapRequest, HistoryHeatmapResponse, HistoryTrendPoint } from "@/lib/domain/history-analysis";
 
 export interface PublicDataAdapter {
   lineCatalog(): Promise<readonly LineRef[]>;
+  stationCatalog(): Promise<readonly StationRef[]>;
   search(query: string): Promise<readonly SearchResult[]>;
   landingOverview(): Promise<LandingOverviewResponse>;
   landingStationRankings?(date: string, now?: Date): Promise<readonly RankingItem[]>;

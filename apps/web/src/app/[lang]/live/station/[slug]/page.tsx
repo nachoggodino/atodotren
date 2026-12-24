@@ -8,11 +8,10 @@ import { parseStationArrivalFilters, writeStationArrivalFilters } from "@/lib/do
 import { ValidationError } from "@/lib/domain/errors";
 import { formatCompactDelay } from "@/lib/domain/format";
 import { delayStatusLevel } from "@/lib/domain/live-status";
-import { humanizeSlug } from "@/lib/domain/slugs";
 import { lineSurfaceColor } from "@/lib/domain/network";
 import { getMessages, isLang } from "@/lib/i18n";
-import { localizedPageMetadata, sharedLocalizedPath } from "@/lib/seo";
-import { getLineCatalog, getLiveStation } from "@/lib/server/services";
+import { localizedPageMetadata, stationPaths } from "@/lib/seo";
+import { getStationCatalog, getLineCatalog, getLiveStation } from "@/lib/server/services";
 import { getWebServerConfig } from "@/lib/server/config";
 import { contextDescription, metadataCopy } from "@/messages/metadata";
 
@@ -22,8 +21,10 @@ export async function generateMetadata({ params }: { readonly params: Promise<{ 
   const { lang, slug } = await params;
   if (!isLang(lang)) return {};
   const copy = metadataCopy[lang];
-  const context = humanizeSlug(slug);
-  return localizedPageMetadata({ lang, paths: sharedLocalizedPath(`/live/station/${slug}`), title: `${context} · ${copy.liveNetworkTitle}`, description: contextDescription(copy.liveStationDescription, context) });
+  const station = (await getStationCatalog()).find((item) => item.slug[lang] === slug);
+  if (!station) return {};
+  const context = station.name[lang];
+  return localizedPageMetadata({ lang, paths: stationPaths("live", station.slug), title: `${context} · ${copy.liveNetworkTitle}`, description: contextDescription(copy.liveStationDescription, context) });
 }
 
 export default async function LiveStationPage({ params, searchParams }: { readonly params: Promise<{ lang: string; slug: string }>; readonly searchParams: Promise<{ scenario?: string; lines?: string | string[]; stop?: string | string[] }> }) {

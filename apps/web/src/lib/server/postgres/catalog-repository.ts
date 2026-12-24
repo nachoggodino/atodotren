@@ -11,6 +11,7 @@ import { parseLineCatalogRow, parseSearchRow, parseStationCatalogRow } from "./r
 
 export interface CatalogRepository {
   lines(): Promise<readonly LineRef[]>;
+  stations(): Promise<readonly StationRef[]>;
   line(slug: string): Promise<LineRef | null>;
   station(slug: string): Promise<StationRef | null>;
   search(query: string): Promise<readonly SearchResult[]>;
@@ -31,6 +32,13 @@ export function createCatalogRepository(client: PostgresClient, version: StaticV
 
   return {
     lines,
+    async stations() {
+      const rows = await client.query(
+        "SELECT * FROM api.station_catalog WHERE network_slug = $1 ORDER BY slug_es",
+        [MADRID_NETWORK.slug],
+      );
+      return rows.map((row) => stationFromCatalogRow(parseStationCatalogRow(row)));
+    },
     async line(slug) {
       const matches = (await lines()).filter((line) => line.slug === slug);
       if (matches.length > 1) throw new DataContractError("api.line_catalog", `duplicate line slug ${slug}`);

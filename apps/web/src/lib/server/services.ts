@@ -24,6 +24,12 @@ export async function getLineCatalog(scenario?: string) {
   return (await getDataAdapter(scenario)).lineCatalog();
 }
 
+export async function getStationCatalog() {
+  return getCached(cacheKey(["stations", scenarioKey(undefined)]), CATALOG_CACHE_SECONDS, async () =>
+    (await getDataAdapter()).stationCatalog(),
+  );
+}
+
 export async function searchCatalog(query: string, scenario?: string) {
   const normalized = query.trim().slice(0, 100);
   if (normalized === "") return [];
